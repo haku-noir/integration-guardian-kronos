@@ -21,7 +21,7 @@ const HIDDEN: &str = "[伏せた値]";
 
 /// 変更の操作で、返事より先に標準エラーへ出す行。
 fn op_line(op: &str) -> String {
-    op.to_owned()
+    format!("op: {op}")
 }
 
 struct Call {

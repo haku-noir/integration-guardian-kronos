@@ -11,7 +11,7 @@ use serde_json::Value;
 
 /// 変更の操作で、返事より先に標準エラーへ出るもの。
 pub fn op_stderr(op: &str) -> String {
-    format!("{op}\n")
+    format!("op: {op}\n")
 }
 
 pub fn contracts() -> PathBuf {
