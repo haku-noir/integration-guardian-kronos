@@ -2975,7 +2975,8 @@
      "minimum": 0
     },
     "sha256": {
-     "type": "string"
+     "type": "string",
+     "pattern": "^[0-9a-f]{64}$"
     }
    },
    "required": [

@@ -213,7 +213,21 @@
      "type": "object",
      "properties": {
       "code": {
-       "type": "string"
+       "enum": [
+        "invalid_input",
+        "not_found",
+        "withheld",
+        "not_permitted",
+        "needs_person",
+        "blocked",
+        "conflict",
+        "op_mismatch",
+        "resync",
+        "busy",
+        "unavailable",
+        "internal",
+        "unsupported"
+       ]
       },
       "message": {
        "type": "string"
