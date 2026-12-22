@@ -58,15 +58,11 @@ def differences(expected, actual):
             + [("余分", n) for n in sorted(set(actual) - set(expected))])
 
 
-def compiled(name, data):
-    """__pycache__ の中の .pyc。リンクは含めない。"""
-    return data is not None and name.endswith(".pyc") and name.split("/")[-2:-1] == ["__pycache__"]
-
-
 def checked(folder, strict=False):
     """写しを copied.json と比べ、(番号, ファイル数, 違い) を返す。写しでなければ None。
     __pycache__ は見ない。strict のときは、その中の .pyc だけを見ない。"""
-    actual = {n: b for n, b in files(folder, caches=strict).items() if not compiled(n, b)}
+    actual = {n: b for n, b in files(folder, caches=strict).items()  # リンク（b が None）は、名前が .pyc でも残す
+              if b is None or not (n.endswith(".pyc") and n.split("/")[-2:-1] == ["__pycache__"])}
     manifest = actual.pop(MANIFEST, None)
     if manifest is None:
         return None
