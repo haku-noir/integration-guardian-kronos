@@ -536,10 +536,10 @@ example("backup-create.to-by-person", "人が、控えをほかの場所へ書�
 example("backup-list.ok", "控えの一覧。by は作り手で、自動で作ったものは null", [], {"backups": [BK, BK0]}, env=CLAUDE)
 example("backup-verify.ok", "控えが壊れていないかを確かめる", [BK["id"]], {"backup": BK, "good": True, "problems": []}, env=CLAUDE)
 example("backup-restore.ok", "控えから戻す。今のDBが読めたので、番号を引き継ぎ、厳しくした公開範囲と消した本文を当て直した", [], {
-    "backup": BK, "position": ulid("generation2", NOW) + ":0", "numbers": "carried", "reapplied": {"visibility": 3, "redacted": 1},
+    "backup": BK, "position": ulid("generation2", NOW) + ":121", "numbers": "carried", "reapplied": {"visibility": 3, "redacted": 1},
     "previous_place": "backups/wmh-20300401-1040.sqlite3"}, given={"backup": BK["id"]}, actor="U", env=H)
 example("backup-restore.database-broken", "今のDBが読めない。番号は飛ばし、控えの後の記録から当て直した。壊れたファイルは移して残した", [], {
-    "backup": BK, "position": ulid("generation3", NOW) + ":0", "numbers": "skipped", "reapplied": {"visibility": 4, "redacted": 1},
+    "backup": BK, "position": ulid("generation3", NOW) + ":121", "numbers": "skipped", "reapplied": {"visibility": 4, "redacted": 1},
     "previous_place": "backups/broken-20300401-1040"}, given={"backup": BK["id"]}, actor="U", env=H)
 example("export.ok", "すべての版と公開範囲の値を、1行に1件のJSONで書き出す。人が行う", [], {
     "place": "外付けの保存場所/wmh-20300401.jsonl", "at": at(NOW), "schema": 1, "objects": 68, "bytes": 91824, "sha256": "ab" * 32},
