@@ -94,6 +94,14 @@ ABSENT = "なし"
 FORMS = ("type", "anyOf", "oneOf", "allOf", "const", "enum")
 
 
+class Ref(str):
+    """$ref が指す定義の名前。項目名や値の文字列と区別する。"""
+
+
+def used(value):
+    return {x for x in walk(value) if isinstance(x, Ref)}
+
+
 def shape(defs, node, shared, seen=()):
     """説明を除いた形。$ref は、自分で比べる共通の名前なら名前のまま、ほかは中身に置き換える。"""
     if isinstance(node, list):
@@ -105,8 +113,12 @@ def shape(defs, node, shared, seen=()):
         if key == "description":
             continue
         if key == "$ref":
-            name = value.split("/")[-1]
-            out[key] = name if name in shared or name in seen else shape(defs, defs[name], shared, (*seen, name))
+            found = re.fullmatch(r"#/\$defs/([^/]+)", value)
+            if not found:
+                raise ValueError("調べられない $ref: " + value)
+            name = Ref(found[1])
+            target = defs[name]  # ない定義を指していたら、調べられない
+            out[key] = name if name in shared or name in seen else shape(defs, target, shared, (*seen, name))
         elif key in ("required", "enum"):
             out[key] = sorted(value, key=text)
         elif key == "properties":  # 項目名の description は、項目であって説明ではない
@@ -153,14 +165,16 @@ def label(choice):
 
 
 def differences(values, path, names_only=False):
-    """製品ごとの形を比べ、違う項目を (場所, {製品: 形}) で返す。"""
+    """製品ごとの形を比べ、違う項目を (場所, {製品: 形}, {製品: 相手が参照しない名前}) で返す。"""
     if len({text(v) for v in values.values()}) == 1:
         return []
     found = list(values.values())
+    common = set.intersection(*map(used, found))
     sets = None if names_only else alternatives(values, path)
     if sets:  # 1つずつ比べる。直った分だけが、違いから消える
         every = {key: x for v in sets.values() for key, x in v.items()}
-        return [("%s %s" % (path, label(x)), {p: "あり" if key in v else "なし" for p, v in sets.items()})
+        return [("%s %s" % (path, label(x)), {p: "あり" if key in v else "なし" for p, v in sets.items()},
+                 {p: used(v.get(key)) - common for p, v in sets.items()})
                 for key, x in sorted(every.items()) if not all(key in v for v in sets.values())]
     if all(isinstance(v, dict) for v in found) and (names_only or len({tuple(k for k in FORMS if k in v) for v in found}) == 1):
         keys = sorted({k for v in found for k in v})
@@ -168,7 +182,7 @@ def differences(values, path, names_only=False):
                                                      path + "." + k, not names_only and k == "properties")]
     if all(isinstance(v, list) and any(isinstance(x, (dict, list)) for x in v) for v in found) and len({len(v) for v in found}) == 1:
         return [d for i in range(len(found[0])) for d in differences({p: v[i] for p, v in values.items()}, "%s[%d]" % (path, i))]
-    return [(path, values)]
+    return [(path, values, {p: used(v) - common for p, v in values.items()})]
 
 
 def shape_differences(defs):
@@ -177,13 +191,11 @@ def shape_differences(defs):
     shared = {n for n, ps in owners.items() if len(ps) > 1}
     out = []
     for name in sorted(shared):
-        for path, values in differences({p: shape(defs[p], defs[p][name], shared) for p in owners[name]}, name):
-            used = {p: {x for x in walk(v) if isinstance(x, str) and x in shared} for p, v in values.items()}
+        for path, values, extra in differences({p: shape(defs[p], defs[p][name], shared) for p in owners[name]}, name):
             parts = []
             for p, v in values.items():  # 相手が参照しない共通の名前は、中身の照合値を添える
-                extra = sorted(used[p] - set.intersection(*used.values()))
-                parts.append("%s=%s" % (p, v if v in ("あり", "なし") else short(v))
-                             + "".join("(%s#%s)" % (n, fingerprint(shape(defs[p], defs[p][n], (), (n,)))) for n in extra))
+                named = "".join("(%s#%s)" % (n, fingerprint(shape(defs[p], defs[p][n], (), (n,)))) for n in sorted(extra[p] & shared))
+                parts.append("%s=%s%s" % (p, v if v in ("あり", "なし") else short(v), named))
             out.append(("形 " + path, " ".join(parts)))
     return out
 
@@ -390,14 +402,22 @@ SOLVERS = {
 }
 
 
-def bad_values(case):
-    """値は all と except だけを持ち、可否は allow か deny。そうでないものを返す。"""
-    for item in walk(case):
-        if isinstance(item, dict) and {"all", "except"} & set(item):
-            other = item.get("except", {})
-            words = [item.get("all"), *(other.values() if isinstance(other, dict) else [other])]
-            if set(item) - {"all", "except"} or any(w not in ("allow", "deny") for w in words):
-                yield item
+VALUES = {
+    "combine": lambda c: [*c["in"], c["out"]],
+    "readable": lambda c: [c["value"]],
+    "tighten": lambda c: [c[k] for k in ("value", "before", "after", "out")],
+    "propagate": lambda c: [*c["start"].values(), *(s["value"] for s in c["steps"]), *(v for a in c["after"] for v in a.values())],
+    "session": lambda c: [c["own"], *c["from"], *(line["ai"] for line in c["lines"]), c["out"]],
+    "resync": lambda c: [c[k] for k in ("known", "now", "derived_before", "keep", "derived_after")],
+}
+
+
+def bad_values(kind, case):
+    """値は all を持ち、ほかは except だけ。可否は allow か deny。そうでないものを返す。"""
+    for value in VALUES[kind](case):
+        other = value.get("except", {}) if isinstance(value, dict) else None
+        if not isinstance(other, dict) or set(value) - {"all", "except"} or any(w not in ("allow", "deny") for w in [value.get("all"), *other.values()]):
+            yield value
 
 
 def visibility_cases():
@@ -411,9 +431,9 @@ def visibility_cases():
         for index, case in enumerate(cases):
             count += 1
             title = "%s %s" % (kind, case.get("name", index))
-            wrong = next(bad_values(case), None)
-            if wrong is not None:
-                bad.append("%s: 値は all と except の allow か deny だけ: %s" % (title, text(wrong)))
+            wrong = list(bad_values(kind, case))
+            if wrong:
+                bad.append("%s: 値は all と except の allow か deny だけ: %s" % (title, text(wrong[0])))
             elif kind == "readable" and not isinstance(case.get("out"), bool):
                 bad.append("%s: 答えが真偽値でない" % title)
             else:

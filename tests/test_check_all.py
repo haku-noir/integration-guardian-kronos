@@ -68,6 +68,13 @@ for name, content in json.loads(%r).items():
 '''
 
 
+def loaded():
+    spec = importlib.util.spec_from_file_location("check_all_under_test", CONTRACTS / "check_all.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 class CheckAllTest(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
@@ -200,9 +207,7 @@ class CheckAllTest(unittest.TestCase):
                      "形 who null: wmh=なし acz=あり kbp=なし", "形 who ^[0-9]+$: wmh=なし acz=なし kbp=あり")
 
     def test_item5_compares_everything(self):  # C3：違いの内容から、情報を捨てない
-        spec = importlib.util.spec_from_file_location("check_all_under_test", CONTRACTS / "check_all.py")
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
+        module = loaded()
         typed, other = {"type": "string", "pattern": "^a$"}, {"type": "string", "pattern": "^b$"}
         deep = {"type": "object", "properties": {"x" * 90: {"type": "integer"}}}
         base = {"wmh": {"n": {"anyOf": [typed, deep]}, "u": {"$ref": "#/$defs/n"}, "r": {"$ref": "#/$defs/one_ref"}, "one_ref": typed,
@@ -223,6 +228,29 @@ class CheckAllTest(unittest.TestCase):
         loose = copy.deepcopy(named)
         loose["wmh"]["t"] = loose["kbp"]["t"] = {"pattern": "^a$"}
         self.assertNotEqual(module.shape_differences(loose), module.shape_differences(named))
+
+    def test_item5_references(self):
+        module, typed, flag, null = loaded(), {"type": "string"}, {"type": "boolean"}, {"type": "null"}
+        for ref in ("#/$defs/t/properties/x", "other.json#/$defs/t", "#/definitions/t", "t", "#/$defs/none"):  # 定義の全体だけ
+            with self.assertRaises((ValueError, KeyError), msg=ref):
+                module.shape_differences({p: {"t": typed, "u": {"$ref": ref}} for p in ("wmh", "kbp")})
+        box = {"type": "object", "properties": {"ok": flag}}  # 項目名や列挙の値が、定義の名前と同じでも参照ではない
+        defs = {"wmh": {"ok": flag, "changed": flag, "e": {"enum": ["a"]}, "s": {"type": "object", "properties": {"x": box}}},
+                "kbp": {"ok": flag, "changed": flag, "e": {"enum": ["a", "changed", "ok"]}, "s": {"type": "object", "properties": {}}}}
+        self.assertNotIn("#", str(module.shape_differences(defs)))
+        defs = {"wmh": {"t": typed, "u": {"anyOf": [{"$ref": "#/$defs/t"}, null]}},
+                "kbp": {"t": typed, "u": {"anyOf": [{"type": "integer"}, null]}}}
+        before = module.shape_differences(defs)
+        defs["wmh"]["t"] = defs["kbp"]["t"] = {"type": "string", "maxLength": 3}
+        self.assertNotEqual(module.shape_differences(defs), before)  # 相手が参照しない名前は、中身も違いに入る
+
+    def test_item6_values_are_complete(self):
+        self.data["kbp"]["visibility-cases.json"] = cases = copy.deepcopy(CASES)
+        cases["readable"], cases["combine"][0]["in"] = [{"value": v, "for": "human", "out": True} for v in ({}, "allow")], [{}]
+        cases["tighten"][0]["before"], cases["resync"][0]["derived_after"] = {"except": {}}, {}
+        cases["propagate"][0]["after"], cases["session"][0]["lines"] = [{"R": DENY, "K": None}], [{"ai": {"all": "deny", "except": []}}]
+        self.build("kbp")
+        self.failing(6, *("%s: 値は" % t for t in ("readable 0", "readable 1", "combine 0", "tighten 0", "propagate 一段", "session 読んだ後", "resync 戻った")))
 
     def test_item6_cases_are_complete(self):  # C4
         self.data["kbp"]["visibility-cases.json"] = cases = copy.deepcopy(CASES)
