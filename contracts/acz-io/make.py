@@ -30,8 +30,8 @@ DEFS = {
     "missing": obj({"field": S, "message": S}),
     "ok": obj({"contract": S, "ok": {"const": True}, "space": S, "op": MAYBE(R("ulid")), "data": {"type": "object"},
                "warnings": {"type": "array", "items": R("warning")}, "more": R("more")}, None, False),
-    "error": obj({"contract": S, "ok": {"const": False}, "space": S, "op": MAYBE(R("ulid")),
-                  "error": obj({"code": S, "message": S, "rule": MAYBE(S), "refs": {"type": "array", "items": R("any_ref")},
+    "error": obj({"contract": S, "ok": {"const": False}, "space": MAYBE(S), "op": MAYBE(R("ulid")),
+                  "error": obj({"code": {"enum": ["invalid_input", "not_found", "withheld", "not_permitted", "needs_person", "blocked", "conflict", "op_mismatch", "resync", "busy", "unavailable", "internal", "unsupported"]}, "message": S, "rule": MAYBE(S), "refs": {"type": "array", "items": R("any_ref")},
                                 "missing": {"type": "array", "items": R("missing")}, "next": {"type": "array", "items": S}}, None, False)}, None, False),
     "turn_mark": obj({"no": {"type": "integer", "minimum": 1}, "state": TURN, "undone": B, "ai": R("ai")}, None, False),
     "item_ok": obj({"ref": R("acz_ref"), "status": {"enum": ["ok", "undone"]}, "title": dict(LINE(120), minLength=1),
@@ -56,7 +56,7 @@ DEFS = {
          "source": N, "actor": MAYBE(R("actor_ref")), "op": R("ulid"), "at": R("time")})}}),
     "data_redact": obj({"found": {"type": "array", "items": obj({"ref": R("acz_ref"), "field": {"enum": ["title", "input", "utterance", "tool_result", "note", "message", "handover", "attachment"]}, "count": I}, None, False)},
                         "erased": B, "pending": B, "backups_erased": I,
-                        "outside": {"type": "array", "items": obj({"kind": {"enum": ["provider_history", "workspace_file", "backup_copy", "export"]}, "place": S, "at": MAYBE(R("time"))}, None, False)}}, None, False),
+                        "outside": {"type": "array", "items": obj({"kind": {"enum": ["provider_history", "workspace_file", "backup_copy", "export", "broken"]}, "place": S, "at": MAYBE(R("time"))}, None, False)}}, None, False),
 }
 EXITS = {"0": ["ok"], "1": ["not_found", "withheld", "not_permitted", "needs_person", "resync"], "2": ["invalid_input", "unsupported"], "3": ["busy", "unavailable"], "4": ["internal"]}
 OPS = [("version", [], "data_version"), ("resolve", ["<参照>..."], "data_items"),

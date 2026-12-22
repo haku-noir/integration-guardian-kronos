@@ -385,7 +385,7 @@ example("actor-list.ok", "Actorの一覧。種別は後から変わらない", [
 def grant(g):
     gid, target, right, frm, to, deleg, m = g
     return {"id": ulid(gid, m), "target": r(target), "right": right, "from": r(frm), "to": r(to), "may_delegate": deleg, "effective": True,
-            "at": at(m), "proxy": None}
+            "at": at(m), "proxy": None, "on_behalf_of": r(frm) if right == "answer" else None}
 
 
 example("grant-list.ok", "任せた権利の一覧", ["--to", r("L")], {"grants": [grant(g) for g in GRANTS if g[4] == "L"]}, env=CLAUDE)
@@ -408,6 +408,8 @@ example("goal-require.ok", "条件に、必要な子の目標を結ぶ", [r("G1"
         change=[ch("G1", version=2)])
 example("goal-assess.ok", "条件を、根拠を付けて評価する", [r("G2")], given={"criterion": ulid("c3", 1), "result": "met", "evidence": [r("R4")],
         "note": "1000枚で3回測った"}, actor="L", env=CLAUDE, change=[ch("G2")])
+example("goal-assess.unmet", "満たしていないとする。根拠は要らない", [r("G1")], given={"criterion": ulid("c2", 1), "result": "unmet", "note": "3人のうち1人が2分かかった"},
+        actor="L", env=CLAUDE, change=[ch("G1")])
 example("goal-achieve.ok", "達成を確定する", [r("G2"), "--expect", "9"], given={}, actor="U", env=H, change=[ch("G2", "achieved")])
 example("goal-abandon.ok", "目標を中止する", [r("G3")], given={"reason": "今期は行わない"}, actor="U", env=H, change=[ch("G3", "abandoned")])
 example("goal-reopen.ok", "中止した目標を再開する", [r("G4")], given={"reason": "要望があった"}, actor="U", env=H, change=[ch("G4", "active")])
@@ -462,7 +464,7 @@ example("task-accept.ok", "報告を受け入れる", [r("T2"), "--expect", "17"
         change=[ch("T2", "done"), ch("R2", "accepted")])
 example("task-accept.meets-current", "古い版で行った報告を、今の条件も満たすと示して受け入れる", [r("T13"), "--expect", "10"], given={
     "report": r("R7"), "meets_current": True, "note": "元に戻せることは、画面で確かめた"}, actor="U", env=H, change=[ch("T13", "done"), ch("R7", "accepted")],
-        warnings=[{"code": "older_version", "message": "報告は第1版で行われた。今は第2版", "ref": r("R7")}])
+        warnings=[{"code": "older_version", "message": "報告は、今より古い版で行われた", "ref": r("R7")}])
 example("task-return.ok", "差し戻す", [r("T2"), "--expect", "17"], given={"reason": "壊れた写真ファイルで確かめていない"}, actor="L", env=CLAUDE,
         change=[ch("T2", "in_progress"), ch("R2", "returned")])
 example("task-correct.ok", "受入を取り消し、同じTaskを再開する。使っている対象を知らせる", [r("T6")], given={"reason": "スマホで表示が崩れる"}, actor="L", env=CLAUDE,
@@ -479,7 +481,7 @@ example("run-report.succeeded", "成功を報告する。実行、報告、成�
 example("run-report.conversation-value", "送れないものを読んだ会話での報告。報告の値が、会話の値に合わせて厳しくなる", [r("E3")], given={
     "result": "succeeded", "summary": "預かった写真でも、平均44秒で取り込めた", "body": "3回測り、43秒、44秒、45秒だった。", "checked": "預かった写真1000枚で3回"}, actor="K", env=WITH_FILE,
         change=[ch("E3", "succeeded"), new("report", "r32", "pending"), ch("T5", "in_review")],
-        warnings=[{"code": "stricter_applied", "message": "会話で読んだものに合わせ、codex に送れない値にした", "ref": "wmh:report/" + ulid("new-r32", NOW)}],
+        warnings=[{"code": "stricter_applied", "message": "会話で読んだものに合わせ、公開範囲を厳しくした", "ref": "wmh:report/" + ulid("new-r32", NOW)}],
         ai_file=([{"ai": ALLOW}, line("N3", 1)], [{"ai": ALLOW}, line("N3", 1)]))
 example("run-report.failed", "失敗を報告する。Taskは作業中のまま", [r("E3")], given={
     "result": "failed", "summary": "取り込みが途中で止まった", "body": "700枚目で止まった。原因は分かっていない。"}, actor="K", env=CLAUDE,
@@ -502,11 +504,14 @@ example("doc-revise.ok", "文書の新しい版。元にした版の更新番号
         change=[ch("N1", version=3)])
 example("grant-give.ok", "受入を任せる", [r("T3")], given={"right": "accept", "to": r("D"), "may_delegate": False}, actor="L", env=CLAUDE,
         data={"grant": ulid("g30", NOW)}, change=[ch("T3")])
+example("grant-give.answer", "自分宛ての問いに、先に答えることを任せる。on_behalf_of は誰宛ての問いかで、省くと任せる本人", [r("T5")],
+        given={"right": "answer", "to": r("D"), "may_delegate": True, "on_behalf_of": r("U")}, actor="U", env=H, data={"grant": ulid("g33", NOW)}, change=[ch("T5")])
 example("grant-give.own-results", "上の目標の決定権者が、自分の結果を受け入れてよいと許す", [r("T7")], given={"right": "own-results", "to": r("L")}, actor="U", env=H,
         data={"grant": ulid("g31", NOW)}, change=[ch("T7")])
 example("grant-give.own-results-by-director", "受入を「さらに任せてよい」として任されたディレクターが、リードの自己受入を許す", [r("T8")],
         given={"right": "own-results", "to": r("L")}, actor="D", env=CLAUDE, data={"grant": ulid("g32", NOW)}, change=[ch("T8")])
 example("grant-revoke.ok", "任せた権利を取り消す。その先に任せた分も止まる", [], given={"grant": ulid("g1", 21), "reason": "担当を替える"}, actor="U", env=H, change=[ch("T1")])
+example("grant-take-over.ok", "管理者が、対象の権利を引き取る。前の決定権者が任せた権利は止まる", [r("T3")], given={}, actor="U", env=H, change=[ch("T3")])
 example("link-add.ok", "決定を反映した場所と版を結ぶ", [r("Q3")], given={"to": "git:%s@%s:docs/list.md" % (REPO, C2), "role": "reflected_in"}, actor="L", env=CLAUDE,
         change=[ch("Q3")])
 example("link-remove.ok", "結び付きを外す", [r("Q3")], given={"to": "git:%s@%s:docs/list.md" % (REPO, C1), "role": "reflected_in"}, actor="L", env=CLAUDE,
@@ -531,10 +536,10 @@ example("backup-create.to-by-person", "人が、控えをほかの場所へ書�
 example("backup-list.ok", "控えの一覧。by は作り手で、自動で作ったものは null", [], {"backups": [BK, BK0]}, env=CLAUDE)
 example("backup-verify.ok", "控えが壊れていないかを確かめる", [BK["id"]], {"backup": BK, "good": True, "problems": []}, env=CLAUDE)
 example("backup-restore.ok", "控えから戻す。今のDBが読めたので、番号を引き継ぎ、厳しくした公開範囲と消した本文を当て直した", [], {
-    "backup": BK, "position": ulid("generation2", NOW) + ":0", "numbers": "carried", "reapplied": {"visibility": 3, "redacted": 1},
+    "backup": BK, "position": ulid("generation2", NOW) + ":124", "numbers": "carried", "reapplied": {"visibility": 3, "redacted": 1},
     "previous_place": "backups/wmh-20300401-1040.sqlite3"}, given={"backup": BK["id"]}, actor="U", env=H)
 example("backup-restore.database-broken", "今のDBが読めない。番号は飛ばし、控えの後の記録から当て直した。壊れたファイルは移して残した", [], {
-    "backup": BK, "position": ulid("generation3", NOW) + ":0", "numbers": "skipped", "reapplied": {"visibility": 4, "redacted": 1},
+    "backup": BK, "position": ulid("generation3", NOW) + ":125", "numbers": "skipped", "reapplied": {"visibility": 4, "redacted": 1},
     "previous_place": "backups/broken-20300401-1040"}, given={"backup": BK["id"]}, actor="U", env=H)
 example("export.ok", "すべての版と公開範囲の値を、1行に1件のJSONで書き出す。人が行う", [], {
     "place": "外付けの保存場所/wmh-20300401.jsonl", "at": at(NOW), "schema": 1, "objects": 68, "bytes": 91824, "sha256": "ab" * 32},
@@ -545,10 +550,10 @@ example("review.cancel", "代理の記録を取り消す。問いは未解決に
 example("redact.look", "消す前に、同じ文字列のある所を一覧で見る。文字列は標準入力で渡す", ["--match", "-", "--dry-run"], {
     "found": [{"ref": r("R4"), "field": "body", "count": 1}, {"ref": r("N1", 1), "field": "body", "count": 2}, {"ref": r("N1", 2), "field": "body", "count": 2}],
     "erased": False, "pending": False, "backups_erased": 0, "outside": []}, actor="U", env=H)
-example("redact.ok", "消す。控えの中も消す。ほかの場所の写しは一覧で知らせる", ["--match", "-", "--reason", "鍵を貼り付けていた"], {
+example("redact.ok", "消す。控えの中も消す。ほかの場所の写しは一覧で知らせる", ["--match", "-", "--reason", "APIキーを貼り付けていた"], {
     "found": [{"ref": r("R4"), "field": "body", "count": 1}, {"ref": r("N1", 1), "field": "body", "count": 2}, {"ref": r("N1", 2), "field": "body", "count": 2}],
     "erased": True, "pending": False, "backups_erased": 12, "outside": [{"kind": "backup_copy", "place": "外付けの保存場所", "at": at(40)}]}, actor="U", env=H,
-        warnings=[{"code": "revoke_secret", "message": "AIに送った分は消えない。鍵そのものを無効にしてください"}])
+        warnings=[{"code": "revoke_secret", "message": "AIに送った分は消えない。APIキーそのものを無効にしてください"}])
 
 # ==== 断る例 ====
 example("task-add.no-title", "入力の形が違う", [], given={"purpose": "題を書き忘れた"}, actor="K", env=CLAUDE,
@@ -606,12 +611,12 @@ example("run-start.waiting", "依存と、答えを待っている", [r("T3")], 
 example("task-depend.cancelled", "中止したTaskには依存できない", [r("T9")], given={"on": r("T10"), "kind": "done"}, actor="L", env=CLAUDE,
         error=err("blocked", "先のTaskは中止されているため、待っても解けない", rule="WMH-16", refs=[r("T10")]))
 example("task-edit.cycle", "親子の循環になる", [r("T1")], given={"parent": r("T2")}, actor="U", env=H,
-        error=err("blocked", "「撮影日を読み取る」は、このTaskの下にある", rule="WMH-5", refs=[r("T2")]))
+        error=err("blocked", "親にしようとしたTaskは、このTaskの下にある", rule="WMH-5", refs=[r("T2")]))
 example("goal-achieve.unmet", "満たしていない条件がある", [r("G1"), "--expect", "5"], given={}, actor="U", env=H,
         error=err("blocked", "確かめていない条件が2つある", rule="WMH-6", missing=[
             (ulid("c1", 1), "撮影日のない写真も、抜けずに一覧に出る"), (ulid("c2", 1), "試した3人の全員が、目当ての写真を1分以内に見つける")], nxt=["goal assess"]))
-example("doc-add.secret", "秘密らしい文字列がある。場所だけを知らせる", [], given={"title": "つなぎ方", "body": "（鍵を含む本文）"}, actor="L", env=CLAUDE,
-        error=err("blocked", "body の2行目に、鍵の形をした文字列がある。消すか、秘密ではないと確かめてください", rule="WMH-28", nxt=["doc add --secret-checked"]))
+example("doc-add.secret", "秘密らしい文字列がある。場所だけを知らせる", [], given={"title": "つなぎ方", "body": "（APIキーを含む本文）"}, actor="L", env=CLAUDE,
+        error=err("blocked", "body の2行目に、APIキーの形をした文字列がある。消すか、秘密ではないと確かめてください", rule="WMH-28", nxt=["doc add --secret-checked"]))
 example("task-accept.conflict", "読んだ後に変わった", [r("T2"), "--expect", "16"], given={"report": r("R2")}, actor="L", env=CLAUDE,
         error=err("conflict", "読んだ後に変わった。今の更新番号は17", rule="WMH-11", nxt=["show"], refs=[r("T2", 2)]))
 example("question-conclude.target-changed", "尋ねた後に、対象の文書に新しい版が出た", [r("Q5"), "--expect", "1"], given={"choice": 1}, actor="U", env=H,
@@ -621,10 +626,8 @@ example("run-start.op-mismatch", "同じ操作IDで、内容が違う", [r("T1")
         error=err("op_mismatch", "この操作IDは、別の内容で使われている", rule="WMH-10"))
 example("init.other-place", "cosmos.toml に、別の場所が書いてある", ["--data", "D:/cosmos"], given={"admin_name": "利用者"}, env=H,
         error=err("blocked", "データの根元は、設定ファイルで E:/cosmos に決まっている。3製品で同じ場所を使うため、別の場所には作れない", nxt=["init"]))
-example("task-add.busy", "書き込みが混み合っている。同じ操作IDで送り直せる", [], given={"title": "題"}, actor="K", env=CLAUDE,
-        error=err("busy", "5秒待っても書き込めなかった"))
-example("task-add.restoring", "控えから戻している途中。終わってから送り直す", [], given={"title": "題"}, actor="K", env=CLAUDE,
-        error=err("busy", "控えから戻している途中。終わってから送り直してください"))
+example("task-add.busy", "ほかの変更、控え、控えから戻す操作のどれかが続いている。同じ操作IDで送り直せる", [], given={"title": "題"}, actor="K", env=CLAUDE,
+        error=err("busy", "5秒待っても、ほかの変更、控え、控えから戻す操作のどれかが終わらなかった"))
 example("resolve.unavailable", "DBを開けない", [r("T2")], error=err("unavailable", "領域 main のDBを開けない"), env=CLAUDE)
 example("task-add.value-file-unreadable", "会話の値のファイルが読めない。書くものの値を決められないので、エージェントの書き込みを断る", [], given={"title": "題"}, actor="K",
         env=WITH_FILE, error=err("unavailable", "会話の値のファイルが読めない", rule="WMH-33"))

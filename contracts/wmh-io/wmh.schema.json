@@ -25,11 +25,11 @@
   },
   "wmh_ref": {
    "type": "string",
-   "pattern": "^wmh:(project|actor|goal|question|task|run|report|artifact|doc)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?(#.+)?$"
+   "pattern": "^wmh:((project|actor|run)/[0-9A-HJKMNP-TV-Z]{26}|(goal|question|task|report|artifact|doc)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?(#.+)?)$"
   },
   "actor_ref": {
    "type": "string",
-   "pattern": "^wmh:(actor)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?(#.+)?$"
+   "pattern": "^wmh:actor/[0-9A-HJKMNP-TV-Z]{26}$"
   },
   "evidence_ref": {
    "description": "根拠や判断に使う参照。版か、IDだけで中身が決まる種類に限る",
@@ -759,7 +759,7 @@
      "type": "array",
      "items": {
       "type": "string",
-      "pattern": "^wmh:(project)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?(#.+)?$"
+      "pattern": "^wmh:project/[0-9A-HJKMNP-TV-Z]{26}$"
      }
     },
     "depends_on": {
@@ -846,7 +846,7 @@
      "type": "array",
      "items": {
       "type": "string",
-      "pattern": "^wmh:(run)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?(#.+)?$"
+      "pattern": "^wmh:run/[0-9A-HJKMNP-TV-Z]{26}$"
      }
     },
     "report_in_review": {
@@ -1064,7 +1064,7 @@
      "type": "array",
      "items": {
       "type": "string",
-      "pattern": "^wmh:(project)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?(#.+)?$"
+      "pattern": "^wmh:project/[0-9A-HJKMNP-TV-Z]{26}$"
      }
     },
     "achievement": {
@@ -1564,7 +1564,7 @@
     },
     "run": {
      "type": "string",
-     "pattern": "^wmh:(run)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?(#.+)?$"
+     "pattern": "^wmh:run/[0-9A-HJKMNP-TV-Z]{26}$"
     },
     "result": {
      "enum": [
@@ -1743,7 +1743,7 @@
      "anyOf": [
       {
        "type": "string",
-       "pattern": "^wmh:(run)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?(#.+)?$"
+       "pattern": "^wmh:run/[0-9A-HJKMNP-TV-Z]{26}$"
       },
       {
        "type": "null"
@@ -1851,7 +1851,7 @@
      "type": "array",
      "items": {
       "type": "string",
-      "pattern": "^wmh:(project)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?(#.+)?$"
+      "pattern": "^wmh:project/[0-9A-HJKMNP-TV-Z]{26}$"
      }
     },
     "note": {
@@ -1884,7 +1884,7 @@
      "anyOf": [
       {
        "type": "string",
-       "pattern": "^wmh:(project)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?(#.+)?$"
+       "pattern": "^wmh:project/[0-9A-HJKMNP-TV-Z]{26}$"
       },
       {
        "type": "null"
@@ -2530,6 +2530,16 @@
        "type": "null"
       }
      ]
+    },
+    "on_behalf_of": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/actor_ref"
+      },
+      {
+       "type": "null"
+      }
+     ]
     }
    },
    "required": [
@@ -3013,7 +3023,7 @@
     },
     "parent": {
      "type": "string",
-     "pattern": "^wmh:(project)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?(#.+)?$"
+     "pattern": "^wmh:project/[0-9A-HJKMNP-TV-Z]{26}$"
     },
     "derived_from": {
      "type": "array",
@@ -3075,7 +3085,7 @@
      "anyOf": [
       {
        "type": "string",
-       "pattern": "^wmh:(project)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?(#.+)?$"
+       "pattern": "^wmh:project/[0-9A-HJKMNP-TV-Z]{26}$"
       },
       {
        "type": "null"
@@ -3141,23 +3151,47 @@
    "additionalProperties": true
   },
   "input_visibility": {
-   "type": "object",
-   "properties": {
-    "ai": {
-     "$ref": "#/$defs/ai"
+   "anyOf": [
+    {
+     "type": "object",
+     "properties": {
+      "ai": {
+       "$ref": "#/$defs/ai"
+      },
+      "external": {
+       "$ref": "#/$defs/external"
+      },
+      "linked": {
+       "type": "boolean"
+      },
+      "reason": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "ai"
+     ],
+     "additionalProperties": true
     },
-    "external": {
-     "$ref": "#/$defs/external"
-    },
-    "linked": {
-     "type": "boolean"
-    },
-    "reason": {
-     "type": "string"
+    {
+     "type": "object",
+     "properties": {
+      "external": {
+       "$ref": "#/$defs/external"
+      },
+      "linked": {
+       "type": "boolean"
+      },
+      "reason": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "external"
+     ],
+     "additionalProperties": true
     }
-   },
-   "required": [],
-   "additionalProperties": true
+   ]
   },
   "input_backup_create": {
    "type": "object",
@@ -3280,7 +3314,7 @@
      "type": "array",
      "items": {
       "type": "string",
-      "pattern": "^wmh:(project)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?(#.+)?$"
+      "pattern": "^wmh:project/[0-9A-HJKMNP-TV-Z]{26}$"
      }
     },
     "derived_from": {
@@ -3384,7 +3418,7 @@
      "type": "array",
      "items": {
       "type": "string",
-      "pattern": "^wmh:(project)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?(#.+)?$"
+      "pattern": "^wmh:project/[0-9A-HJKMNP-TV-Z]{26}$"
      }
     },
     "title": {
@@ -4119,7 +4153,7 @@
      "type": "array",
      "items": {
       "type": "string",
-      "pattern": "^wmh:(project)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?(#.+)?$"
+      "pattern": "^wmh:project/[0-9A-HJKMNP-TV-Z]{26}$"
      }
     },
     "requester": {
@@ -4244,7 +4278,7 @@
      "type": "array",
      "items": {
       "type": "string",
-      "pattern": "^wmh:(project)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?(#.+)?$"
+      "pattern": "^wmh:project/[0-9A-HJKMNP-TV-Z]{26}$"
      }
     },
     "requester": {
@@ -4809,7 +4843,7 @@
      "type": "array",
      "items": {
       "type": "string",
-      "pattern": "^wmh:(project)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?(#.+)?$"
+      "pattern": "^wmh:project/[0-9A-HJKMNP-TV-Z]{26}$"
      }
     },
     "derived_from": {
@@ -4933,12 +4967,21 @@
     },
     "may_delegate": {
      "type": "boolean"
+    },
+    "on_behalf_of": {
+     "$ref": "#/$defs/actor_ref"
     }
    },
    "required": [
     "right",
     "to"
    ],
+   "additionalProperties": true
+  },
+  "input_grant_take-over": {
+   "type": "object",
+   "properties": {},
+   "required": [],
    "additionalProperties": true
   },
   "input_grant_revoke": {

@@ -65,7 +65,7 @@
     },
     {
      "type": "string",
-     "pattern": "^git:[^@]+@[0-9a-f]{7,64}:.+$"
+     "pattern": "^git:[^@]+@[0-9a-f]{7,64}(:.+)?$"
     },
     {
      "type": "string",
@@ -2975,7 +2975,8 @@
      "minimum": 0
     },
     "sha256": {
-     "type": "string"
+     "type": "string",
+     "pattern": "^[0-9a-f]{64}$"
     }
    },
    "required": [

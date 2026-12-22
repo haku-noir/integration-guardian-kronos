@@ -1,7 +1,7 @@
 {
  "name": "capture.thread",
  "op": "capture",
- "about": "担当のない会話からの投入",
+ "about": "担当のない会話からの投入。この会話は、WMHとACZの例には出てこない",
  "env": {
   "KBP_FOR": "ai:claude",
   "KBP_ACTOR": "acz:thread/01QAP30VM05MV6ECG6W7CTEXBS",

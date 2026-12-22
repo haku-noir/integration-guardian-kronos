@@ -11,7 +11,7 @@
   "kbp",
   "resolve",
   "ad:thread/0a1b2c3d4e5f#seq=11762..11765",
-  "x-05b306cc259032bd",
+  "x-0123456789abcdef",
   "ad:thread/ffff00001111#seq=3..3",
   "--space",
   "main",
@@ -45,7 +45,7 @@
      "external": "none"
     },
     {
-     "ref": "x-05b306cc259032bd",
+     "ref": "x-0123456789abcdef",
      "status": "ok",
      "title": "日付の読み取りを試す",
      "summary": "写真20枚で、更新日から日付を決めた",
@@ -54,7 +54,7 @@
      "current_version": null,
      "changed": false,
      "rev": null,
-     "replaced_by": "git:7c6b5a49382716055f4e3d2c1b0a99887766554a@9999bbbb0000cccc1111dddd2222eeee3333ffff:docs/ai-context/x-05b306cc259032bd/RESULT.md",
+     "replaced_by": "git:7c6b5a49382716055f4e3d2c1b0a99887766554a@9999bbbb0000cccc1111dddd2222eeee3333ffff:docs/ai-context/x-0123456789abcdef/RESULT.md",
      "updated_at": "2030-04-01T09:01:00.000Z",
      "ai": {
       "all": "allow",
@@ -100,7 +100,7 @@
     }
    },
    {
-    "ref": "x-05b306cc259032bd",
+    "ref": "x-0123456789abcdef",
     "ai": {
      "all": "allow",
      "except": {}

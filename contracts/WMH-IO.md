@@ -27,7 +27,7 @@
 - `data.items` には、元になった対象を先に書く。
 - 参照の版は、版を持つ対象にだけ付く。下書きは版を持たず、`version` は `null` になる。
 - 対象は送れるが、添えた文章だけが送れないときは、その文章を `null` にし、`hidden` に項目の名前を並べる。
-- `error` と `warnings` の文にも、読む相手に送れない対象の題を入れない。参照だけを示す（例は `task-depend.withheld`）。
+- `error` と `warnings` の文には、対象の題や中身を入れない。参照だけを示す（例は `task-depend.withheld`）。
 
 `warnings` の記号：
 
@@ -42,7 +42,7 @@
 | `backup_note_failed` | 厳しくしたことか消したことを、控えの場所の記録に書けなかった。次の操作で足す |
 | `revoke_secret` | 消しても届かない所がある。秘密そのものを無効にしてほしい |
 
-知らない記号は、`message` をそのまま示せばよい。
+知らない記号は、`message` をそのまま示せばよい。変更の操作では、`message` に版の番号やプロバイダの名前を入れない。同じ操作IDの再送で、同じ知らせを返すため。
 
 ## 3　読む操作
 
@@ -69,6 +69,8 @@
 - `links` の `match` は、`overlap`（範囲が重なる）、`whole`（箇所を付けずに全体へ結んだ）、`object`（箇所を指定せずに引いた）、`unclear`（行と見出しのように、書き方が違って比べられない）。例は `links.range`、`links.unclear`。
 - `backup` の `by` は、作り手。自動で作ったものは `null`。各月の最初の1個は、作り手ごとに残る。
 - 差し戻しと受入の取り消しの理由は、報告の `detail.returned` にある。判断、回答、差し戻しには、操作IDの `op` が付く。
+- `changes` の `source` は、対象の発端。`history` の `source` は、その操作の発端。
+- 位置は「世代:通し番号」。控えから戻すと世代が変わり、通し番号は控えの続きになる。当て直した公開範囲と消去も、1件ずつ変化として続きに記録する。
 - 始めに全体を読むときは、先に `changes` で位置を取り、一覧を読み、その位置から続ける。読んでいる間の変化を落とさない。
 
 ### 会話の値のファイル
@@ -120,6 +122,7 @@
 | `created` | 作られた |
 | `version` | 新しい版ができた |
 | `state` | 状態が変わった |
+| `edited` | 題、要点、名前が変わった。版は増えない |
 | `run` | 実行が始まった、終わった |
 | `answer` | 問いに回答か質問返しが届いた |
 | `acceptance` | 受け入れた、差し戻した、受入を取り消した。対象は報告。Taskの状態は、別に `state` で出る |
@@ -157,7 +160,7 @@
 | `goal edit <goal>` | — | `ai`・`external` を除く上と同じもの。`reason` |
 | `goal start <goal>` | — | — |
 | `goal require <goal>` | `criterion` `child` | `remove` |
-| `goal assess <goal>` | `criterion` `result` | `evidence`（`met` なら要る） `note` |
+| `goal assess <goal>` | `criterion` `result` | `evidence`（`met` なら要る。必要な子の目標がある条件では省ける） `note` |
 | `goal achieve <goal>` | `--expect` | `note` |
 | `goal abandon・reopen <goal>` | `reason` | — |
 | `question ask` | `kind` `title` `text`。決める問いは `to` も | `summary` `options` `recommended` `recommended_reason` `targets` `links` `person_only` `requester` `conclusion` 公開範囲。組で出すときは `group_title` と `questions` |
@@ -184,7 +187,8 @@
 | `artifact integrated <artifact@版>` | `into` `as` | — |
 | `doc add` | `title` `body` | `summary` `state` `projects` 公開範囲 |
 | `doc revise <doc>` | `--expect` | `body` `summary` `state` `replaced_by` `note` `derived_from` |
-| `grant give <goal・task・doc>` | `right` `to` | `may_delegate` |
+| `grant give <goal・task・doc>` | `right` `to` | `may_delegate` `on_behalf_of`（`right` が `answer` のときだけ。誰宛ての問いか。省くと任せる本人） |
+| `grant take-over <goal・task・doc>` | — | — |
 | `grant revoke` | `grant` | `reason` |
 | `link add・remove <参照>` | `to` `role`（`reflected_in` か `related`） | — |
 | `review` | `items` に `record` と `action`（`confirm` か `cancel`） | `reason` |
@@ -194,6 +198,7 @@
 | `export` | `to`（書き出すファイル） | — |
 
 - `init` に、操作する人の指定は要らない。
+- `grant take-over` は、管理者が権利を引き取る、WMHだけの操作。
 - `backup restore` の返事の `numbers` は、すべての対象で番号を引き継げたら `carried`、一つでも飛ばしたら `skipped`。`previous_place` は、戻す前の内容の控え。読めなかったときは、移したファイルのフォルダ。
 - `redact` の返事の `outside` の `kind` は、`backup_copy`（ほかの場所の控え）、`export`（書き出したファイル）、`broken`（壊れて移したDB）。
 - 「公開範囲」は `ai`、`external`、`derived_from`。後から変えるときは `visibility` を使う。`derived_from` には内容の元を並べ、ほかの製品の参照には、その値も一緒に渡す。
@@ -214,4 +219,4 @@
 | `conflict` | `task-accept.conflict`、`question-conclude.target-changed` | WMH-1、11 |
 | `op_mismatch` | `run-start.op-mismatch` | WMH-10 |
 | `resync` | `changes.resync` | — |
-| `busy`、`unavailable`、`internal`、`unsupported` | `task-add.busy`、`task-add.restoring`、`resolve.unavailable`、`task-add.value-file-unreadable`、`resolve.internal`、`list.unsupported`、`resolve.newer-database` | WMH-33、38 |
+| `busy`、`unavailable`、`internal`、`unsupported` | `task-add.busy`、`resolve.unavailable`、`task-add.value-file-unreadable`、`resolve.internal`、`list.unsupported`、`resolve.newer-database` | WMH-33、38 |

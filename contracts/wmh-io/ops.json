@@ -611,6 +611,16 @@
    "expect": false
   },
   {
+   "op": "grant take-over",
+   "type": "change",
+   "args": [
+    "<goal・task・doc>"
+   ],
+   "input": "input_grant_take-over",
+   "data": "data_changed",
+   "expect": false
+  },
+  {
    "op": "grant revoke",
    "type": "change",
    "args": [],

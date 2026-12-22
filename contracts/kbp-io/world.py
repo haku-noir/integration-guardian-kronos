@@ -40,6 +40,9 @@ def thread(name, turns=None):
 
 REPO = "9f1c2d3e4b5a69788796a5b4c3d2e1f00f1e2d3c"          # 写真整理アプリ
 OLD = "7c6b5a49382716055f4e3d2c1b0a99887766554a"           # 凍結した、前のアプリ
+# 取り込み元「写真整理アプリ」で、パスの型ごとに人が決めた公開範囲の初期値。試し用の文書だけ、codex に送れない
+PATH_VALUES = [("docs/design/**", ALLOW), ("docs/trial/**", NO_CODEX), ("README.md", ALLOW)]
+COMMIT_MINUTE = 76                      # C3 のコミットの日時
 C1, C3 = "1111aaaa2222bbbb3333cccc4444dddd5555eeee", "3333cccc4444dddd5555eeee6666ffff7777aaaa"
 C8, C9 = "8888aaaa9999bbbb0000cccc1111dddd2222eeee", "9999bbbb0000cccc1111dddd2222eeee3333ffff"
 
@@ -181,6 +184,11 @@ prop("P8", 82, "revise", "K7", "accepted", 2, "K", "other", None, "取り込み�
      [("body", None, "止まった所から続ける。")], base=1, basis=["K7"], source=thread("K", 11), checks=[("examples", True, "照合例2件が通った")],
      decisions=[judged("accepted", "U", 84, recorded="L", source=thread("L", 16), proxy="unreviewed", author="K", made=2, before=1)])
 
+# コミットの全体を根拠にした変更案。該当箇所がないので、抜粋は写さない。値は、取り込み元で最も厳しいもの
+prop("P11", 98, "new", None, "open", 1, "K", "other", None, "撮影日の読み方を変えたら、並べ替えも確かめる", "読む順を変えると、並び順も変わる", "読む順を変えたコミットの後に、並び順が変わったため",
+     [("title", None, "撮影日の読み方を変えたら、並べ替えも確かめる")], source=thread("K", 18), ai=NO_CODEX, basis=["git:%s@%s" % (REPO, C3)],
+     evidence=[("v14", "git:%s@%s" % (REPO, C3), "case", "unchecked", None, "same", NO_CODEX)], checks=[("examples", True, "照合例2件が通った")])
+
 # 代わりに記録された採用を、利用者が取り消したもの。作った知識K8は廃止になった
 prop("P10", 78, "new", None, "returned", 3, "K", "other", None, "一覧の色分けは、三つまでにする", "四つ以上では、見分けにくい", "一覧で取り違えたため", [("title", None, "一覧の色分けは、三つまでにする")],
      source=thread("K", 9), basis=[thread("K", 9)], evidence=[("v13", thread("K", 9), "origin", "checked", "四色では、二つを取り違えた。", "same", ALLOW)], checks=[("examples", True, "照合例2件が通った")],
@@ -210,7 +218,7 @@ S = {"S1": dict(id=ulid("kbp-S1", 5), minute=5, kind="paper", title="写真に�
                 state="available", ai=ALLOW, place="archive/ad-thread/0a1b2c.md", terms=None, caution=None, own=True, toc=[], digest="b" * 64,
                 old="ad:thread/0a1b2c3d4e5f")}
 OLD_LINES = {(11762, 11765): (41, 47), (11770, 11770): None}     # 写しにある発言と、ツールの結果だけの番号
-OLD_IDS = {"x-05b306cc259032bd": "git:%s@%s:docs/ai-context/x-05b306cc259032bd/RESULT.md" % (OLD, C9)}
+OLD_IDS = {"x-0123456789abcdef": "git:%s@%s:docs/ai-context/x-0123456789abcdef/RESULT.md" % (OLD, C9)}
 
 
 def sref(key, version=None, place=""):

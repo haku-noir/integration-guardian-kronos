@@ -36,16 +36,20 @@ SUMMARY = {"type": "string", "maxLength": 240, "pattern": "^[^\\n\\r]*$"}
 ULID = "[0-9A-HJKMNP-TV-Z]{26}"
 KINDS = ["project", "actor", "goal", "question", "task", "run", "report", "artifact", "doc"]
 
+NOW = ["project", "actor", "run"]        # 約束2章で「今の値だけ」の種類
+
 
 def enum(*v):
     return {"enum": list(v)}
 
 
 def wref(*kinds, version=False):
-    """WMHの参照。version=True なら版まで要る。"""
-    k = "|".join(kinds or KINDS)
+    """WMHの参照。version=True なら版まで要る。今の値だけの種類（NOW）は、版も箇所も持たない。"""
+    kinds = kinds or KINDS
+    now, rest = [k for k in kinds if k in NOW], [k for k in kinds if k not in NOW]
     v = "@[1-9][0-9]*" if version else "(@[1-9][0-9]*)?"
-    return {"type": "string", "pattern": "^wmh:(%s)/%s%s(#.+)?$" % (k, ULID, v)}
+    parts = (["%s/%s" % (now[0] if len(now) == 1 else "(%s)" % "|".join(now), ULID)] if now else []) + (["(%s)/%s%s(#.+)?" % ("|".join(rest), ULID, v)] if rest else [])
+    return {"type": "string", "pattern": "^wmh:%s$" % (parts[0] if len(parts) == 1 else "(%s)" % "|".join(parts))}
 
 
 defs = {
@@ -190,7 +194,7 @@ defs.update({
     "grant": obj({"id": ref("ulid"), "target": wref("goal", "task", "doc"),
                   "right": enum("manage", "plan", "accept", "achieve", "answer", "own-results"),
                   "to": ref("actor_ref"), "from": ref("actor_ref"), "may_delegate": B, "effective": B,
-                  "at": ref("time")}, {"proxy": null(enum("unreviewed", "confirmed", "rejected"))}),
+                  "at": ref("time")}, {"proxy": null(enum("unreviewed", "confirmed", "rejected")), "on_behalf_of": null(ref("actor_ref"))}),
     "data_grants": obj({"grants": arr(ref("grant"))}),
     "data_links": obj({"ref": ref("any_ref"), "restricted": arr(ref("restricted")),
                        "items": arr(obj({"ref": ref("wmh_ref"), "role": S, "title": TITLE, "state": S, "to": ref("any_ref"),
@@ -241,7 +245,8 @@ inputs = {
     "project edit": obj({}, {"title": TITLE, "summary": SUMMARY, "parent": null(wref("project")), "state": enum("active", "retired")}),
     "actor add": obj({"name": TITLE, "kind": enum("person", "agent", "automation")}, {"admin": B}),
     "actor edit": obj({}, {"name": TITLE, "admin": B, "state": enum("active", "retired")}),
-    "visibility": obj({}, {"ai": ref("ai"), "external": ref("external"), "linked": B, "reason": S}),
+    "visibility": {"anyOf": [obj({"ai": ref("ai")}, {"external": ref("external"), "linked": B, "reason": S}),
+                             obj({"external": ref("external")}, {"linked": B, "reason": S})]},
     "backup create": obj({}, {"to": S}),
     "backup restore": {"anyOf": [obj({"backup": ref("ulid")}, {"accept_loss": B}), obj({"place": S}, {"accept_loss": B})]},
     "export": obj({"to": S}),
@@ -293,7 +298,8 @@ inputs = {
     "doc revise": obj({}, dict({"body": S, "summary": SUMMARY, "state": enum("draft", "current", "replaced", "rejected"),
                                 "replaced_by": wref("doc"), "note": S}, **derived)),
     "grant give": obj({"right": enum("manage", "plan", "accept", "achieve", "answer", "own-results"),
-                       "to": ref("actor_ref")}, {"may_delegate": B}),
+                       "to": ref("actor_ref")}, {"may_delegate": B, "on_behalf_of": ref("actor_ref")}),
+    "grant take-over": obj({}),
     "grant revoke": obj({"grant": ref("ulid")}, {"reason": S}),
     "link add": obj({"to": ref("any_ref"), "role": enum("reflected_in", "related")}),
     "link remove": obj({"to": ref("any_ref"), "role": enum("reflected_in", "related")}),
@@ -340,7 +346,7 @@ reads = {
 targets = {"init": None, "project add": None, "actor add": None, "goal add": None, "question ask": None, "task add": None,
            "artifact add": None, "doc add": None, "review": None, "redact": None, "grant revoke": None,
            "question conclude": "<question>", "run start": "<task>", "run report": "<taskかrun>", "run settle": "<run>",
-           "grant give": "<goal・task・doc>", "link add": "<参照>", "link remove": "<参照>",
+           "grant give": "<goal・task・doc>", "grant take-over": "<goal・task・doc>", "link add": "<参照>", "link remove": "<参照>",
            "visibility": "<参照>...", "backup create": None, "backup restore": None, "export": None, "artifact integrated": "<artifact@版>"}
 need_expect = {"task accept", "task return", "goal achieve", "question conclude", "doc revise"}
 ops = []
