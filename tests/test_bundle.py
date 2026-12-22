@@ -1,5 +1,7 @@
 """束の写しの道具（contracts/bundle.py）の試験。一時フォルダの小さなGitリポジトリで行う。"""
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import shutil
@@ -145,7 +147,9 @@ class BundleTest(unittest.TestCase):
                 raise OSError("置けない")
             rename(source, target)
 
-        with mock.patch.object(os, "rename", fail_on_second), self.assertRaises(OSError):
+        exists = os.path.exists
+        unsure = mock.patch.object(os.path, "exists", lambda p: not str(p).endswith("old") and exists(p))  # 存在の確認に頼らない
+        with mock.patch.object(os, "rename", fail_on_second), unsure, self.assertRaises(OSError):
             module.copy("1.0-r1", str(self.copy))
         self.assertEqual(self.snapshot(self.copy), before)
         self.assertEqual(os.listdir(self.copy.parent), ["contracts"])
@@ -163,17 +167,55 @@ class BundleTest(unittest.TestCase):
             module.copy("1.0-r1", str(self.copy))
         return str(stopped.exception)
 
-    def test_copy_that_cannot_be_restored_is_kept(self):  # B1
+    def test_copy_set_aside_is_kept_until_it_is_settled(self):  # B1
         self.make_copy()
-        before, rename = self.snapshot(self.copy), os.rename
+        module, before, rename = self.load(), self.snapshot(self.copy), os.rename
+        for error in (OSError, KeyboardInterrupt):  # 戻すところで失敗しても、途中で止められても
+            def only_set_aside(source, target):
+                if Path(source) != self.copy:
+                    raise error("置けない")
+                rename(source, target)
 
-        def only_set_aside(source, target):
-            if Path(source) != self.copy:
-                raise OSError("置けない")
-            rename(source, target)
+            shown = io.StringIO()
+            with mock.patch.object(os, "rename", only_set_aside), contextlib.redirect_stderr(shown), self.assertRaises(error):
+                module.copy("1.0-r1", str(self.copy))
+            kept = Path(shown.getvalue().splitlines()[-1])
+            self.assertEqual(self.snapshot(kept), before)
+            rename(kept, self.copy)
+            shutil.rmtree(kept.parent)
+        with mock.patch.object(os, "rename", side_effect=PermissionError("使用中")), self.assertRaises(PermissionError):
+            module.copy("1.0-r1", str(self.copy))  # よけられなければ、何も残さない
+        self.assertEqual(os.listdir(self.copy.parent), ["contracts"])
 
-        kept = Path(self.stopped_copy(only_set_aside).splitlines()[-1])
-        self.assertEqual(self.snapshot(kept), before)
+    def test_only_compiled_files_in_caches_are_replaced(self):
+        for name in ("sub/__pycache__/memo.txt", "__pycache__/linked"):
+            self.make_copy()
+            if name.endswith("linked"):
+                (self.copy / "__pycache__").mkdir()
+                link(self.origin, self.copy / name)
+            else:
+                write(self.copy / name, "x")
+            code, out = self.make_copy()
+            self.assertEqual(code, 1, out)
+            self.assertIn("余分: " + name, out)
+            self.assertTrue(os.path.lexists(self.copy / name))
+            shutil.rmtree(self.copy)
+        self.make_copy()
+        write(self.copy / "__pycache__" / "x.pyc", "x")
+        code, out = self.make_copy()
+        self.assertEqual(code, 0, out)
+
+    def test_destination_that_is_a_link_stops(self):
+        self.make_copy()
+        real = self.copy.with_name("real")
+        os.rename(self.copy, real)
+        link(real, self.copy)
+        before = self.snapshot(real)
+        code, out = self.make_copy()
+        self.assertEqual(code, 1, out)
+        self.assertIn("リンク", out)
+        self.assertEqual(self.snapshot(real), before)
+        self.assertEqual(sorted(os.listdir(self.copy.parent)), ["contracts", "real"])
 
     def test_file_added_after_the_check_is_not_lost(self):  # B2
         self.make_copy()

@@ -58,9 +58,15 @@ def differences(expected, actual):
             + [("余分", n) for n in sorted(set(actual) - set(expected))])
 
 
-def checked(folder):
-    """写しを copied.json と比べ、(番号, ファイル数, 違い) を返す。写しでなければ None。"""
-    actual = files(folder)
+def compiled(name, data):
+    """__pycache__ の中の .pyc。リンクは含めない。"""
+    return data is not None and name.endswith(".pyc") and name.split("/")[-2:-1] == ["__pycache__"]
+
+
+def checked(folder, strict=False):
+    """写しを copied.json と比べ、(番号, ファイル数, 違い) を返す。写しでなければ None。
+    __pycache__ は見ない。strict のときは、その中の .pyc だけを見ない。"""
+    actual = {n: b for n, b in files(folder, caches=strict).items() if not compiled(n, b)}
     manifest = actual.pop(MANIFEST, None)
     if manifest is None:
         return None
@@ -116,11 +122,13 @@ def release(number):
 
 def require_untouched(target):
     """置き換えてよいのは、手の入っていない写しと、空のフォルダだけ。"""
+    if linked(target):
+        raise Stop("写す先がリンクかジャンクションです")
     if not os.path.exists(target):
         return
     if not os.path.isdir(target):
         raise Stop("写す先がフォルダではありません")
-    found = checked(target)
+    found = checked(target, strict=True)
     reason = "前の写しに手が入っている" if found else "写しではないファイルがある"
     bad = found[2] if found else [("余分", n) for n in sorted(files(target, caches=True))]
     if bad:
@@ -133,8 +141,9 @@ def copy(number, to):
     parent = os.path.dirname(target)
     os.makedirs(parent, exist_ok=True)
     work = tempfile.mkdtemp(prefix=".bundle-", dir=parent)
+    new, old = os.path.join(work, "new"), os.path.join(work, "old")
+    aside = False  # 前の写しを old へよけて、まだ決着していない。この間は消さない
     try:
-        new, old = os.path.join(work, "new"), os.path.join(work, "old")
         manifest = {"bundle": number, "files": {n: digest(source[n]) for n in sorted(source)}}
         text = json.dumps(manifest, ensure_ascii=False, indent=1) + "\n"
         for name, data in {**source, MANIFEST: text.encode("utf-8")}.items():
@@ -147,19 +156,24 @@ def copy(number, to):
             raise Stop("\n".join(["組み立てた写しが確かめを通りません"] + ["%s: %s" % d for d in bad]))
         # 組み立てて確かめてから入れ替える。置けなければ、前の写しを戻す。
         if os.path.exists(target):
-            os.rename(target, old)
+            aside = True  # よけている途中で止められても、守る
+            try:
+                os.rename(target, old)
+            except OSError:
+                aside = False  # 動いていない
+                raise
             require_untouched(old)  # 前に確かめた後で、足されたものがないか
         os.rename(new, target)
+        aside = False
     except BaseException:
-        if os.path.exists(old):
-            try:
-                os.rename(old, target)
-            except OSError:
-                work = None  # 前の写しは消さない
-                raise Stop("前の写しを戻せませんでした。次の場所に残しています:\n" + old)
+        if aside:
+            os.rename(old, target)
+            aside = False
         raise
     finally:
-        if work:
+        if aside:
+            print("前の写しを元の場所へ戻せていません。次の場所は消さずに残します:\n" + old, file=sys.stderr)
+        else:
             shutil.rmtree(work, ignore_errors=True)
     print("写しました: %s（%d ファイル）" % (number, len(source)))
 
