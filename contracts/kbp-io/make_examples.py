@@ -241,7 +241,7 @@ ex("resolve.ok", "resolve", "いくつかの参照を一度に確かめる。古
                    changed=True, note="今の版は " + G1),
               {"ref": kref("K5"), "status": "withheld"}, {"ref": wmh("T2"), "status": "foreign"}, {"ref": UNKNOWN, "status": "not_found"}]},
    who="L", reader="ai:codex", session=START, withheld=1)
-AD, X1 = "ad:thread/0a1b2c3d4e5f#seq=11762..11765", "x-05b306cc259032bd"
+AD, X1 = "ad:thread/0a1b2c3d4e5f#seq=11762..11765", "x-0123456789abcdef"
 ex("resolve.old-refs", "resolve", "旧い参照と、裸のID。今の参照を replaced_by に返す。写しにない会話は、その理由を示す",
    [AD, X1, "ad:thread/ffff00001111#seq=3..3"],
    {"items": [item(AD, S["S4"]["title"], S["S4"]["summary"], "archived", None, None, None, at(8), replaced_by=sref("S4", 1, "#line=41-47")),
@@ -486,7 +486,7 @@ ex("visibility.loosen-knowledge", "visibility", "知識は、本人でもこの�
 memo = {"body": "回転した3枚で、日付の場所が違った。回転する前の記録を読むと合う。", "refs": [thread("K", 17)], "basis": [thread("K", 17)]}
 new = lambda name: "kbp:entry/" + ulid("new-" + name, NOW)
 ex("capture.ok", "capture", "気づきを投入する", [], {"items": [changed(new("a"), "unhandled", None, 1, True, ALLOW)]}, who="K", session=START, given=memo)
-ex("capture.thread", "capture", "担当のない会話からの投入", [], {"items": [changed(new("b"), "unhandled", None, 1, True, ALLOW)]}, who=thread("Z"), session=START,
+ex("capture.thread", "capture", "担当のない会話からの投入。この会話は、WMHとACZの例には出てこない", [], {"items": [changed(new("b"), "unhandled", None, 1, True, ALLOW)]}, who=thread("Z"), session=START,
    given={"body": "一覧の色分けは、三つまでが見やすかった。"})
 lim = START + [{"ref": kref("K5"), "ai": NO_CODEX}]
 ex("capture.conversation-value", "capture", "制限のある知識を読んだ後の投入。元に挙げていなくても、会話の値より緩くならない", [], {"items": [changed(new("c"), "unhandled", None, 1, True,
@@ -498,8 +498,7 @@ ex("capture.secret", "capture", "秘密らしい文字列がある。場所だ�
 ex("capture.op-mismatch", "capture", "同じ操作IDで、内容が違う", [], error=err("op_mismatch", "この操作IDは、別の内容で使われている", rule="KBP-5"), who="K", session=START, given=memo)
 ex("capture.value-file-unreadable", "capture", "会話の値のファイルが読めない。書くものの値を決められないので、エージェントの書き込みを断る", [], error=err("unavailable", "会話の値のファイルを読めない", rule="KBP-29"), who="K",
    session=START, given=memo)
-ex("capture.restoring", "capture", "控えから戻している途中。その間の変更は失われるので断る", [], error=err("busy", "控えから戻している途中。同じ操作IDでやり直してください"), who="K", session=START, given=memo)
-ex("capture.busy", "capture", "混み合っている", [], error=err("busy", "ほかの操作が書き込んでいる。同じ操作IDでやり直してください"), who="K", session=START, given=memo)
+ex("capture.busy", "capture", "混み合っている。ほかの変更、控え、控えから戻す操作のどれかが行われている", [], error=err("busy", "ほかの操作が書き込んでいる。同じ操作IDでやり直してください"), who="K", session=START, given=memo)
 
 # ---- 変える：変更案 ----
 ex("inbox.person", "inbox", "利用者だけが決める変更案と、まだ確かめていない代理の記録。二つ目は、エージェントが伏せた影響の大きい知識を、元に戻すかどうか", [], {"items": [

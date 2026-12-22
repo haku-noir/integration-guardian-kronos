@@ -1,7 +1,7 @@
 {
  "name": "capture.busy",
  "op": "capture",
- "about": "混み合っている",
+ "about": "混み合っている。ほかの変更、控え、控えから戻す操作のどれかが行われている",
  "env": {
   "KBP_FOR": "ai:claude",
   "KBP_ACTOR": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",

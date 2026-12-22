@@ -8,7 +8,7 @@
 |---|---|
 | `kbp-io/kbp.schema.json` | 形の定義（JSON Schema）。返事の外側、操作ごとの `data` と入力 |
 | `kbp-io/ops.json` | 操作の一覧。読む・変えるの別、引数、使う形、`--expect` の要否、断る記号と終了コードの対応 |
-| `kbp-io/examples/*.json` | 例125件。一つのファイルに一回の呼び出し。名前は `操作.場面.json` |
+| `kbp-io/examples/*.json` | 例124件。一つのファイルに一回の呼び出し。名前は `操作.場面.json` |
 | `kbp-io/visibility-cases.json` | 公開範囲の計算の試験データ。3製品が、同じ答えになることを確かめる |
 | `kbp-io/check.py`、`test_check.py` | 例が形と約束に合うかを確かめる。検査が誤りを見つけるかも、壊した例で確かめる |
 | `kbp-io/cross_check.py` | WMHとACZの例と突き合わせる。同じ案件の参照か、共通の部分の形が同じか |
@@ -144,7 +144,7 @@
 - `visibility` は、厳しくするときに使う。版を省くと、知識のすべての版に効く。元にしたものにも伝わり、変わったものをすべて返す。読む相手に見せられないものは、`more.withheld` に件数だけを示す。知識を緩めるのは変更案で行う。
 - `redact` の `outside` には、消えない場所を並べる。`source` は、その文章が書かれた会話。KBPで消しても会話には残るので、そちらでも消す。`broken` は、壊れていて、戻すときに移したDB。
 - `init`、`backup`、`export` の形は、WMHと同じ。`backup` の `by` は作り手で、自動なら `null`。`export` は人だけが使える。
-- 控えを作る間と、控えから戻す間は、ほかの変更を待たせ、上限を過ぎたら `busy` で断る（例は `capture.restoring`）。
+- 控えを作る間と、控えから戻す間は、ほかの変更を待たせ、上限を過ぎたら `busy` で断る（例は `capture.busy`）。
 
 ## 4　会話の値のファイル
 
@@ -170,4 +170,4 @@
 | `conflict` | `proposal-accept.conflict`、`proposal-accept.stale` | KBP-3 |
 | `op_mismatch` | `capture.op-mismatch` | KBP-5 |
 | `resync` | `search.resync`、`changes.resync` | — |
-| `busy`、`unavailable`、`internal`、`unsupported` | `capture.busy`、`capture.restoring`、`capture.value-file-unreadable`、`open.value-file-failed`、`proposal-accept.source-unknown`、`search.internal`、`search.unsupported` | KBP-8、28、29 |
+| `busy`、`unavailable`、`internal`、`unsupported` | `capture.busy`、`capture.value-file-unreadable`、`open.value-file-failed`、`proposal-accept.source-unknown`、`search.internal`、`search.unsupported` | KBP-8、28、29 |
