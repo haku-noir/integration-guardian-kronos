@@ -42,7 +42,7 @@ defs = {
         {"type": "string", "pattern": "^wmh:(goal|question|task|artifact|doc)/%s@[1-9][0-9]*(#.+)?$" % ULID},
         {"type": "string", "pattern": "^wmh:report/%s(#.+)?$" % ULID}, kref("source", "knowledge", "proposal"),
         {"type": "string", "pattern": "^(kbp:entry|acz:message)/%s(#.+)?$" % ULID}, {"type": "string", "pattern": "^acz:thread/%s#turn=.+$" % ULID},
-        {"type": "string", "pattern": "^git:[^@]+@[0-9a-f]{7,64}:.+$"}, {"type": "string", "pattern": "^((wp|ad|kh):.+|[wxdgq]-[0-9a-f]{8,})$"}]},
+        {"type": "string", "pattern": "^git:[^@]+@[0-9a-f]{7,64}(:.+)?$"}, {"type": "string", "pattern": "^((wp|ad|kh):.+|[wxdgq]-[0-9a-f]{8,})$"}]},
     "ai": obj({"all": enum("allow", "deny")}, {"except": {"type": "object", "additionalProperties": enum("allow", "deny")}}, extra=False),
     "external": enum("none", "limited", "public"),
     "warning": obj({"code": S, "message": S}, {"ref": ref("any_ref")}),
