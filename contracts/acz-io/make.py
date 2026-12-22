@@ -30,7 +30,7 @@ DEFS = {
     "missing": obj({"field": S, "message": S}),
     "ok": obj({"contract": S, "ok": {"const": True}, "space": S, "op": MAYBE(R("ulid")), "data": {"type": "object"},
                "warnings": {"type": "array", "items": R("warning")}, "more": R("more")}, None, False),
-    "error": obj({"contract": S, "ok": {"const": False}, "space": S, "op": MAYBE(R("ulid")),
+    "error": obj({"contract": S, "ok": {"const": False}, "space": MAYBE(S), "op": MAYBE(R("ulid")),
                   "error": obj({"code": S, "message": S, "rule": MAYBE(S), "refs": {"type": "array", "items": R("any_ref")},
                                 "missing": {"type": "array", "items": R("missing")}, "next": {"type": "array", "items": S}}, None, False)}, None, False),
     "turn_mark": obj({"no": {"type": "integer", "minimum": 1}, "state": TURN, "undone": B, "ai": R("ai")}, None, False),

@@ -190,7 +190,14 @@
      "const": false
     },
     "space": {
-     "type": "string"
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
     },
     "op": {
      "anyOf": [
