@@ -9,7 +9,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.dont_write_bytecode = True
 import rules  # noqa: E402
-from world import (ALLOW, BACKUP, EVENTS, GENERATION, C1, C3, C8, CONTRACT, DENY, DOCS, E, K, NO_CODEX, NOW, OLD, OLD_IDS, P, REPO, S, SPACE, TOPICS, WORKS, WORK_WORDS,  # noqa: E402
+from world import (ALLOW, BACKUP, COMMIT, PATH_VALUES, EVENTS, GENERATION, C1, C3, C8, CONTRACT, DENY, DOCS, E, K, NO_CODEX, NOW, OLD, OLD_IDS, P, REPO, S, SPACE, TOPICS, WORKS, WORK_WORDS,  # noqa: E402
                    at, eref, kref, pref, sref, thread, ulid, wmh)
 
 OUT, EX = os.path.join(HERE, "examples"), {}
@@ -242,6 +242,14 @@ ex("resolve.ok", "resolve", "いくつかの参照を一度に確かめる。古
               {"ref": kref("K5"), "status": "withheld"}, {"ref": wmh("T2"), "status": "foreign"}, {"ref": UNKNOWN, "status": "not_found"}]},
    who="L", reader="ai:codex", session=START, withheld=1)
 AD, X1 = "ad:thread/0a1b2c3d4e5f#seq=11762..11765", "x-0123456789abcdef"
+commit = "git:%s@%s" % (REPO, C3)
+whole = rules.combine([v for _, v in PATH_VALUES])       # どのファイルを含むか決めつけず、取り込み元で最も厳しい値にする
+gone = "git:%s@%s" % ("0123456789abcdef" * 2 + "01234567", C1)
+ex("resolve.commit", "resolve", "パスのないGitの参照は、コミットの全体を指す。題はコミット文の1行目。値は、その取り込み元で最も厳しいもの。登録していないリポジトリは、値を決められないので返さない", [commit, gone],
+   {"items": [item(commit, COMMIT["title"], None, "available", None, None, None, at(COMMIT["minute"]), ai=whole, changed=False),
+              {"ref": gone, "status": "not_found", "note": "このリポジトリは、取り込み元に登録されていない"}]}, who="K", session=START)
+ex("resolve.commit-codex", "resolve", "取り込み元に codex に送れない文書があるので、コミットの題も返さない", [commit], {"items": [{"ref": commit, "status": "withheld"}]}, who="L", reader="ai:codex",
+   session=START, withheld=1)
 ex("resolve.old-refs", "resolve", "旧い参照と、裸のID。今の参照を replaced_by に返す。写しにない会話は、その理由を示す",
    [AD, X1, "ad:thread/ffff00001111#seq=3..3"],
    {"items": [item(AD, S["S4"]["title"], S["S4"]["summary"], "archived", None, None, None, at(8), replaced_by=sref("S4", 1, "#line=41-47")),

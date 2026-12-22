@@ -40,6 +40,9 @@ def thread(name, turns=None):
 
 REPO = "9f1c2d3e4b5a69788796a5b4c3d2e1f00f1e2d3c"          # 写真整理アプリ
 OLD = "7c6b5a49382716055f4e3d2c1b0a99887766554a"           # 凍結した、前のアプリ
+# 取り込み元「写真整理アプリ」で、パスの型ごとに人が決めた公開範囲の初期値。試し用の文書だけ、codex に送れない
+PATH_VALUES = [("docs/design/**", ALLOW), ("docs/trial/**", NO_CODEX), ("README.md", ALLOW)]
+COMMIT = dict(title="撮影日を読む順を決める", minute=76)      # C3 のコミット文の1行目
 C1, C3 = "1111aaaa2222bbbb3333cccc4444dddd5555eeee", "3333cccc4444dddd5555eeee6666ffff7777aaaa"
 C8, C9 = "8888aaaa9999bbbb0000cccc1111dddd2222eeee", "9999bbbb0000cccc1111dddd2222eeee3333ffff"
 
