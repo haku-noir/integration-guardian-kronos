@@ -1,0 +1,109 @@
+//! 中継役の試験で、本物の製品の代わりをする。最初の引数で、振る舞いを選ぶ。
+//! ファイルは、作業フォルダに置く。
+
+use std::env;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Write};
+use std::path::Path;
+use std::process::{Command, ExitCode, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
+
+fn main() -> io::Result<ExitCode> {
+    let args: Vec<String> = env::args().skip(1).collect();
+    let mut out = io::stdout().lock();
+    let mut err = io::stderr().lock();
+    let mode = args.first().map(String::as_str).unwrap_or_default();
+    if mode != "child" {
+        fs::write("called", "")?;
+    }
+    match mode {
+        // 受け取ったものを、そのまま返す。
+        "echo" => {
+            writeln!(out, "{args:?}\n{}", env::current_dir()?.display())?;
+            writeln!(out, "{:?}", env::var("WMH_NOTE"))?;
+            io::copy(&mut io::stdin(), &mut out)?;
+            err.write_all(b"\xff\xfe err")?;
+            return Ok(ExitCode::from(7));
+        }
+        // 読む前に大きな出力を出し、その後で、入力をそのまま返す。
+        "big" => {
+            let size = 10 * 1024 * 1024;
+            out.write_all(&vec![b'a'; size])?;
+            out.flush()?;
+            io::copy(&mut io::stdin(), &mut out)?;
+            err.write_all(&vec![b'e'; size])?;
+        }
+        "gate" => {
+            writeln!(err, "op: 01QAP8QZ005JY9NP39HYAA8SAG")?;
+            wait_for("go")?;
+            writeln!(out, "done")?;
+        }
+        // 指定のファイルを返事にする。
+        "reply" => {
+            out.write_all(&fs::read(&args[1])?)?;
+            return Ok(ExitCode::from(args[2].parse::<u8>().unwrap_or(1)));
+        }
+        // 秘密を、出力と会話の値のファイルに出す。
+        "token" => {
+            let token = env::var("ACZ_TOKEN").unwrap_or_default();
+            writeln!(out, "{token} http://127.0.0.1:1/#open=ticket-123")?;
+            writeln!(err, "{token}")?;
+            if let Ok(value) = env::var("WMH_AI") {
+                let path = value.trim_start_matches('@');
+                let mut file = OpenOptions::new().append(true).open(path)?;
+                writeln!(file, "added {token}")?;
+            }
+        }
+        // 子と一緒に、止められるまで鍵を持ち続ける。
+        "hang" => {
+            spawn_child(&["hold", "child"])?;
+            hold("real")?;
+        }
+        // 裏に子を残して、すぐ終わる。子は、出力を引き継いだまま残る。
+        "leave" => {
+            spawn_child(&["later"])?;
+            wait_for("later.ready")?;
+            writeln!(out, "left")?;
+        }
+        "child" if args[1] == "later" => {
+            fs::write("later.ready", "")?;
+            wait_for("go")?;
+            fs::write("survived", "")?;
+        }
+        "child" => hold(&args[2])?,
+        _ => {}
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn spawn_child(args: &[&str]) -> io::Result<()> {
+    Command::new(env::current_exe()?)
+        .arg("child")
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map(drop)
+}
+
+fn hold(name: &str) -> io::Result<()> {
+    let file = File::create(format!("{name}.lock"))?;
+    file.lock()?;
+    fs::write(format!("{name}.ready"), "")?;
+    // 試験が失敗しても、残り続けないように、上限を置く。
+    thread::sleep(Duration::from_secs(120));
+    Ok(())
+}
+
+fn wait_for(name: &str) -> io::Result<()> {
+    let limit = Instant::now() + Duration::from_secs(60);
+    while !Path::new(name).exists() {
+        if Instant::now() > limit {
+            return Err(io::Error::other("合図が来ない"));
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    Ok(())
+}
