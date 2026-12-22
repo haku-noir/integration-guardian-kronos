@@ -464,7 +464,7 @@ example("task-accept.ok", "報告を受け入れる", [r("T2"), "--expect", "17"
         change=[ch("T2", "done"), ch("R2", "accepted")])
 example("task-accept.meets-current", "古い版で行った報告を、今の条件も満たすと示して受け入れる", [r("T13"), "--expect", "10"], given={
     "report": r("R7"), "meets_current": True, "note": "元に戻せることは、画面で確かめた"}, actor="U", env=H, change=[ch("T13", "done"), ch("R7", "accepted")],
-        warnings=[{"code": "older_version", "message": "報告は第1版で行われた。今は第2版", "ref": r("R7")}])
+        warnings=[{"code": "older_version", "message": "報告は、今より古い版で行われた", "ref": r("R7")}])
 example("task-return.ok", "差し戻す", [r("T2"), "--expect", "17"], given={"reason": "壊れた写真ファイルで確かめていない"}, actor="L", env=CLAUDE,
         change=[ch("T2", "in_progress"), ch("R2", "returned")])
 example("task-correct.ok", "受入を取り消し、同じTaskを再開する。使っている対象を知らせる", [r("T6")], given={"reason": "スマホで表示が崩れる"}, actor="L", env=CLAUDE,
@@ -481,7 +481,7 @@ example("run-report.succeeded", "成功を報告する。実行、報告、成�
 example("run-report.conversation-value", "送れないものを読んだ会話での報告。報告の値が、会話の値に合わせて厳しくなる", [r("E3")], given={
     "result": "succeeded", "summary": "預かった写真でも、平均44秒で取り込めた", "body": "3回測り、43秒、44秒、45秒だった。", "checked": "預かった写真1000枚で3回"}, actor="K", env=WITH_FILE,
         change=[ch("E3", "succeeded"), new("report", "r32", "pending"), ch("T5", "in_review")],
-        warnings=[{"code": "stricter_applied", "message": "会話で読んだものに合わせ、codex に送れない値にした", "ref": "wmh:report/" + ulid("new-r32", NOW)}],
+        warnings=[{"code": "stricter_applied", "message": "会話で読んだものに合わせ、公開範囲を厳しくした", "ref": "wmh:report/" + ulid("new-r32", NOW)}],
         ai_file=([{"ai": ALLOW}, line("N3", 1)], [{"ai": ALLOW}, line("N3", 1)]))
 example("run-report.failed", "失敗を報告する。Taskは作業中のまま", [r("E3")], given={
     "result": "failed", "summary": "取り込みが途中で止まった", "body": "700枚目で止まった。原因は分かっていない。"}, actor="K", env=CLAUDE,
@@ -536,10 +536,10 @@ example("backup-create.to-by-person", "人が、控えをほかの場所へ書�
 example("backup-list.ok", "控えの一覧。by は作り手で、自動で作ったものは null", [], {"backups": [BK, BK0]}, env=CLAUDE)
 example("backup-verify.ok", "控えが壊れていないかを確かめる", [BK["id"]], {"backup": BK, "good": True, "problems": []}, env=CLAUDE)
 example("backup-restore.ok", "控えから戻す。今のDBが読めたので、番号を引き継ぎ、厳しくした公開範囲と消した本文を当て直した", [], {
-    "backup": BK, "position": ulid("generation2", NOW) + ":121", "numbers": "carried", "reapplied": {"visibility": 3, "redacted": 1},
+    "backup": BK, "position": ulid("generation2", NOW) + ":124", "numbers": "carried", "reapplied": {"visibility": 3, "redacted": 1},
     "previous_place": "backups/wmh-20300401-1040.sqlite3"}, given={"backup": BK["id"]}, actor="U", env=H)
 example("backup-restore.database-broken", "今のDBが読めない。番号は飛ばし、控えの後の記録から当て直した。壊れたファイルは移して残した", [], {
-    "backup": BK, "position": ulid("generation3", NOW) + ":121", "numbers": "skipped", "reapplied": {"visibility": 4, "redacted": 1},
+    "backup": BK, "position": ulid("generation3", NOW) + ":125", "numbers": "skipped", "reapplied": {"visibility": 4, "redacted": 1},
     "previous_place": "backups/broken-20300401-1040"}, given={"backup": BK["id"]}, actor="U", env=H)
 example("export.ok", "すべての版と公開範囲の値を、1行に1件のJSONで書き出す。人が行う", [], {
     "place": "外付けの保存場所/wmh-20300401.jsonl", "at": at(NOW), "schema": 1, "objects": 68, "bytes": 91824, "sha256": "ab" * 32},

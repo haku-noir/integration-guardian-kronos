@@ -54,7 +54,7 @@
   "warnings": [
    {
     "code": "older_version",
-    "message": "報告は第1版で行われた。今は第2版",
+    "message": "報告は、今より古い版で行われた",
     "ref": "wmh:report/01QAP7YAP0WX45KSJWT7ZWJ0ZV"
    }
   ],
