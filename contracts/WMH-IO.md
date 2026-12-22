@@ -27,7 +27,7 @@
 - `data.items` には、元になった対象を先に書く。
 - 参照の版は、版を持つ対象にだけ付く。下書きは版を持たず、`version` は `null` になる。
 - 対象は送れるが、添えた文章だけが送れないときは、その文章を `null` にし、`hidden` に項目の名前を並べる。
-- `error` と `warnings` の文にも、読む相手に送れない対象の題を入れない。参照だけを示す（例は `task-depend.withheld`）。
+- `error` と `warnings` の文には、対象の題や中身を入れない。参照だけを示す（例は `task-depend.withheld`）。
 
 `warnings` の記号：
 
@@ -157,7 +157,7 @@
 | `goal edit <goal>` | — | `ai`・`external` を除く上と同じもの。`reason` |
 | `goal start <goal>` | — | — |
 | `goal require <goal>` | `criterion` `child` | `remove` |
-| `goal assess <goal>` | `criterion` `result` | `evidence`（`met` なら要る） `note` |
+| `goal assess <goal>` | `criterion` `result` | `evidence`（`met` なら要る。必要な子の目標がある条件では省ける） `note` |
 | `goal achieve <goal>` | `--expect` | `note` |
 | `goal abandon・reopen <goal>` | `reason` | — |
 | `question ask` | `kind` `title` `text`。決める問いは `to` も | `summary` `options` `recommended` `recommended_reason` `targets` `links` `person_only` `requester` `conclusion` 公開範囲。組で出すときは `group_title` と `questions` |
@@ -184,7 +184,8 @@
 | `artifact integrated <artifact@版>` | `into` `as` | — |
 | `doc add` | `title` `body` | `summary` `state` `projects` 公開範囲 |
 | `doc revise <doc>` | `--expect` | `body` `summary` `state` `replaced_by` `note` `derived_from` |
-| `grant give <goal・task・doc>` | `right` `to` | `may_delegate` |
+| `grant give <goal・task・doc>` | `right` `to` | `may_delegate` `on_behalf_of`（`right` が `answer` のときだけ。誰宛ての問いか。省くと任せる本人） |
+| `grant take-over <goal・task・doc>` | — | — |
 | `grant revoke` | `grant` | `reason` |
 | `link add・remove <参照>` | `to` `role`（`reflected_in` か `related`） | — |
 | `review` | `items` に `record` と `action`（`confirm` か `cancel`） | `reason` |
@@ -194,6 +195,7 @@
 | `export` | `to`（書き出すファイル） | — |
 
 - `init` に、操作する人の指定は要らない。
+- `grant take-over` は、管理者が権利を引き取る、WMHだけの操作。
 - `backup restore` の返事の `numbers` は、すべての対象で番号を引き継げたら `carried`、一つでも飛ばしたら `skipped`。`previous_place` は、戻す前の内容の控え。読めなかったときは、移したファイルのフォルダ。
 - `redact` の返事の `outside` の `kind` は、`backup_copy`（ほかの場所の控え）、`export`（書き出したファイル）、`broken`（壊れて移したDB）。
 - 「公開範囲」は `ai`、`external`、`derived_from`。後から変えるときは `visibility` を使う。`derived_from` には内容の元を並べ、ほかの製品の参照には、その値も一緒に渡す。
@@ -214,4 +216,4 @@
 | `conflict` | `task-accept.conflict`、`question-conclude.target-changed` | WMH-1、11 |
 | `op_mismatch` | `run-start.op-mismatch` | WMH-10 |
 | `resync` | `changes.resync` | — |
-| `busy`、`unavailable`、`internal`、`unsupported` | `task-add.busy`、`task-add.restoring`、`resolve.unavailable`、`task-add.value-file-unreadable`、`resolve.internal`、`list.unsupported`、`resolve.newer-database` | WMH-33、38 |
+| `busy`、`unavailable`、`internal`、`unsupported` | `task-add.busy`、`resolve.unavailable`、`task-add.value-file-unreadable`、`resolve.internal`、`list.unsupported`、`resolve.newer-database` | WMH-33、38 |
