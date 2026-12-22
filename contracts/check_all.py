@@ -10,7 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from contextlib import contextmanager
+from contextlib import chdir, contextmanager
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -18,7 +18,6 @@ import bundle  # noqa: E402
 
 PRODUCTS = ("wmh", "acz", "kbp")
 REF = re.compile(r"\b(wmh|acz|kbp):([a-z_]+)/([0-9A-HJKMNP-TV-Z]{26})(?:@(\d+))?")
-ULID = re.compile(r"[0-9A-HJKMNP-TV-Z]{26}")
 
 # ---- AIに送ってよいかの計算（約束の4章。resync だけは5章） ----
 PROVIDERS = ("claude", "codex", "agy")
@@ -46,9 +45,12 @@ def combine(values):
 
 
 def readable(value, reader):
-    if reader in ("ai", "index"):
-        return (all if reader == "ai" else any)(allowed(value, p) for p in names(value))
-    return reader == "human" or allowed(value, reader.removeprefix("ai:"))
+    if reader == "human":
+        return True
+    if isinstance(reader, str) and reader.startswith("ai:") and reader != "ai:":
+        return allowed(value, reader[3:])
+    pick = any if reader == "index" else all  # 省いたときと、分からない相手は、ai と同じ
+    return pick(allowed(value, p) for p in names(value))
 
 
 def tighten(value, before, after):
@@ -93,36 +95,39 @@ FORMS = ("type", "anyOf", "oneOf", "allOf", "const", "enum")
 
 
 def shape(defs, node, shared, seen=()):
-    """説明を除いた形。参照（*_ref）と、自分で比べる共通の名前は、名前のまま。ほかの $ref は中身に置き換える。"""
+    """説明を除いた形。$ref は、自分で比べる共通の名前なら名前のまま、ほかは中身に置き換える。"""
     if isinstance(node, list):
         return [shape(defs, x, shared, seen) for x in node]
     if not isinstance(node, dict):
         return node
-    if "$ref" in node:
-        name = node["$ref"].split("/")[-1]
-        keep = name.endswith("_ref") or name in shared or name in seen
-        return name if keep else shape(defs, defs[name], shared, (*seen, name))
     out = {}
     for key, value in node.items():
         if key == "description":
             continue
-        if key in ("required", "enum"):
+        if key == "$ref":
+            name = value.split("/")[-1]
+            out[key] = name if name in shared or name in seen else shape(defs, defs[name], shared, (*seen, name))
+        elif key in ("required", "enum"):
             out[key] = sorted(value, key=text)
         elif key == "properties":  # 項目名の description は、項目であって説明ではない
             out[key] = {name: shape(defs, x, shared, seen) for name, x in value.items()}
         else:
-            out[key] = shape(defs, value, shared, seen)
-    return out
+            out[key] = value if key in ("const", "default") else shape(defs, value, shared, seen)
+    return out["$ref"] if set(out) == {"$ref"} else out  # $ref の隣の書き方は残す
 
 
 def text(value):
     return value if value == ABSENT else json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
 
+def fingerprint(value):
+    return hashlib.sha256(text(value).encode("utf-8")).hexdigest()[:12]
+
+
 def short(value):
     """長い形は、先頭と照合値にする。"""
-    full = text(value).replace(ULID.pattern, "ULID")
-    return full if len(full) <= 120 else "%s…#%s" % (full[:80], hashlib.sha256(full.encode("utf-8")).hexdigest()[:12])
+    full = text(value)
+    return full if len(full) <= 120 else "%s…#%s" % (full[:80], fingerprint(value))
 
 
 def alternatives(values, path):
@@ -139,10 +144,12 @@ def alternatives(values, path):
 
 
 def label(choice):
-    """選択肢の呼び名。パターンと参照の名前は、そのまま書く。"""
-    if isinstance(choice, dict) and set(choice) <= {"type", "pattern"}:
-        choice = choice.get("pattern", "null" if choice.get("type") == "null" else choice)
-    return choice.replace(ULID.pattern, "ULID") if isinstance(choice, str) else short(choice)
+    """選択肢の呼び名。違う内容が、同じ呼び名にならないようにする。"""
+    if choice == {"type": "null"}:
+        return "null"
+    if isinstance(choice, dict) and set(choice) == {"type", "pattern"} and choice["type"] == "string" and choice["pattern"].startswith("^"):
+        return choice["pattern"]
+    return short(choice)
 
 
 def differences(values, path, names_only=False):
@@ -171,7 +178,13 @@ def shape_differences(defs):
     out = []
     for name in sorted(shared):
         for path, values in differences({p: shape(defs[p], defs[p][name], shared) for p in owners[name]}, name):
-            out.append(("形 " + path, " ".join("%s=%s" % (p, v if v in ("あり", "なし") else short(v)) for p, v in values.items())))
+            used = {p: {x for x in walk(v) if isinstance(x, str) and x in shared} for p, v in values.items()}
+            parts = []
+            for p, v in values.items():  # 相手が参照しない共通の名前は、中身の照合値を添える
+                extra = sorted(used[p] - set.intersection(*used.values()))
+                parts.append("%s=%s" % (p, v if v in ("あり", "なし") else short(v))
+                             + "".join("(%s#%s)" % (n, fingerprint(shape(defs[p], defs[p][n], (), (n,)))) for n in extra))
+            out.append(("形 " + path, " ".join(parts)))
     return out
 
 
@@ -286,9 +299,10 @@ def versions_and_operations():
         versions = [(product + "-io/ops.json", ops.get("contract"))]
         for name, body in examples(product):
             stdout = json.loads(body).get("stdout")
-            if isinstance(stdout, dict) and "contract" in stdout:
-                versions.append((name, stdout["contract"]))
+            versions.append((name, stdout.get("contract", ABSENT) if isinstance(stdout, dict) else ABSENT))
         bad += [("約束の版 " + n, "%s（bundle.json は %s）" % (v, version)) for n, v in versions if v != version]
+        if ops["exit_codes"].get("0") != ["ok"]:
+            bad.append(("終了コード %s ok" % product, "0 に ok がない"))
         for code, symbols in ops["exit_codes"].items():
             for symbol in symbols:
                 if table.get(symbol) != code:
@@ -310,32 +324,39 @@ def walk(value):
             yield from walk(item)
 
 
-def owned(product):
-    """持ち主の例と world.py にある {ID: 版の集まり}。"""
+def refs(value):
+    for item in walk(value):
+        if isinstance(item, str):
+            yield from REF.finditer(item)
+
+
+def owned(product, work):
+    """持ち主の例と world.py にある {(種類, ID): 版の集まり}。world.py は写し work の側で実行する。"""
     ids = {}
 
-    def collect(value):
-        for match in REF.finditer(value):
-            if match[1] == product:
-                ids.setdefault(match[3], set()).update([int(match[4])] if match[4] else [])
+    def add(kind, key, versions):
+        ids.setdefault((kind, key), set()).update(versions)
 
-    for _, body in examples(product):
-        collect(body)
-    world = os.path.join(HERE, product + "-io", "world.py")
+    found = [json.loads(body) for _, body in examples(product)]
+    world = os.path.join(work, product + "-io", "world.py")
     if os.path.exists(world):
-        for value in walk({k: v for k, v in runpy.run_path(world).items() if not k.startswith("__")}):
-            if isinstance(value, str):
-                collect(value)
-                if ULID.fullmatch(value):
-                    ids.setdefault(value, set())
-            elif isinstance(value, dict) and isinstance(value.get("id"), str) and isinstance(value.get("version"), int):
-                ids.setdefault(value["id"], set()).update(range(1, value["version"] + 1))
+        with chdir(os.path.dirname(world)):
+            names = {k: v for k, v in runpy.run_path(world).items() if not k.startswith("__")}
+        found.append(names)
+        for item in walk(names):
+            if isinstance(item, dict) and isinstance(item.get("kind"), str) and isinstance(item.get("id"), str):
+                version = item.get("version")
+                add(item["kind"], item["id"], range(1, version + 1) if isinstance(version, int) else [])
+    for match in refs(found):
+        if match[1] == product:
+            add(match[2], match[3], [int(match[4])] if match[4] else [])
     return ids
 
 
 def references():
-    known_ids = {p: owned(p) for p in PRODUCTS}
-    used = {(p, m[1], m[0], m[3], m[4]) for p in PRODUCTS for _, body in examples(p) for m in REF.finditer(body) if m[1] != p}
+    with scratch() as work:
+        known_ids = {p: owned(p, work) for p in PRODUCTS}
+    used = {(p, m[1], m[0], (m[2], m[3]), m[4]) for p in PRODUCTS for _, body in examples(p) for m in refs(json.loads(body)) if m[1] != p}
     bad = []
     for user, owner, ref, key, version in sorted(used, key=lambda u: u[:3]):
         where = "参照 %s→%s %s" % (user, owner, ref)
@@ -359,7 +380,7 @@ def same(a, b):
 # 種類ごとの (約束からの計算, 試験データの答え, 比べ方)
 SOLVERS = {
     "combine": (lambda c: combine(c["in"]), lambda c: c["out"], same),
-    "readable": (lambda c: readable(c["value"], c["for"]), lambda c: c["out"], lambda a, b: a == b),
+    "readable": (lambda c: readable(c["value"], c.get("for")), lambda c: c["out"], lambda a, b: a == b),
     "tighten": (lambda c: tighten(c["value"], c["before"], c["after"]), lambda c: c["out"], same),
     "propagate": (lambda c: propagate(c["start"], c["from"], c["steps"]), lambda c: c["after"],
                   lambda a, b: [sorted(x) for x in a] == [sorted(y) for y in b] and all(same(x[k], y[k]) for x, y in zip(a, b) for k in x)),
@@ -369,21 +390,36 @@ SOLVERS = {
 }
 
 
+def bad_values(case):
+    """値は all と except だけを持ち、可否は allow か deny。そうでないものを返す。"""
+    for item in walk(case):
+        if isinstance(item, dict) and {"all", "except"} & set(item):
+            other = item.get("except", {})
+            words = [item.get("all"), *(other.values() if isinstance(other, dict) else [other])]
+            if set(item) - {"all", "except"} or any(w not in ("allow", "deny") for w in words):
+                yield item
+
+
 def visibility_cases():
-    data, count, bad = load("kbp-io", "visibility-cases.json"), 0, []
-    for kind, cases in data.items():
-        if not isinstance(cases, list):
+    data, count = load("kbp-io", "visibility-cases.json"), 0
+    bad = ["解き方がない種類: " + k for k, v in data.items() if isinstance(v, list) and k not in SOLVERS]
+    for kind, (solve, answer, equal) in SOLVERS.items():
+        cases = data.get(kind)
+        if not isinstance(cases, list) or not cases:
+            bad.append("%s がないか、空" % kind)
             continue
-        if kind not in SOLVERS:
-            bad.append("解き方がない種類: " + kind)
-            continue
-        solve, answer, equal = SOLVERS[kind]
         for index, case in enumerate(cases):
             count += 1
-            got, expected = solve(case), answer(case)
-            if not equal(got, expected):
-                bad.append("%s %s: 試験データは %s、約束からの計算は %s（入力 %s）"
-                           % (kind, case.get("name", index), text(expected), text(got), text(case)))
+            title = "%s %s" % (kind, case.get("name", index))
+            wrong = next(bad_values(case), None)
+            if wrong is not None:
+                bad.append("%s: 値は all と except の allow か deny だけ: %s" % (title, text(wrong)))
+            elif kind == "readable" and not isinstance(case.get("out"), bool):
+                bad.append("%s: 答えが真偽値でない" % title)
+            else:
+                got, expected = solve(case), answer(case)
+                if not equal(got, expected):
+                    bad.append("%s: 試験データは %s、約束からの計算は %s（入力 %s）" % (title, text(expected), text(got), text(case)))
     return count, bad, ["resync は4章に決まりがないので、5章の「厳しくなる向きだけを取り込む」で解く"]
 
 

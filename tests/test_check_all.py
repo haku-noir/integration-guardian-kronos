@@ -1,5 +1,6 @@
 """原本の検査（contracts/check_all.py）の試験。小さな架空の原本を作り、項目ごとに壊して不合格を確かめる。"""
 import copy
+import importlib.util
 import json
 import shutil
 import tempfile
@@ -34,7 +35,7 @@ ALLOW, DENY = {"all": "allow"}, {"all": "allow", "except": {"codex": "deny"}}
 CASES = {
     "contract": "1.0",
     "combine": [{"in": [ALLOW, DENY], "out": DENY}],
-    "readable": [{"value": DENY, "for": "ai", "out": False}],
+    "readable": [{"value": DENY, "for": who, "out": False} for who in ("ai", "ai:", "agent")],  # C6：分からない相手はai
     "tighten": [{"value": ALLOW, "before": ALLOW, "after": DENY, "out": DENY}],
     "propagate": [{"name": "一段", "start": {"R": ALLOW, "K": ALLOW}, "from": {"K": ["R"]},
                    "steps": [{"op": "source", "of": "R", "value": DENY}], "after": [{"R": DENY, "K": DENY}]}],
@@ -79,7 +80,8 @@ class CheckAllTest(unittest.TestCase):
         write(self.root / "COMMON-CONTRACT.md", TEXT)
         write(self.root / "bundle.json", '{"bundle": "1.0-r1", "contract": "1.0"}\n')
         write(self.root / "known.json", "[]\n")
-        write(self.root / "wmh-io" / "world.py", 'W = {"N": {"id": "%s", "version": 3}}\n' % ONLY_IN_WORLD)
+        write(self.root / "wmh-io" / "world.py", 'open(__file__ + ".ran", "w").close()\n'
+              'W = {"N": {"kind": "doc", "id": "%s", "version": 3}}\n' % ONLY_IN_WORLD)
         self.data = copy.deepcopy(DATA)
         for name in self.data:
             write(self.root / (name + "-io") / "check.py", "")
@@ -121,6 +123,7 @@ class CheckAllTest(unittest.TestCase):
     def test_clean_source_passes(self):
         out = self.passing()
         self.assertIn("ops.json だけにある操作（wmh）: version", out)
+        self.assertFalse((self.root / "wmh-io" / "world.py.ran").exists())  # C5：写しの側で実行する
 
     def test_item1_product_checks(self):
         for script in ("check.py", "test_check.py"):
@@ -142,13 +145,15 @@ class CheckAllTest(unittest.TestCase):
 
     def test_item3_contract_version(self):
         self.example("acz")["contract"] = "0.9"
+        del self.example("kbp")["contract"]  # C1：版のない返事
         self.build("acz")
-        self.failing(3, "約束の版", "acz-io/examples/a.json")
+        self.build("kbp")
+        self.failing(3, "約束の版", "acz-io/examples/a.json", "kbp-io/examples/a.json")
 
     def test_item3_exit_codes(self):
-        self.data["kbp"]["ops.json"]["exit_codes"] = {"0": ["ok"], "1": ["busy", "unknown_code"]}
+        self.data["kbp"]["ops.json"]["exit_codes"] = {"1": ["busy", "unknown_code"]}
         self.build("kbp")
-        self.failing(3, "終了コード kbp busy", "終了コード kbp unknown_code")
+        self.failing(3, "終了コード kbp busy", "終了コード kbp unknown_code", "終了コード kbp ok")
 
     def test_item3_operations(self):
         self.data["wmh"]["ops.json"]["ops"] = [{"op": o} for o in ("resolve", "show", "task add")]
@@ -156,9 +161,12 @@ class CheckAllTest(unittest.TestCase):
         self.failing(3, "操作 wmh task edit")
 
     def test_item4_references(self):  # IK-1：参照は、どの製品でも同じ対象の同じ版
-        self.example("kbp")["refs"] += ["acz:thread/" + NOWHERE, "wmh:task/%s@9" % TASK, "wmh:doc/%s@4" % ONLY_IN_WORLD]
+        wrong = ["wmh:task/%s@9" % TASK, "wmh:doc/%s@4" % ONLY_IN_WORLD, "wmh:doc/%s@2" % TASK, "wmh:task/%s@1" % ONLY_IN_WORLD]
+        self.example("kbp")["refs"] += wrong  # C2：種類とIDの組で照合する
         self.build("kbp")
-        self.failing(4, "参照 kbp→acz acz:thread/" + NOWHERE, "wmh:task/%s@9" % TASK, "wmh:doc/%s@4" % ONLY_IN_WORLD)
+        self.failing(4, *wrong)
+        write(self.root / "kbp-io" / "examples" / "b.json", '{"ref": "\\u0061cz:thread/%s"}' % NOWHERE)  # C2：読み解いた値を調べる
+        self.assertIn("参照 kbp→acz acz:thread/" + NOWHERE, self.check("--allow-untagged")[1])
 
     def test_item5_shapes_and_known(self):
         defs = self.data["acz"]["acz.schema.json"]["$defs"]
@@ -188,8 +196,41 @@ class CheckAllTest(unittest.TestCase):
         for name, kind, who in (("wmh", ["a", "b"], word), ("acz", ["a", "c"], {"anyOf": [word, null]}), ("kbp", ["a"], {"anyOf": [word, number]})):
             self.data[name][name + ".schema.json"]["$defs"].update(kind={"enum": kind}, who=who)
             self.build(name)
-        self.failing(5, "形 kind.enum b: wmh=あり acz=なし kbp=なし", "形 kind.enum c: wmh=なし acz=あり kbp=なし",
+        self.failing(5, '形 kind.enum "b": wmh=あり acz=なし kbp=なし', '形 kind.enum "c": wmh=なし acz=あり kbp=なし',
                      "形 who null: wmh=なし acz=あり kbp=なし", "形 who ^[0-9]+$: wmh=なし acz=なし kbp=あり")
+
+    def test_item5_compares_everything(self):  # C3：違いの内容から、情報を捨てない
+        spec = importlib.util.spec_from_file_location("check_all_under_test", CONTRACTS / "check_all.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        typed, other = {"type": "string", "pattern": "^a$"}, {"type": "string", "pattern": "^b$"}
+        deep = {"type": "object", "properties": {"x" * 90: {"type": "integer"}}}
+        base = {"wmh": {"n": {"anyOf": [typed, deep]}, "u": {"$ref": "#/$defs/n"}, "r": {"$ref": "#/$defs/one_ref"}, "one_ref": typed,
+                        "p": {"anyOf": [{"type": "string", "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$"}, typed]}},
+                "kbp": {"n": {"anyOf": [other]}, "u": {"$ref": "#/$defs/n"}, "r": {"$ref": "#/$defs/n"}, "p": {"anyOf": [other]}}}
+        before = module.shape_differences(base)
+        for where, value in ((("n", "anyOf", 0), {"pattern": "^a$"}), (("u",), {"$ref": "#/$defs/n", "maxLength": 3}),
+                             (("one_ref",), {"pattern": "^a$"}), (("n", "anyOf", 1, "properties", "x" * 90), {"type": "string"}),
+                             (("p", "anyOf", 0), {"type": "string", "pattern": "^ULID$"})):
+            changed = copy.deepcopy(base)
+            node = changed["wmh"]
+            for key in where[:-1]:
+                node = node[key]
+            node[where[-1]] = value
+            self.assertNotEqual(module.shape_differences(changed), before, where)
+        # 名前と直書きを比べる場所は、名前の中身が全製品で同じように変わっても気づく
+        named = {"wmh": {"t": typed, "s": {"$ref": "#/$defs/t"}}, "kbp": {"t": typed, "s": other}}
+        loose = copy.deepcopy(named)
+        loose["wmh"]["t"] = loose["kbp"]["t"] = {"pattern": "^a$"}
+        self.assertNotEqual(module.shape_differences(loose), module.shape_differences(named))
+
+    def test_item6_cases_are_complete(self):  # C4
+        self.data["kbp"]["visibility-cases.json"] = cases = copy.deepcopy(CASES)
+        cases["combine"], cases["readable"][0]["out"] = [], 0
+        del cases["tighten"]
+        cases["session"][0]["own"] = {"all": "alow"}
+        self.build("kbp")
+        self.failing(6, "combine がないか、空", "tighten がないか、空", "readable 0: 答えが真偽値でない", "session 読んだ後: 値は")
 
     def test_item6_every_kind_of_case(self):  # IK-4：送れない内容は届かない
         wrong = {"combine": ("out", ALLOW), "readable": ("out", True), "tighten": ("out", ALLOW),
