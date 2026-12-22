@@ -184,6 +184,11 @@ prop("P8", 82, "revise", "K7", "accepted", 2, "K", "other", None, "取り込み�
      [("body", None, "止まった所から続ける。")], base=1, basis=["K7"], source=thread("K", 11), checks=[("examples", True, "照合例2件が通った")],
      decisions=[judged("accepted", "U", 84, recorded="L", source=thread("L", 16), proxy="unreviewed", author="K", made=2, before=1)])
 
+# コミットの全体を根拠にした変更案。該当箇所がないので、抜粋は写さない。値は、取り込み元で最も厳しいもの
+prop("P11", 98, "new", None, "open", 1, "K", "other", None, "撮影日の読み方を変えたら、並べ替えも確かめる", "読む順を変えると、並び順も変わる", "読む順を変えたコミットの後に、並び順が変わったため",
+     [("title", None, "撮影日の読み方を変えたら、並べ替えも確かめる")], source=thread("K", 18), ai=NO_CODEX, basis=["git:%s@%s" % (REPO, C3)],
+     evidence=[("v14", "git:%s@%s" % (REPO, C3), "case", "unchecked", None, "same", NO_CODEX)], checks=[("examples", True, "照合例2件が通った")])
+
 # 代わりに記録された採用を、利用者が取り消したもの。作った知識K8は廃止になった
 prop("P10", 78, "new", None, "returned", 3, "K", "other", None, "一覧の色分けは、三つまでにする", "四つ以上では、見分けにくい", "一覧で取り違えたため", [("title", None, "一覧の色分けは、三つまでにする")],
      source=thread("K", 9), basis=[thread("K", 9)], evidence=[("v13", thread("K", 9), "origin", "checked", "四色では、二つを取り違えた。", "same", ALLOW)], checks=[("examples", True, "照合例2件が通った")],

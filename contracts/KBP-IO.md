@@ -8,7 +8,7 @@
 |---|---|
 | `kbp-io/kbp.schema.json` | 形の定義（JSON Schema）。返事の外側、操作ごとの `data` と入力 |
 | `kbp-io/ops.json` | 操作の一覧。読む・変えるの別、引数、使う形、`--expect` の要否、断る記号と終了コードの対応 |
-| `kbp-io/examples/*.json` | 例127件。一つのファイルに一回の呼び出し。名前は `操作.場面.json` |
+| `kbp-io/examples/*.json` | 例129件。一つのファイルに一回の呼び出し。名前は `操作.場面.json` |
 | `kbp-io/visibility-cases.json` | 公開範囲の計算の試験データ。3製品が、同じ答えになることを確かめる |
 | `kbp-io/check.py`、`test_check.py` | 例が形と約束に合うかを確かめる。検査が誤りを見つけるかも、壊した例で確かめる |
 | `kbp-io/cross_check.py` | WMHとACZの例と突き合わせる。同じ案件の参照か、共通の部分の形が同じか |
@@ -70,6 +70,8 @@
 | 3 | `section` |
 | 4 | `evidence`。`now` は、今の版でも同じか（`same` `changed` `missing` `unknown`） |
 | 5 | `section` `before` `after` `whole` |
+
+- パスのないGitの参照（コミットの全体）を根拠にしたものは、`excerpt` が `null`、`depth` が `checked` 以外になる。該当箇所がなく、原文と照らせないため。
 
 ### `links` の項目
 

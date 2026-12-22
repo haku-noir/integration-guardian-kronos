@@ -430,6 +430,7 @@ ex_links("links.thread", "会話を消す前に、結んだものと、抜粋の
 ex_links("links.range", "箇所を付けると、範囲が重なるものだけを返す。そのTurnの発言を受けて書いた投入と変更案は、source で分かる", [thread("K", "12-13"), thread("K", 17), thread("K", "1-5")], "L")
 ex_links("links.other-version", "違う版へのリンクも、印を付けて返す", [wmh("N1", 1)], "K")
 ex_links("links.restricted", "会話の値より厳しいものは、参照だけを分ける。リンクだけに制限があるときも同じ", [wmh("N3", 1)], "K")
+ex_links("links.commit", "パスのないGitの参照で引く。コミットの全体に結んだものだけを返し、ファイルごとのものは混ぜない", [commit], "U", "human", None)
 ex_links("links.codex", "送れないものは、件数だけを withheld に示す", [wmh("N3", 1)], "L", "ai:codex")
 
 
@@ -518,6 +519,7 @@ ex("proposal-show.person", "proposal show", "利用者が、採否を決める�
 ex("proposal-show.agent", "proposal show", "確認するエージェントが、根拠と機械検査の結果を見る", [pref("P1")], proposal("P1", ["K2"]), who="L", session=START)
 ex("proposal-show.stale", "proposal show", "対象の知識が先に改訂されている。直さないと採用できない", [pref("P6")], proposal("P6"), who="L", session=START)
 ex("proposal-show.withdrawn", "proposal show", "代わりに記録された採用を、利用者が取り消した。理由と、取り消した操作のIDが withdrawn に付く。op は、changes の op と同じ値", [pref("P10")], proposal("P10"), who="K", session=START)
+ex("proposal-show.commit-evidence", "proposal show", "コミットの全体を根拠にした変更案。該当箇所がないので、抜粋は null、照合の深さは unchecked になる", [pref("P11")], proposal("P11"), who="K", session=START)
 hidden = proposal("P3")
 hidden["decisions"][0]["reason"] = None
 ex("proposal-show.hidden-reason", "proposal show", "差し戻しの理由だけが codex に送れない。変更案は返し、伏せた項目の名前を示す", [pref("P3")], dict(hidden, hidden=["decisions.0.reason"]), who="L",
@@ -609,9 +611,9 @@ ex("backup-create.to-by-agent", "backup create", "エージェントが、控え
 ex("backup-list.ok", "backup list", "控えの一覧", [], {"backups": [kept]}, who="X", reader="index")
 ex("backup-verify.ok", "backup verify", "控えが壊れていないかを確かめる", [BACKUP["id"]], {"backup": kept, "good": True, "problems": []}, who="X", reader="index")
 again = {"backup": BACKUP["id"]}
-ex("backup-restore.ok", "backup restore", "控えから戻す。今のDBが読めたので、番号を引き継ぎ、厳しくした公開範囲と消した本文を当て直した", [], {"backup": kept, "position": ulid("kbp-generation-2", NOW) + ":0", "numbers": "carried",
+ex("backup-restore.ok", "backup restore", "控えから戻す。今のDBが読めたので、番号を引き継ぎ、厳しくした公開範囲と消した本文を当て直した", [], {"backup": kept, "position": ulid("kbp-generation-2", NOW) + ":34", "numbers": "carried",
    "reapplied": {"visibility": 2, "redacted": 1}, "previous_place": "backups/before-restore-20300401-1040.sqlite3"}, who="U", reader="human", given=again)
-ex("backup-restore.database-broken", "backup restore", "今のDBが読めない。番号は飛ばし、控えの後の記録から当て直した。壊れたファイルは移して残した", [], {"backup": kept, "position": ulid("kbp-generation-2", NOW) + ":0", "numbers": "skipped",
+ex("backup-restore.database-broken", "backup restore", "今のDBが読めない。番号は飛ばし、控えの後の記録から当て直した。壊れたファイルは移して残した", [], {"backup": kept, "position": ulid("kbp-generation-2", NOW) + ":34", "numbers": "skipped",
    "reapplied": {"visibility": 2, "redacted": 1}, "previous_place": "backups/broken-20300401-1040"}, who="U", reader="human", given=again)
 ex("backup-restore.cannot-reapply", "backup restore", "控えの後に厳しくした公開範囲と、消した本文を、当て直せない", [], error=err("blocked",
    "今のDBも、控えの場所の記録も読めない。控えの後に厳しくした公開範囲と消した本文が、元に戻る。承知の上なら続けられる", rule="KBP-34", next=["backup restore --accept-loss"]), who="U", reader="human",
