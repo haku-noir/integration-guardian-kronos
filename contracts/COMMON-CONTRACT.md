@@ -27,6 +27,16 @@ WMH、ACZ、KBPが互いを使うための、操作とデータの形を決め�
 | macOS | `~/Library/Application Support/cosmos` | 同じ |
 | Linux | `$XDG_DATA_HOME/cosmos`（なければ `~/.local/share/cosmos`） | `$XDG_CONFIG_HOME/cosmos`（なければ `~/.config/cosmos`） |
 
+`cosmos.toml` には、データの根元を次の形で書く。
+
+```toml
+data_root = "D:/cosmos"
+```
+
+- キーは `data_root`。`init` の返事の項目と同じ名前。値は絶対パスとし、相対パスなら断る。
+- 知らないキーは無視し、書き直すときも消さない。
+- ファイルがあれば上書きしない。値が違えば止める。
+
 設定ファイルのフォルダは、環境変数 `WMH_CONFIG`・`KBP_CONFIG`・`ACZ_CONFIG` で変えられる。ACZは、起動したプロセスに、自分と同じデータの根元と設定のフォルダを渡す。
 
 ### 返す形
