@@ -10,44 +10,23 @@ from test_bundle import CONTRACTS, git, python, write
 
 TASK, THREAD, ONLY_IN_WORLD, NOWHERE = ("01" + c * 24 for c in "ABCD")
 TEXT = """# 約束（1.0）
-
 ## 1　呼び出し方
-
-| 終了コード | 意味 |
-|---|---|
 | 0 | 成功 |
 | 1 | 次に当たらない記号すべて |
 | 2 | 使い方の誤り。`invalid_input` |
 | 3 | 今は使えない。`busy` |
 | 4 | 内部の異常。`internal` |
-
 ### 断る理由
-
-| 記号 | 意味 |
-|---|---|
 | `invalid_input` | 入力の形が違う |
 | `not_found` | 存在しない |
 | `busy`、`internal` | 混雑、内部の異常 |
-
 ## 6　操作の一覧
-
 ### WMH
-
-| 操作 | 内容 |
-|---|---|
 | `resolve`、`show <参照>...` | `--for` で読む |
 | `task add・edit` | Task |
-
 ### ACZ
-
-| 操作 | 内容 |
-|---|---|
 | `thread read <参照>` | 読む |
-
 ### KBP
-
-| 操作 | 内容 |
-|---|---|
 | `open <参照> --level 1..5` | 読む |
 """
 EXITS = {"0": ["ok"], "1": ["not_found"], "2": ["invalid_input"], "3": ["busy"], "4": ["internal"]}
@@ -150,22 +129,16 @@ class CheckAllTest(unittest.TestCase):
             write(self.root / "wmh-io" / script, "")
 
     def test_item2_generated_files(self):
-        folder = self.root / "acz-io" / "examples"
-        for path, content, word in ((folder / "a.json", "{}", "内容が違う"), (folder / "b.json", "{}", "余分"), (folder / "a.json", None, "足りない")):
-            saved = path.read_bytes() if path.exists() else None
-            if content is None:
-                path.unlink()
-            else:
-                write(path, content)
+        for name, content, word in (("a.json", "{}", "内容が違う"), ("b.json", "{}", "余分"), ("a.json", None, "足りない")):
+            path = self.root / "acz-io" / "examples" / name
+            path.unlink() if content is None else write(path, content)
             before = {p: p.read_bytes() for p in self.root.rglob("*") if p.is_file()}
             code, out = self.check("--allow-untagged")
-            self.assertEqual(code, 1, out)
+            self.assertIn("[2] 作る道具の結果: 不合格", out)
             self.assertIn(word, out)
-            self.assertEqual({p: p.read_bytes() for p in self.root.rglob("*") if p.is_file()}, before)
-            if saved is None:
-                path.unlink()
-            else:
-                path.write_bytes(saved)
+            self.assertEqual({p: p.read_bytes() for p in self.root.rglob("*") if p.is_file()}, before)  # 原本は書き換えない
+            path.unlink(missing_ok=True)
+            self.build("acz")
 
     def test_item3_contract_version(self):
         self.example("acz")["contract"] = "0.9"

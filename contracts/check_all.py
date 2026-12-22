@@ -46,13 +46,9 @@ def combine(values):
 
 
 def readable(value, reader):
-    if reader == "human":
-        return True
-    if reader == "ai":
-        return all(allowed(value, p) for p in names(value))
-    if reader == "index":
-        return any(allowed(value, p) for p in names(value))
-    return allowed(value, reader.removeprefix("ai:"))
+    if reader in ("ai", "index"):
+        return (all if reader == "ai" else any)(allowed(value, p) for p in names(value))
+    return reader == "human" or allowed(value, reader.removeprefix("ai:"))
 
 
 def tighten(value, before, after):
@@ -62,14 +58,10 @@ def tighten(value, before, after):
 
 
 def descendants(sources, root):
-    found, todo = set(), [root]
-    while todo:
-        node = todo.pop()
-        for name, parents in sources.items():
-            if node in parents and name not in found:
-                found.add(name)
-                todo.append(name)
-    return found
+    found = {root}
+    while more := {n for n, parents in sources.items() if n not in found and found & set(parents)}:
+        found |= more
+    return found - {root}
 
 
 def propagate(start, sources, steps):
@@ -200,11 +192,9 @@ def product_checks():
         for product in PRODUCTS:
             folder = os.path.join(work, product + "-io")
             for script in ("check.py", "test_check.py"):
-                if not os.path.exists(os.path.join(folder, script)):
-                    bad += ["%s-io/%s がない" % (product, script)] if script == "check.py" else []
-                    continue
-                count += 1
-                bad += filter(None, [run(script, folder)])
+                if script == "check.py" or os.path.exists(os.path.join(folder, script)):
+                    count += 1
+                    bad += filter(None, [run(script, folder)])
     return count, bad, []
 
 
@@ -309,8 +299,7 @@ def owned(product):
         collect(body)
     world = os.path.join(HERE, product + "-io", "world.py")
     if os.path.exists(world):
-        names = {k: v for k, v in runpy.run_path(world).items() if not k.startswith("__")}
-        for value in walk(names):
+        for value in walk({k: v for k, v in runpy.run_path(world).items() if not k.startswith("__")}):
             if isinstance(value, str):
                 collect(value)
                 if ULID.fullmatch(value):
@@ -384,8 +373,7 @@ def tag():
     if source is None:
         return 0, [], ["タグ contracts-%s はまだないので、これから付ける番号として通す" % number]
     now = bundle.files(HERE)
-    found = bundle.differences(*({n: bundle.digest(b) for n, b in f.items()} for f in (source, now)))
-    bad = ["%s: %s" % d for d in found]
+    bad = ["%s: %s" % d for d in bundle.differences(*({n: bundle.digest(b) for n, b in f.items()} for f in (source, now)))]
     return len(now), bad + (["contracts-%s と中身が違うので、番号を上げる（bundle.json は %s のまま）" % (number, number)] if bad else []), []
 
 
@@ -398,13 +386,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--allow-untagged", action="store_true", help="番号とタグの照合（項目7）を飛ばす")
     args = parser.parse_args()
-    known, errors, found, checked_all = {}, [], set(), True
-    try:
-        for entry in load("known.json"):
-            known[entry["場所"], entry["違い"]] = entry.get("理由", "")
-        errors = ["理由がない: %s" % where for (where, _), reason in known.items() if not reason.strip()]
-    except (OSError, ValueError, KeyError, TypeError) as error:
-        errors = ["known.json が読めない: %r" % error]
+    found, checked_all = set(), True
+    known = {(e["場所"], e["違い"]): e.get("理由", "") for e in load("known.json")}
+    errors = ["理由がない: %s" % where for (where, _), reason in known.items() if not reason.strip()]
     failed = bool(errors)
     for number, (title, function) in enumerate(ITEMS, 1):
         if number == 7 and args.allow_untagged:

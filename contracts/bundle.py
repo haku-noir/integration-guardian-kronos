@@ -91,11 +91,10 @@ def require_untouched(target):
     if not os.path.isdir(target):
         raise Stop("写す先がフォルダではありません")
     found = checked(target)
-    if found is None:
-        if files(target):
-            raise Stop("\n".join(["写しではないファイルがあるので、何も書きません"] + ["余分: " + n for n in sorted(files(target))]))
-    elif found[2]:
-        raise Stop("\n".join(["前の写しに手が入っているので、何も書きません"] + ["%s: %s" % d for d in found[2]]))
+    reason = "前の写しに手が入っている" if found else "写しではないファイルがある"
+    bad = found[2] if found else [("余分", n) for n in sorted(files(target))]
+    if bad:
+        raise Stop("\n".join([reason + "ので、何も書きません"] + ["%s: %s" % d for d in bad]))
 
 
 def copy(number, to):
