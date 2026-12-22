@@ -13,6 +13,7 @@ Work Manager Hades（WMH）、Agent Commander Zeus（ACZ）、Knowledge Broker P
 | 場所 | 内容 |
 |---|---|
 | [contracts/](contracts/README.md) | 製品間の約束、3製品の入出力の形と例、公開範囲の計算の試験データ。写し方と直し方もここにある |
+| `crates/` | 試験の道具（Rust）。代役は `crates/stand-in`、中継役は `crates/relay`、進行役は `crates/runner` に置く |
 | [docs/design.md](docs/design.md) | 試験の設計。道具、製品をまたぐ決まり、10本のシナリオ、合否の決め方 |
 
 ## ライセンス
