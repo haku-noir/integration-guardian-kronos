@@ -169,7 +169,7 @@ class CheckAllTest(unittest.TestCase):
         self.build("acz")
         out = self.failing(5, "形 more.properties.limited.minimum")
         self.assertNotIn("形 page", out)  # 違いは、定義の所で1回だけ数える
-        entry = {"場所": "形 more.properties.limited.minimum", "違い": "wmh=なし acz=0 kbp=なし", "理由": "約束の1章"}
+        entry = {"理由": "約束の1章", "違い": {"形 more.properties.limited.minimum": "wmh=なし acz=0 kbp=なし"}}
         write(self.root / "known.json", json.dumps([entry], ensure_ascii=False))
         self.passing("--allow-untagged")
         write(self.root / "known.json", json.dumps([{**entry, "理由": ""}], ensure_ascii=False))
@@ -182,6 +182,14 @@ class CheckAllTest(unittest.TestCase):
         code, out = self.check("--allow-untagged")
         self.assertEqual(code, 1, out)
         self.assertIn("もう無い違い", out)
+
+    def test_item5_values_are_compared_one_by_one(self):
+        word, number, null = {"type": "string"}, {"type": "string", "pattern": "^[0-9]+$"}, {"type": "null"}
+        for name, kind, who in (("wmh", ["a", "b"], word), ("acz", ["a", "c"], {"anyOf": [word, null]}), ("kbp", ["a"], {"anyOf": [word, number]})):
+            self.data[name][name + ".schema.json"]["$defs"].update(kind={"enum": kind}, who=who)
+            self.build(name)
+        self.failing(5, "形 kind.enum b: wmh=あり acz=なし kbp=なし", "形 kind.enum c: wmh=なし acz=あり kbp=なし",
+                     "形 who null: wmh=なし acz=あり kbp=なし", "形 who ^[0-9]+$: wmh=なし acz=なし kbp=あり")
 
     def test_item6_every_kind_of_case(self):  # IK-4：送れない内容は届かない
         wrong = {"combine": ("out", ALLOW), "readable": ("out", True), "tighten": ("out", ALLOW),

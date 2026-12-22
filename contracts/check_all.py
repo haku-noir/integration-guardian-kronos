@@ -121,8 +121,28 @@ def text(value):
 
 def short(value):
     """長い形は、先頭と照合値にする。"""
-    full = text(value)
+    full = text(value).replace(ULID.pattern, "ULID")
     return full if len(full) <= 120 else "%s…#%s" % (full[:80], hashlib.sha256(full.encode("utf-8")).hexdigest()[:12])
+
+
+def alternatives(values, path):
+    """enum の値と、単純な「どれか」は、{製品: 選択肢の集まり} にする。ほかは None。"""
+    if ABSENT in values.values():
+        return None
+    if not path.endswith(".enum"):
+        if not any(isinstance(v, dict) and set(v) == {"anyOf"} for v in values.values()):
+            return None
+        values = {p: v["anyOf"] if isinstance(v, dict) and set(v) == {"anyOf"} else [v] for p, v in values.items()}
+        if any(isinstance(x, dict) and {"properties", "items", "anyOf"} & set(x) for v in values.values() for x in v):
+            return None
+    return {p: {text(x): x for x in v} for p, v in values.items()}
+
+
+def label(choice):
+    """選択肢の呼び名。パターンと参照の名前は、そのまま書く。"""
+    if isinstance(choice, dict) and set(choice) <= {"type", "pattern"}:
+        choice = choice.get("pattern", "null" if choice.get("type") == "null" else choice)
+    return choice.replace(ULID.pattern, "ULID") if isinstance(choice, str) else short(choice)
 
 
 def differences(values, path, names_only=False):
@@ -130,6 +150,11 @@ def differences(values, path, names_only=False):
     if len({text(v) for v in values.values()}) == 1:
         return []
     found = list(values.values())
+    sets = None if names_only else alternatives(values, path)
+    if sets:  # 1つずつ比べる。直った分だけが、違いから消える
+        every = {key: x for v in sets.values() for key, x in v.items()}
+        return [("%s %s" % (path, label(x)), {p: "あり" if key in v else "なし" for p, v in sets.items()})
+                for key, x in sorted(every.items()) if not all(key in v for v in sets.values())]
     if all(isinstance(v, dict) for v in found) and (names_only or len({tuple(k for k in FORMS if k in v) for v in found}) == 1):
         keys = sorted({k for v in found for k in v})
         return [d for k in keys for d in differences({p: v.get(k, ABSENT) for p, v in values.items()},
@@ -146,11 +171,10 @@ def shape_differences(defs):
     out = []
     for name in sorted(shared):
         for path, values in differences({p: shape(defs[p], defs[p][name], shared) for p in owners[name]}, name):
-            out.append(("形 " + path, " ".join("%s=%s" % (p, short(v)) for p, v in values.items())))
+            out.append(("形 " + path, " ".join("%s=%s" % (p, v if v in ("あり", "なし") else short(v)) for p, v in values.items())))
     return out
 
 
-# ---- 共通の読み込み ----
 def read(*parts):
     with open(os.path.join(HERE, *parts), encoding="utf-8") as fh:
         return fh.read()
@@ -332,17 +356,13 @@ def same(a, b):
     return all(allowed(a, p) == allowed(b, p) for p in names(a, b))
 
 
-def same_each(a, b):
-    return set(a) == set(b) and all(same(a[k], b[k]) for k in a)
-
-
 # 種類ごとの (約束からの計算, 試験データの答え, 比べ方)
 SOLVERS = {
     "combine": (lambda c: combine(c["in"]), lambda c: c["out"], same),
     "readable": (lambda c: readable(c["value"], c["for"]), lambda c: c["out"], lambda a, b: a == b),
     "tighten": (lambda c: tighten(c["value"], c["before"], c["after"]), lambda c: c["out"], same),
     "propagate": (lambda c: propagate(c["start"], c["from"], c["steps"]), lambda c: c["after"],
-                  lambda a, b: len(a) == len(b) and all(map(same_each, a, b))),
+                  lambda a, b: [sorted(x) for x in a] == [sorted(y) for y in b] and all(same(x[k], y[k]) for x, y in zip(a, b) for k in x)),
     "session": (lambda c: session(c["own"], c["from"], c["lines"]), lambda c: c["out"], same),
     "resync": (lambda c: resync(c["known"], c["now"], c["derived_before"]), lambda c: (c["keep"], c["derived_after"]),
                lambda a, b: all(map(same, a, b))),
@@ -387,7 +407,7 @@ def main():
     parser.add_argument("--allow-untagged", action="store_true", help="番号とタグの照合（項目7）を飛ばす")
     args = parser.parse_args()
     found, checked_all = set(), True
-    known = {(e["場所"], e["違い"]): e.get("理由", "") for e in load("known.json")}
+    known = {pair: e.get("理由", "") for e in load("known.json") for pair in e["違い"].items()}
     errors = ["理由がない: %s" % where for (where, _), reason in known.items() if not reason.strip()]
     failed = bool(errors)
     for number, (title, function) in enumerate(ITEMS, 1):
