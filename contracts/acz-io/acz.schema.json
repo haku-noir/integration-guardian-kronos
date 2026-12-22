@@ -838,7 +838,8 @@
          "provider_history",
          "workspace_file",
          "backup_copy",
-         "export"
+         "export",
+         "broken"
         ]
        },
        "place": {
