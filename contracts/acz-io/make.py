@@ -56,7 +56,7 @@ DEFS = {
          "source": N, "actor": MAYBE(R("actor_ref")), "op": R("ulid"), "at": R("time")})}}),
     "data_redact": obj({"found": {"type": "array", "items": obj({"ref": R("acz_ref"), "field": {"enum": ["title", "input", "utterance", "tool_result", "note", "message", "handover", "attachment"]}, "count": I}, None, False)},
                         "erased": B, "pending": B, "backups_erased": I,
-                        "outside": {"type": "array", "items": obj({"kind": {"enum": ["provider_history", "workspace_file", "backup_copy", "export"]}, "place": S, "at": MAYBE(R("time"))}, None, False)}}, None, False),
+                        "outside": {"type": "array", "items": obj({"kind": {"enum": ["provider_history", "workspace_file", "backup_copy", "export", "broken"]}, "place": S, "at": MAYBE(R("time"))}, None, False)}}, None, False),
 }
 EXITS = {"0": ["ok"], "1": ["not_found", "withheld", "not_permitted", "needs_person", "resync"], "2": ["invalid_input", "unsupported"], "3": ["busy", "unavailable"], "4": ["internal"]}
 OPS = [("version", [], "data_version"), ("resolve", ["<参照>..."], "data_items"),

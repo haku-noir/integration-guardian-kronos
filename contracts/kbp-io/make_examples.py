@@ -9,7 +9,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.dont_write_bytecode = True
 import rules  # noqa: E402
-from world import (ALLOW, BACKUP, EVENTS, GENERATION, C1, C3, C8, CONTRACT, DENY, DOCS, E, K, NO_CODEX, NOW, OLD, OLD_IDS, P, REPO, S, SPACE, TOPICS, WORKS, WORK_WORDS,  # noqa: E402
+from world import (ALLOW, BACKUP, COMMIT_MINUTE, PATH_VALUES, EVENTS, GENERATION, C1, C3, C8, CONTRACT, DENY, DOCS, E, K, NO_CODEX, NOW, OLD, OLD_IDS, P, REPO, S, SPACE, TOPICS, WORKS, WORK_WORDS,  # noqa: E402
                    at, eref, kref, pref, sref, thread, ulid, wmh)
 
 OUT, EX = os.path.join(HERE, "examples"), {}
@@ -242,6 +242,14 @@ ex("resolve.ok", "resolve", "いくつかの参照を一度に確かめる。古
               {"ref": kref("K5"), "status": "withheld"}, {"ref": wmh("T2"), "status": "foreign"}, {"ref": UNKNOWN, "status": "not_found"}]},
    who="L", reader="ai:codex", session=START, withheld=1)
 AD, X1 = "ad:thread/0a1b2c3d4e5f#seq=11762..11765", "x-0123456789abcdef"
+commit = "git:%s@%s" % (REPO, C3)
+whole = rules.combine([v for _, v in PATH_VALUES])       # どのファイルを含むか決めつけず、取り込み元で最も厳しい値にする
+gone = "git:%s@%s" % ("0123456789abcdef" * 2 + "01234567", C1)
+ex("resolve.commit", "resolve", "パスのないGitの参照は、コミットの全体を指す。コミット文は、パスごとの公開範囲では守れないので、題に使わない。値は、その取り込み元で最も厳しいもの。登録していないリポジトリは、値を決められないので返さない", [commit, gone],
+   {"items": [item(commit, "%s のコミット %s" % (DOCS["G1"]["collection"], C3[:12]), None, "available", None, None, None, at(COMMIT_MINUTE), ai=whole, changed=False),
+              {"ref": gone, "status": "not_found", "note": "このリポジトリは、取り込み元に登録されていない"}]}, who="K", session=START)
+ex("resolve.commit-codex", "resolve", "取り込み元に codex に送れない文書があるので、コミットの題も返さない", [commit], {"items": [{"ref": commit, "status": "withheld"}]}, who="L", reader="ai:codex",
+   session=START, withheld=1)
 ex("resolve.old-refs", "resolve", "旧い参照と、裸のID。今の参照を replaced_by に返す。写しにない会話は、その理由を示す",
    [AD, X1, "ad:thread/ffff00001111#seq=3..3"],
    {"items": [item(AD, S["S4"]["title"], S["S4"]["summary"], "archived", None, None, None, at(8), replaced_by=sref("S4", 1, "#line=41-47")),
@@ -422,6 +430,7 @@ ex_links("links.thread", "会話を消す前に、結んだものと、抜粋の
 ex_links("links.range", "箇所を付けると、範囲が重なるものだけを返す。そのTurnの発言を受けて書いた投入と変更案は、source で分かる", [thread("K", "12-13"), thread("K", 17), thread("K", "1-5")], "L")
 ex_links("links.other-version", "違う版へのリンクも、印を付けて返す", [wmh("N1", 1)], "K")
 ex_links("links.restricted", "会話の値より厳しいものは、参照だけを分ける。リンクだけに制限があるときも同じ", [wmh("N3", 1)], "K")
+ex_links("links.commit", "パスのないGitの参照で引く。コミットの全体に結んだものだけを返し、ファイルごとのものは混ぜない", [commit], "U", "human", None)
 ex_links("links.codex", "送れないものは、件数だけを withheld に示す", [wmh("N3", 1)], "L", "ai:codex")
 
 
@@ -493,6 +502,9 @@ ex("capture.conversation-value", "capture", "制限のある知識を読んだ�
    rules.write_value(ALLOW, [], lim))]}, who="K", session=lim, given={"body": "試す場所を分けると、手元の一覧に混ざらない。"},
    warnings=[("stricter_applied", "会話で読んだものに合わせ、codex に送れない値にした")])
 ex("capture.no-actor", "capture", "操作する人の指定がない", [], error=err("invalid_input", "操作する人の指定がない", missing=[{"field": "as", "message": "--as か KBP_ACTOR が要る"}]), given=memo)
+ex("capture.commit", "capture", "本文の元に、コミットの全体を挙げた。どのファイルかが決まらないので、取り込み元で最も厳しい値にする", [], {"items": [changed(new("d"), "unhandled", None, 1, True,
+   rules.write_value(ALLOW, [whole], START))]}, who="K", session=START, given={"body": "撮影日を読む順を決めた変更で、並べ替えの見直しも要ると分かった。", "basis": [commit]},
+   warnings=[("stricter_applied", "元にしたコミットのリポジトリに、codex に送れない文書がある。codex に送れない値にした", commit)])
 ex("capture.secret", "capture", "秘密らしい文字列がある。場所だけを知らせる", [], error=err("blocked", "body の1行目に、鍵の形をした文字列がある。消すか、秘密ではないと確かめてください", rule="KBP-30",
    next=["capture --secret-checked"]), who="K", session=START, given={"body": "（鍵を含む本文）"})
 ex("capture.op-mismatch", "capture", "同じ操作IDで、内容が違う", [], error=err("op_mismatch", "この操作IDは、別の内容で使われている", rule="KBP-5"), who="K", session=START, given=memo)
@@ -507,6 +519,7 @@ ex("proposal-show.person", "proposal show", "利用者が、採否を決める�
 ex("proposal-show.agent", "proposal show", "確認するエージェントが、根拠と機械検査の結果を見る", [pref("P1")], proposal("P1", ["K2"]), who="L", session=START)
 ex("proposal-show.stale", "proposal show", "対象の知識が先に改訂されている。直さないと採用できない", [pref("P6")], proposal("P6"), who="L", session=START)
 ex("proposal-show.withdrawn", "proposal show", "代わりに記録された採用を、利用者が取り消した。理由と、取り消した操作のIDが withdrawn に付く。op は、changes の op と同じ値", [pref("P10")], proposal("P10"), who="K", session=START)
+ex("proposal-show.commit-evidence", "proposal show", "コミットの全体を根拠にした変更案。該当箇所がないので、抜粋は null、照合の深さは unchecked になる", [pref("P11")], proposal("P11"), who="K", session=START)
 hidden = proposal("P3")
 hidden["decisions"][0]["reason"] = None
 ex("proposal-show.hidden-reason", "proposal show", "差し戻しの理由だけが codex に送れない。変更案は返し、伏せた項目の名前を示す", [pref("P3")], dict(hidden, hidden=["decisions.0.reason"]), who="L",
@@ -598,9 +611,9 @@ ex("backup-create.to-by-agent", "backup create", "エージェントが、控え
 ex("backup-list.ok", "backup list", "控えの一覧", [], {"backups": [kept]}, who="X", reader="index")
 ex("backup-verify.ok", "backup verify", "控えが壊れていないかを確かめる", [BACKUP["id"]], {"backup": kept, "good": True, "problems": []}, who="X", reader="index")
 again = {"backup": BACKUP["id"]}
-ex("backup-restore.ok", "backup restore", "控えから戻す。今のDBが読めたので、番号を引き継ぎ、厳しくした公開範囲と消した本文を当て直した", [], {"backup": kept, "position": ulid("kbp-generation-2", NOW) + ":0", "numbers": "carried",
+ex("backup-restore.ok", "backup restore", "控えから戻す。今のDBが読めたので、番号を引き継ぎ、厳しくした公開範囲と消した本文を当て直した", [], {"backup": kept, "position": ulid("kbp-generation-2", NOW) + ":34", "numbers": "carried",
    "reapplied": {"visibility": 2, "redacted": 1}, "previous_place": "backups/before-restore-20300401-1040.sqlite3"}, who="U", reader="human", given=again)
-ex("backup-restore.database-broken", "backup restore", "今のDBが読めない。番号は飛ばし、控えの後の記録から当て直した。壊れたファイルは移して残した", [], {"backup": kept, "position": ulid("kbp-generation-2", NOW) + ":0", "numbers": "skipped",
+ex("backup-restore.database-broken", "backup restore", "今のDBが読めない。番号は飛ばし、控えの後の記録から当て直した。壊れたファイルは移して残した", [], {"backup": kept, "position": ulid("kbp-generation-2", NOW) + ":34", "numbers": "skipped",
    "reapplied": {"visibility": 2, "redacted": 1}, "previous_place": "backups/broken-20300401-1040"}, who="U", reader="human", given=again)
 ex("backup-restore.cannot-reapply", "backup restore", "控えの後に厳しくした公開範囲と、消した本文を、当て直せない", [], error=err("blocked",
    "今のDBも、控えの場所の記録も読めない。控えの後に厳しくした公開範囲と消した本文が、元に戻る。承知の上なら続けられる", rule="KBP-34", next=["backup restore --accept-loss"]), who="U", reader="human",

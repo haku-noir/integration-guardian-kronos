@@ -61,7 +61,7 @@
   "warnings": [
    {
     "code": "stricter_applied",
-    "message": "会話で読んだものに合わせ、codex に送れない値にした",
+    "message": "会話で読んだものに合わせ、公開範囲を厳しくした",
     "ref": "wmh:report/01QAP8QZ001STB0D3CA80PF383"
    }
   ],

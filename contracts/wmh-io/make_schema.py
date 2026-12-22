@@ -36,16 +36,20 @@ SUMMARY = {"type": "string", "maxLength": 240, "pattern": "^[^\\n\\r]*$"}
 ULID = "[0-9A-HJKMNP-TV-Z]{26}"
 KINDS = ["project", "actor", "goal", "question", "task", "run", "report", "artifact", "doc"]
 
+NOW = ["project", "actor", "run"]        # 約束2章で「今の値だけ」の種類
+
 
 def enum(*v):
     return {"enum": list(v)}
 
 
 def wref(*kinds, version=False):
-    """WMHの参照。version=True なら版まで要る。"""
-    k = "|".join(kinds or KINDS)
+    """WMHの参照。version=True なら版まで要る。今の値だけの種類（NOW）は、版も箇所も持たない。"""
+    kinds = kinds or KINDS
+    now, rest = [k for k in kinds if k in NOW], [k for k in kinds if k not in NOW]
     v = "@[1-9][0-9]*" if version else "(@[1-9][0-9]*)?"
-    return {"type": "string", "pattern": "^wmh:(%s)/%s%s(#.+)?$" % (k, ULID, v)}
+    parts = (["%s/%s" % (now[0] if len(now) == 1 else "(%s)" % "|".join(now), ULID)] if now else []) + (["(%s)/%s%s(#.+)?" % ("|".join(rest), ULID, v)] if rest else [])
+    return {"type": "string", "pattern": "^wmh:%s$" % (parts[0] if len(parts) == 1 else "(%s)" % "|".join(parts))}
 
 
 defs = {
@@ -241,7 +245,8 @@ inputs = {
     "project edit": obj({}, {"title": TITLE, "summary": SUMMARY, "parent": null(wref("project")), "state": enum("active", "retired")}),
     "actor add": obj({"name": TITLE, "kind": enum("person", "agent", "automation")}, {"admin": B}),
     "actor edit": obj({}, {"name": TITLE, "admin": B, "state": enum("active", "retired")}),
-    "visibility": obj({}, {"ai": ref("ai"), "external": ref("external"), "linked": B, "reason": S}),
+    "visibility": {"anyOf": [obj({"ai": ref("ai")}, {"external": ref("external"), "linked": B, "reason": S}),
+                             obj({"external": ref("external")}, {"linked": B, "reason": S})]},
     "backup create": obj({}, {"to": S}),
     "backup restore": {"anyOf": [obj({"backup": ref("ulid")}, {"accept_loss": B}), obj({"place": S}, {"accept_loss": B})]},
     "export": obj({"to": S}),

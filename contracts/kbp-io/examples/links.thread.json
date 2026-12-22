@@ -298,6 +298,23 @@
          "codex": "deny"
         }
        }
+      },
+      {
+       "ref": "kbp:proposal/01QAP8M9T00ZJDWYXAWA6G201J@1",
+       "role": "source",
+       "title": "撮影日の読み方を変えたら、並べ替えも確かめる",
+       "state": "open",
+       "to": "acz:thread/01QAP30VM0NM418HTA2QJPQM4A#turn=18",
+       "match": "object",
+       "other_version": false,
+       "impact": null,
+       "excerpt_bytes": 0,
+       "ai": {
+        "all": "allow",
+        "except": {
+         "codex": "deny"
+        }
+       }
       }
      ],
      "restricted": []
