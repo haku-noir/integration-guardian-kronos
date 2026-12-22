@@ -1,0 +1,20 @@
+# Integration Kronos（IK）
+
+[English](README.en.md)
+
+Work Manager Hades（WMH）、Agent Commander Zeus（ACZ）、Knowledge Broker Poseidon（KBP）をつないだときに、正しく動くかを確かめる試験のリポジトリです。製品間の約束の原本も、ここに置きます。
+
+3製品を使うために、このリポジトリは要りません。
+
+**開発中です。**
+
+## 置いてあるもの
+
+| 場所 | 内容 |
+|---|---|
+| [contracts/](contracts/README.md) | 製品間の約束、3製品の入出力の形と例、公開範囲の計算の試験データ。写し方と直し方もここにある |
+| [docs/design.md](docs/design.md) | 試験の設計。道具、製品をまたぐ決まり、10本のシナリオ、合否の決め方 |
+
+## ライセンス
+
+Apache License 2.0。著作権者は haku-noir です。
