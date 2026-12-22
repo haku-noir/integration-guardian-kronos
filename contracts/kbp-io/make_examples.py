@@ -501,6 +501,9 @@ ex("capture.conversation-value", "capture", "制限のある知識を読んだ�
    rules.write_value(ALLOW, [], lim))]}, who="K", session=lim, given={"body": "試す場所を分けると、手元の一覧に混ざらない。"},
    warnings=[("stricter_applied", "会話で読んだものに合わせ、codex に送れない値にした")])
 ex("capture.no-actor", "capture", "操作する人の指定がない", [], error=err("invalid_input", "操作する人の指定がない", missing=[{"field": "as", "message": "--as か KBP_ACTOR が要る"}]), given=memo)
+ex("capture.commit", "capture", "本文の元に、コミットの全体を挙げた。どのファイルかが決まらないので、取り込み元で最も厳しい値にする", [], {"items": [changed(new("d"), "unhandled", None, 1, True,
+   rules.write_value(ALLOW, [whole], START))]}, who="K", session=START, given={"body": "撮影日を読む順を決めた変更で、並べ替えの見直しも要ると分かった。", "basis": [commit]},
+   warnings=[("stricter_applied", "元にしたコミットのリポジトリに、codex に送れない文書がある。codex に送れない値にした", commit)])
 ex("capture.secret", "capture", "秘密らしい文字列がある。場所だけを知らせる", [], error=err("blocked", "body の1行目に、鍵の形をした文字列がある。消すか、秘密ではないと確かめてください", rule="KBP-30",
    next=["capture --secret-checked"]), who="K", session=START, given={"body": "（鍵を含む本文）"})
 ex("capture.op-mismatch", "capture", "同じ操作IDで、内容が違う", [], error=err("op_mismatch", "この操作IDは、別の内容で使われている", rule="KBP-5"), who="K", session=START, given=memo)
