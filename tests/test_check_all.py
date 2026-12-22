@@ -1,0 +1,234 @@
+"""原本の検査（contracts/check_all.py）の試験。小さな架空の原本を作り、項目ごとに壊して不合格を確かめる。"""
+import copy
+import json
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+
+from test_bundle import CONTRACTS, git, python, write
+
+TASK, THREAD, ONLY_IN_WORLD, NOWHERE = ("01" + c * 24 for c in "ABCD")
+TEXT = """# 約束（1.0）
+
+## 1　呼び出し方
+
+| 終了コード | 意味 |
+|---|---|
+| 0 | 成功 |
+| 1 | 次に当たらない記号すべて |
+| 2 | 使い方の誤り。`invalid_input` |
+| 3 | 今は使えない。`busy` |
+| 4 | 内部の異常。`internal` |
+
+### 断る理由
+
+| 記号 | 意味 |
+|---|---|
+| `invalid_input` | 入力の形が違う |
+| `not_found` | 存在しない |
+| `busy`、`internal` | 混雑、内部の異常 |
+
+## 6　操作の一覧
+
+### WMH
+
+| 操作 | 内容 |
+|---|---|
+| `resolve`、`show <参照>...` | `--for` で読む |
+| `task add・edit` | Task |
+
+### ACZ
+
+| 操作 | 内容 |
+|---|---|
+| `thread read <参照>` | 読む |
+
+### KBP
+
+| 操作 | 内容 |
+|---|---|
+| `open <参照> --level 1..5` | 読む |
+"""
+EXITS = {"0": ["ok"], "1": ["not_found"], "2": ["invalid_input"], "3": ["busy"], "4": ["internal"]}
+ALLOW, DENY = {"all": "allow"}, {"all": "allow", "except": {"codex": "deny"}}
+CASES = {
+    "contract": "1.0",
+    "combine": [{"in": [ALLOW, DENY], "out": DENY}],
+    "readable": [{"value": DENY, "for": "ai", "out": False}],
+    "tighten": [{"value": ALLOW, "before": ALLOW, "after": DENY, "out": DENY}],
+    "propagate": [{"name": "一段", "start": {"R": ALLOW, "K": ALLOW}, "from": {"K": ["R"]},
+                   "steps": [{"op": "source", "of": "R", "value": DENY}], "after": [{"R": DENY, "K": DENY}]}],
+    "session": [{"name": "読んだ後", "own": ALLOW, "from": [], "lines": [{"ai": DENY}], "out": DENY}],
+    "resync": [{"name": "戻った", "known": DENY, "now": ALLOW, "derived_before": DENY, "keep": DENY, "derived_after": DENY}],
+}
+
+
+def product(name, ops, refs):
+    return {"ops.json": {"contract": "1.0", "exit_codes": copy.deepcopy(EXITS), "ops": [{"op": o} for o in ops]},
+            name + ".schema.json": {"$defs": {"more": {"type": "object", "properties": {"limited": {"type": "integer"}}},
+                                              "page": {"type": "object", "properties": {"more": {"$ref": "#/$defs/more"}}}}},
+            "examples/a.json": {"stdout": {"contract": "1.0", "refs": refs}}}
+
+
+DATA = {
+    "wmh": product("wmh", ["version", "resolve", "show", "task add", "task edit"],
+                   ["wmh:task/%s@2" % TASK, "acz:thread/%s#turn=1" % THREAD]),
+    "acz": product("acz", ["thread read"], ["acz:thread/%s" % THREAD, "wmh:task/%s@2" % TASK]),
+    "kbp": {**product("kbp", ["open"], ["wmh:task/%s@2" % TASK, "wmh:doc/%s@3" % ONLY_IN_WORLD]),
+            "visibility-cases.json": CASES},
+}
+MAKE = '''import json, os
+HERE = os.path.dirname(os.path.abspath(__file__))
+for name, content in json.loads(%r).items():
+    path = os.path.join(HERE, name)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8", newline="\\n") as fh:
+        json.dump(content, fh, ensure_ascii=False)
+'''
+
+
+class CheckAllTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(temp.cleanup)
+        self.repo = Path(temp.name)
+        self.root = self.repo / "contracts"
+        self.root.mkdir()
+        for name in ("bundle.py", "check_all.py"):
+            shutil.copy(CONTRACTS / name, self.root / name)
+        write(self.root / "COMMON-CONTRACT.md", TEXT)
+        write(self.root / "bundle.json", '{"bundle": "1.0-r1", "contract": "1.0"}\n')
+        write(self.root / "known.json", "[]\n")
+        write(self.root / "wmh-io" / "world.py", 'W = {"N": {"id": "%s", "version": 3}}\n' % ONLY_IN_WORLD)
+        self.data = copy.deepcopy(DATA)
+        for name in self.data:
+            write(self.root / (name + "-io") / "check.py", "")
+            self.build(name)
+        write(self.root / "wmh-io" / "test_check.py", "")
+        git(self.repo, "init", "-q")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "原本")
+        git(self.repo, "tag", "contracts-1.0-r1")
+
+    def build(self, name):
+        """作る道具を書き直して流し、生成物をそろえる。"""
+        make = self.root / (name + "-io") / "make.py"
+        write(make, MAKE % json.dumps(self.data[name]))
+        code, out = python(make)
+        self.assertEqual(code, 0, out)
+
+    def check(self, *args):
+        return python(self.root / "check_all.py", *args)
+
+    def failing(self, item, *words):
+        """タグとの照合を飛ばして流し、指定の項目だけが不合格になることを確かめる。"""
+        code, out = self.check("--allow-untagged")
+        self.assertEqual(code, 1, out)
+        failed = [line.split()[0] for line in out.splitlines() if line.startswith("[") and ": 不合格（" in line]
+        self.assertEqual(failed, ["[%s]" % item], out)
+        for word in words:
+            self.assertIn(word, out)
+        return out
+
+    def passing(self, *args):
+        code, out = self.check(*args)
+        self.assertEqual(code, 0, out)
+        return out
+
+    def example(self, name):
+        return self.data[name]["examples/a.json"]["stdout"]
+
+    def test_clean_source_passes(self):
+        out = self.passing()
+        self.assertIn("ops.json だけにある操作（wmh）: version", out)
+
+    def test_item1_product_checks(self):
+        for script in ("check.py", "test_check.py"):
+            write(self.root / "wmh-io" / script, "raise SystemExit('壊れた例')\n")
+            self.failing(1, "wmh-io/" + script, "壊れた例")
+            write(self.root / "wmh-io" / script, "")
+
+    def test_item2_generated_files(self):
+        folder = self.root / "acz-io" / "examples"
+        for path, content, word in ((folder / "a.json", "{}", "内容が違う"), (folder / "b.json", "{}", "余分"), (folder / "a.json", None, "足りない")):
+            saved = path.read_bytes() if path.exists() else None
+            if content is None:
+                path.unlink()
+            else:
+                write(path, content)
+            before = {p: p.read_bytes() for p in self.root.rglob("*") if p.is_file()}
+            code, out = self.check("--allow-untagged")
+            self.assertEqual(code, 1, out)
+            self.assertIn(word, out)
+            self.assertEqual({p: p.read_bytes() for p in self.root.rglob("*") if p.is_file()}, before)
+            if saved is None:
+                path.unlink()
+            else:
+                path.write_bytes(saved)
+
+    def test_item3_contract_version(self):
+        self.example("acz")["contract"] = "0.9"
+        self.build("acz")
+        self.failing(3, "約束の版", "acz-io/examples/a.json")
+
+    def test_item3_exit_codes(self):
+        self.data["kbp"]["ops.json"]["exit_codes"] = {"0": ["ok"], "1": ["busy", "unknown_code"]}
+        self.build("kbp")
+        self.failing(3, "終了コード kbp busy", "終了コード kbp unknown_code")
+
+    def test_item3_operations(self):
+        self.data["wmh"]["ops.json"]["ops"] = [{"op": o} for o in ("resolve", "show", "task add")]
+        self.build("wmh")
+        self.failing(3, "操作 wmh task edit")
+
+    def test_item4_references(self):  # IK-1：参照は、どの製品でも同じ対象の同じ版
+        self.example("kbp")["refs"] += ["acz:thread/" + NOWHERE, "wmh:task/%s@9" % TASK, "wmh:doc/%s@4" % ONLY_IN_WORLD]
+        self.build("kbp")
+        self.failing(4, "参照 kbp→acz acz:thread/" + NOWHERE, "wmh:task/%s@9" % TASK, "wmh:doc/%s@4" % ONLY_IN_WORLD)
+
+    def test_item5_shapes_and_known(self):
+        defs = self.data["acz"]["acz.schema.json"]["$defs"]
+        defs["more"]["description"] = "説明の違いは見ない"
+        self.build("acz")
+        self.passing("--allow-untagged")
+        defs["more"]["properties"]["limited"]["minimum"] = 0
+        self.build("acz")
+        out = self.failing(5, "形 more.properties.limited.minimum")
+        self.assertNotIn("形 page", out)  # 違いは、定義の所で1回だけ数える
+        entry = {"場所": "形 more.properties.limited.minimum", "違い": "wmh=なし acz=0 kbp=なし", "理由": "約束の1章"}
+        write(self.root / "known.json", json.dumps([entry], ensure_ascii=False))
+        self.passing("--allow-untagged")
+        write(self.root / "known.json", json.dumps([{**entry, "理由": ""}], ensure_ascii=False))
+        code, out = self.check("--allow-untagged")
+        self.assertEqual(code, 1, out)
+        self.assertIn("理由がない", out)
+        del defs["more"]["properties"]["limited"]["minimum"]
+        self.build("acz")
+        write(self.root / "known.json", json.dumps([entry], ensure_ascii=False))
+        code, out = self.check("--allow-untagged")
+        self.assertEqual(code, 1, out)
+        self.assertIn("もう無い違い", out)
+
+    def test_item6_every_kind_of_case(self):  # IK-4：送れない内容は届かない
+        wrong = {"combine": ("out", ALLOW), "readable": ("out", True), "tighten": ("out", ALLOW),
+                 "propagate": ("after", [{"R": DENY, "K": ALLOW}]), "session": ("out", ALLOW), "resync": ("keep", ALLOW)}
+        for kind, (field, value) in wrong.items():
+            self.data["kbp"]["visibility-cases.json"] = cases = copy.deepcopy(CASES)
+            cases[kind][0][field] = value
+            self.build("kbp")
+            self.failing(6, kind)
+
+    def test_item7_tag(self):
+        write(self.root / "COMMON-CONTRACT.md", TEXT + "\n直した。\n")
+        code, out = self.check()
+        self.assertEqual(code, 1, out)
+        self.assertIn("番号を上げ", out)
+        self.assertIn("COMMON-CONTRACT.md", out)
+        self.passing("--allow-untagged")
+        write(self.root / "bundle.json", '{"bundle": "1.0-r2", "contract": "1.0"}\n')
+        self.passing()
+
+
+if __name__ == "__main__":
+    unittest.main()
