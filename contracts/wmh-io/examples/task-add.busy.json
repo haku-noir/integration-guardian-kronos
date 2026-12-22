@@ -1,7 +1,7 @@
 {
  "name": "task-add.busy",
  "op": "task add",
- "about": "書き込みが混み合っている。同じ操作IDで送り直せる",
+ "about": "ほかの変更、控え、控えから戻す操作のどれかが続いている。同じ操作IDで送り直せる",
  "env": {
   "WMH_FOR": "ai:claude"
  },
@@ -30,7 +30,7 @@
   "op": "01QAP8QZ00V23ZDV1DY764WJX9",
   "error": {
    "code": "busy",
-   "message": "5秒待っても書き込めなかった",
+   "message": "5秒待っても、ほかの変更、控え、控えから戻す操作のどれかが終わらなかった",
    "rule": null,
    "missing": [],
    "next": [],

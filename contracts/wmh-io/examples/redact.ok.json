@@ -11,7 +11,7 @@
   "--match",
   "-",
   "--reason",
-  "鍵を貼り付けていた",
+  "APIキーを貼り付けていた",
   "--as",
   "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
   "--op",
@@ -59,7 +59,7 @@
   "warnings": [
    {
     "code": "revoke_secret",
-    "message": "AIに送った分は消えない。鍵そのものを無効にしてください"
+    "message": "AIに送った分は消えない。APIキーそのものを無効にしてください"
    }
   ],
   "more": {

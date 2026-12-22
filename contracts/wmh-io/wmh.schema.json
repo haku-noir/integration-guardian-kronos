@@ -2530,6 +2530,16 @@
        "type": "null"
       }
      ]
+    },
+    "on_behalf_of": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/actor_ref"
+      },
+      {
+       "type": "null"
+      }
+     ]
     }
    },
    "required": [
@@ -4933,12 +4943,21 @@
     },
     "may_delegate": {
      "type": "boolean"
+    },
+    "on_behalf_of": {
+     "$ref": "#/$defs/actor_ref"
     }
    },
    "required": [
     "right",
     "to"
    ],
+   "additionalProperties": true
+  },
+  "input_grant_take-over": {
+   "type": "object",
+   "properties": {},
+   "required": [],
    "additionalProperties": true
   },
   "input_grant_revoke": {
