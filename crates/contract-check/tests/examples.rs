@@ -1,0 +1,236 @@
+//! `contracts/` の例を「本物の返事」として照合し、壊した例では違反が見つかることを確かめる。
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use contract_check::{Contract, Exchange, Kind, Report, load};
+use serde_json::{Value, json};
+
+struct Example {
+    name: String,
+    args: Vec<String>,
+    input: Option<Vec<u8>>,
+    reply: Value,
+    exit: i32,
+}
+
+fn contracts() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../contracts")
+}
+
+fn all() -> Vec<(Contract, Vec<Example>)> {
+    ["wmh", "kbp", "acz"]
+        .map(|product| {
+            let folder = contracts().join(format!("{product}-io/examples"));
+            let list: Vec<Example> = fs::read_dir(folder)
+                .unwrap()
+                .map(|entry| example(&entry.unwrap().path()))
+                .collect();
+            assert!(!list.is_empty(), "{product}");
+            (load(&contracts(), product).unwrap(), list)
+        })
+        .into()
+}
+
+fn example(path: &Path) -> Example {
+    let file: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    let args: Vec<String> = file["argv"].as_array().unwrap()[1..]
+        .iter()
+        .map(|a| a.as_str().unwrap().to_owned())
+        .collect();
+    let has_input = args.iter().any(|a| a == "--input");
+    Example {
+        name: path.file_stem().unwrap().to_string_lossy().into_owned(),
+        input: (has_input && !file["input"].is_null())
+            .then(|| file["input"].to_string().into_bytes()),
+        args,
+        reply: file["stdout"].clone(),
+        exit: file["exit"].as_i64().unwrap() as i32,
+    }
+}
+
+fn check(contract: &Contract, e: &Example, stdout: &[u8], stderr: Option<&str>) -> Report {
+    let exchange = Exchange {
+        args: &e.args,
+        input: e.input.as_deref(),
+        stdout,
+        stderr: stderr.map(str::as_bytes),
+        exit: e.exit,
+    };
+    contract.check(&exchange).expect("例は --json を持つ")
+}
+
+fn kinds(report: &Report) -> Vec<Kind> {
+    report.violations.iter().map(|v| v.kind).collect()
+}
+
+#[test]
+fn examples_have_no_product_violation() {
+    let mut caller_errors = 0;
+    for (contract, list) in all() {
+        for e in &list {
+            let report = check(&contract, e, e.reply.to_string().as_bytes(), None);
+            assert!(report.op.is_some(), "{}", e.name);
+            // 入力をわざと壊した例は、呼ぶ側の違反になり、返事は invalid_input。
+            let caller = report
+                .violations
+                .iter()
+                .all(|v| v.kind == Kind::CallerInput);
+            assert!(caller, "{}: {:?}", e.name, report.violations);
+            if !report.violations.is_empty() {
+                assert_eq!(e.reply["error"]["code"], "invalid_input", "{}", e.name);
+                caller_errors += 1;
+            }
+        }
+    }
+    assert!(caller_errors > 0, "壊れた入力の例が、照合されていない");
+}
+
+#[test]
+fn broken_examples_are_found_by_kind() {
+    type Break = fn(&mut Example) -> Vec<u8>;
+    let text = |e: &Example| e.reply.to_string().into_bytes();
+    let breaks: [(Kind, Break); 8] = [
+        (Kind::Shape, |e| {
+            e.reply.as_object_mut().unwrap().remove("space");
+            e.reply.to_string().into_bytes()
+        }),
+        (Kind::Shape, |e| {
+            let field = if e.reply["ok"] == true {
+                &mut e.reply["warnings"]
+            } else {
+                &mut e.reply["error"]["message"]
+            };
+            *field = json!(1);
+            e.reply.to_string().into_bytes()
+        }),
+        (Kind::ExitCode, |e| {
+            e.exit += 1;
+            e.reply.to_string().into_bytes()
+        }),
+        (Kind::Version, |e| {
+            e.reply["contract"] = json!("0.8");
+            e.reply.to_string().into_bytes()
+        }),
+        (Kind::OpId, |e| {
+            if let Some(i) = e.args.iter().position(|a| a == "--op") {
+                e.args.drain(i..i + 2);
+            }
+            e.args
+                .extend(["--op".into(), "01HZZZZZZZZZZZZZZZZZZZZZZZ".into()]);
+            e.reply.to_string().into_bytes()
+        }),
+        (Kind::Output, |e| {
+            [b"\xef\xbb\xbf".as_slice(), e.reply.to_string().as_bytes()].concat()
+        }),
+        (Kind::Output, |e| {
+            format!("{0}\n{0}\n", e.reply).into_bytes()
+        }),
+        (Kind::Output, |_| vec![b'"', 0xff, b'"']),
+    ];
+    for (contract, mut list) in all() {
+        for e in &mut list {
+            let before = kinds(&check(&contract, e, &text(e), None));
+            for (i, (kind, broken)) in breaks.iter().enumerate() {
+                let mut copy = Example {
+                    name: e.name.clone(),
+                    args: e.args.clone(),
+                    input: e.input.clone(),
+                    reply: e.reply.clone(),
+                    exit: e.exit,
+                };
+                let stdout = broken(&mut copy);
+                let after = kinds(&check(&contract, &copy, &stdout, None));
+                assert!(!before.contains(kind), "{}", e.name);
+                assert!(after.contains(kind), "{} {i}番目: {after:?}", e.name);
+            }
+        }
+    }
+}
+
+#[test]
+fn data_shape_of_each_operation_is_checked() {
+    for (contract, list) in all() {
+        for e in list.iter().filter(|e| e.reply["ok"] == true) {
+            let mut reply = e.reply.clone();
+            reply["data"] = json!({});
+            let report = check(&contract, e, reply.to_string().as_bytes(), None);
+            let data = report.violations.iter().any(|v| v.at.starts_with("$.data"));
+            assert!(data, "{}: {:?}", e.name, report.violations);
+        }
+    }
+}
+
+#[test]
+fn change_needs_exactly_one_op_line_that_matches() {
+    let mut changes = 0;
+    for (contract, list) in all() {
+        for e in &list {
+            let (Some(id), Some(_)) =
+                (e.reply["op"].as_str(), e.args.iter().find(|a| *a == "--op"))
+            else {
+                continue;
+            };
+            changes += 1;
+            let stdout = e.reply.to_string();
+            let found = |stderr: &str| {
+                let report = check(&contract, e, stdout.as_bytes(), Some(stderr));
+                kinds(&report).contains(&Kind::StderrOp)
+            };
+            assert!(!found(&format!("op: {id}\r\n途中の表示\n")), "{}", e.name);
+            assert!(found(""), "{}", e.name);
+            assert!(found(&format!("op: {id}\nop: {id}\n")), "{}", e.name);
+            assert!(found("op: 01HZZZZZZZZZZZZZZZZZZZZZZZ\n"), "{}", e.name);
+        }
+    }
+    assert!(changes > 0);
+}
+
+#[test]
+fn references_unknown_operations_and_calls_without_json() {
+    let contract = load(&contracts(), "wmh").unwrap();
+    let report = |args: &[&str], input: Option<&str>, stdout: &Value| {
+        let args: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
+        contract.check(&Exchange {
+            args: &args,
+            input: input.map(str::as_bytes),
+            stdout: stdout.to_string().as_bytes(),
+            stderr: Some(b""),
+            exit: 1,
+        })
+    };
+    let failure = |refs: Value| {
+        json!({"contract": "0.9", "ok": false, "space": null, "op": null, "error": {
+            "code": "not_found", "message": "ない", "rule": null,
+            "refs": [], "missing": [], "next": refs}})
+    };
+    assert!(report(&["show"], None, &failure(json!([]))).is_none());
+    let unknown = report(&["task", "fly", "--json"], None, &failure(json!([]))).unwrap();
+    assert_eq!(kinds(&unknown), [Kind::UnknownOp]);
+    // 返事に操作IDがない断りには、標準エラーの行を求めない。
+    let refused = report(&["task", "add", "--json"], None, &failure(json!([]))).unwrap();
+    assert_eq!(refused.op.as_deref(), Some("task add"));
+    assert_eq!(kinds(&refused), []);
+    let id = "01QAP8QZ00A4NDQJD9EBAP5VM3";
+    for bad in [
+        format!("wmh:task/{}", id.to_lowercase()),
+        format!("wmh:task/{id}@0"),
+        format!("wmh:Task/{id}"),
+        "kbp:entry/1".to_owned(),
+        "git:repo:docs/a.md".to_owned(),
+    ] {
+        let found = report(&["show", "--json"], None, &failure(json!([bad]))).unwrap();
+        assert_eq!(kinds(&found), [Kind::Reference], "{bad}");
+        assert_eq!(found.violations[0].at, "$.error.next[0]");
+        let input = json!({"title": "題", "source": bad}).to_string();
+        let found = report(
+            &["task", "add", "--json"],
+            Some(&input),
+            &failure(json!([])),
+        );
+        assert_eq!(kinds(&found.unwrap()), [Kind::CallerInput], "{bad}");
+    }
+    let good = json!([format!("wmh:task/{id}@2#sec=a"), "wmh: の文", "wp:x"]);
+    let found = report(&["show", "--json"], None, &failure(good)).unwrap();
+    assert_eq!(kinds(&found), []);
+}
