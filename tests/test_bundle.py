@@ -30,6 +30,15 @@ def write(path, text):
     path.write_bytes(text.encode("utf-8"))
 
 
+def link(target, at):
+    """フォルダへのリンク。作る権利のないWindowsでは、ジャンクションにする。"""
+    try:
+        os.symlink(target, at, target_is_directory=True)
+    except OSError:
+        import _winapi
+        _winapi.CreateJunction(str(target), str(at))
+
+
 class BundleTest(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
@@ -128,10 +137,7 @@ class BundleTest(unittest.TestCase):
     def test_failed_swap_keeps_previous_copy(self):
         self.make_copy()
         before = self.snapshot(self.copy)
-        spec = importlib.util.spec_from_file_location("bundle_under_test", self.origin / "bundle.py")
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        rename, calls = os.rename, []
+        module, rename, calls = self.load(), os.rename, []
 
         def fail_on_second(source, target):
             calls.append(target)
@@ -143,6 +149,97 @@ class BundleTest(unittest.TestCase):
             module.copy("1.0-r1", str(self.copy))
         self.assertEqual(self.snapshot(self.copy), before)
         self.assertEqual(os.listdir(self.copy.parent), ["contracts"])
+
+    def load(self):
+        spec = importlib.util.spec_from_file_location("bundle_under_test", self.origin / "bundle.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    def stopped_copy(self, rename):
+        """os.rename を差し替えて写し、止まった理由を返す。"""
+        module = self.load()
+        with mock.patch.object(os, "rename", rename), self.assertRaises(module.Stop) as stopped:
+            module.copy("1.0-r1", str(self.copy))
+        return str(stopped.exception)
+
+    def test_copy_that_cannot_be_restored_is_kept(self):  # B1
+        self.make_copy()
+        before, rename = self.snapshot(self.copy), os.rename
+
+        def only_set_aside(source, target):
+            if Path(source) != self.copy:
+                raise OSError("置けない")
+            rename(source, target)
+
+        kept = Path(self.stopped_copy(only_set_aside).splitlines()[-1])
+        self.assertEqual(self.snapshot(kept), before)
+
+    def test_file_added_after_the_check_is_not_lost(self):  # B2
+        self.make_copy()
+        rename = os.rename
+
+        def add_then_rename(source, target):
+            if Path(source) == self.copy:
+                write(self.copy / "late.txt", "x")
+            rename(source, target)
+
+        self.assertIn("late.txt", self.stopped_copy(add_then_rename))
+        self.assertTrue((self.copy / "late.txt").exists())
+        self.assertEqual(os.listdir(self.copy.parent), ["contracts"])
+
+    def test_caches_links_and_unreadable_folders_count(self):  # B3
+        write(self.copy / "__pycache__" / "x.pyc", "x")
+        code, out = self.make_copy()
+        self.assertEqual(code, 1, out)
+        self.assertIn("__pycache__/x.pyc", out)
+        shutil.rmtree(self.copy)
+        self.make_copy()
+        link(self.origin, self.copy / "linked")
+        code, out = self.verify()
+        self.assertEqual(code, 1, out)
+        self.assertIn("余分: linked\n", out)
+        module, scandir = self.load(), os.scandir
+
+        def deny(path):
+            if Path(path).name == "sub":
+                raise PermissionError("読めない")
+            return scandir(path)
+
+        with mock.patch.object(os, "scandir", deny), self.assertRaises(PermissionError):
+            module.files(str(self.copy))
+
+    def test_archive_that_drops_files_stops(self):  # B4
+        write(self.repo / ".git" / "info" / "attributes", "contracts/text.md export-ignore\n")
+        code, out = self.make_copy()
+        self.assertEqual(code, 1, out)
+        self.assertIn("text.md", out)
+        self.assertFalse(self.copy.exists())
+
+    def test_built_copy_and_its_number_are_checked(self):  # B5、B6
+        module = self.load()
+
+        def damaged(path, mode="r"):
+            handle = open(path, mode)
+            if mode == "wb" and path.endswith("text.md"):
+                handle.write(b"x")
+            return handle
+
+        with mock.patch.object(module, "open", damaged, create=True), self.assertRaises(module.Stop):
+            module.copy("1.0-r1", str(self.copy))
+        self.assertFalse(self.copy.exists())
+        self.make_copy()
+        manifest = json.loads((self.copy / "copied.json").read_text("utf-8"))
+        write(self.copy / "copied.json", json.dumps({**manifest, "bundle": "1.0-r9"}))
+        code, out = self.verify()
+        self.assertEqual(code, 1, out)
+        self.assertIn("番号が違う", out)
+        write(self.origin / "copied.json", "{}\n")
+        self.release("1.0-r2")
+        shutil.rmtree(self.copy)
+        code, out = self.make_copy("1.0-r2")
+        self.assertEqual(code, 1, out)
+        self.assertIn("copied.json", out)
 
     def test_bundles_that_cannot_be_copied(self):
         git(self.repo, "rm", "-q", "--cached", "contracts/bundle.py")

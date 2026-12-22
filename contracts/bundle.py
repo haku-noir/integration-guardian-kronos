@@ -19,19 +19,35 @@ class Stop(Exception):
 
 
 def digest(data):
-    """照合値。改行はLFにそろえて計算する。"""
+    """照合値。改行はLFにそろえて計算する。リンクは先を読まず、リンクであるとだけ記す。"""
+    if data is None:
+        return "link"
     return hashlib.sha256(data.replace(b"\r\n", b"\n")).hexdigest()
 
 
-def files(folder):
-    """フォルダの中のファイルを {相対の名前: 中身} で返す。__pycache__ は見ない。"""
+def linked(path):
+    return os.path.islink(path) or os.path.isjunction(path)
+
+
+def files(folder, caches=False):
+    """フォルダの中のファイルとリンクを {相対の名前: 中身} で返す。リンクの中身は None。
+    __pycache__ は caches のときだけ見る。読めないフォルダがあれば止まる。"""
+    def fail(error):
+        raise error
+
     found = {}
-    for top, folders, names in os.walk(folder):
-        folders[:] = [f for f in folders if f != "__pycache__"]
-        for name in names:
+    for top, folders, names in os.walk(folder, onerror=fail):
+        if not caches:
+            folders[:] = [f for f in folders if f != "__pycache__"]
+        links = [f for f in folders if linked(os.path.join(top, f))]
+        folders[:] = [f for f in folders if f not in links]
+        for name in names + links:
             path = os.path.join(top, name)
-            with open(path, "rb") as fh:
-                found[os.path.relpath(path, folder).replace(os.sep, "/")] = fh.read()
+            data = None
+            if not linked(path):
+                with open(path, "rb") as fh:
+                    data = fh.read()
+            found[os.path.relpath(path, folder).replace(os.sep, "/")] = data
     return found
 
 
@@ -53,7 +69,15 @@ def checked(folder):
         number, expected = data["bundle"], dict(data["files"])
     except (ValueError, KeyError, TypeError):
         raise Stop("%s が読めません" % MANIFEST)
-    return number, len(expected), differences(expected, {n: digest(b) for n, b in actual.items()})
+    found = differences(expected, {n: digest(b) for n, b in actual.items()})
+    if "bundle.json" in actual:
+        try:
+            inside = json.loads(actual["bundle.json"])["bundle"]
+        except (ValueError, KeyError, TypeError):
+            inside = None
+        if inside != number:
+            found.append(("番号が違う", "copied.json は %s、bundle.json は %s" % (number, inside)))
+    return number, len(expected), found
 
 
 def git(*args):
@@ -68,14 +92,20 @@ def tagged(number):
     tag = "refs/tags/contracts-" + number
     if not git("for-each-ref", tag):
         return None
+    listed = set(git("ls-tree", "-r", "-z", "--name-only", tag).decode("utf-8").split("\0")[:-1])
     with tarfile.open(fileobj=io.BytesIO(git("archive", "--format=tar", tag))) as tar:
-        return {m.name: tar.extractfile(m).read() for m in tar.getmembers() if m.isfile()}
+        source = {m.name: tar.extractfile(m).read() for m in tar.getmembers() if m.isfile()}
+    if set(source) != listed:  # export-ignore やリンクは、黙って抜ける
+        raise Stop("%s の書き出しが、Gitの一覧と一致しません: %s" % (tag, "、".join(sorted(set(source) ^ listed))))
+    return source
 
 
 def release(number):
     source = tagged(number)
     if source is None:
         raise Stop("タグがありません: contracts-" + number)
+    if MANIFEST in source:
+        raise Stop("contracts-%s に %s という名前があるので、写せません" % (number, MANIFEST))
     if "bundle.py" not in source:
         raise Stop("contracts-%s には bundle.py がなく、写せません" % number)
     inside = json.loads(source["bundle.json"])["bundle"]
@@ -92,7 +122,7 @@ def require_untouched(target):
         raise Stop("写す先がフォルダではありません")
     found = checked(target)
     reason = "前の写しに手が入っている" if found else "写しではないファイルがある"
-    bad = found[2] if found else [("余分", n) for n in sorted(files(target))]
+    bad = found[2] if found else [("余分", n) for n in sorted(files(target, caches=True))]
     if bad:
         raise Stop("\n".join([reason + "ので、何も書きません"] + ["%s: %s" % d for d in bad]))
 
@@ -112,18 +142,25 @@ def copy(number, to):
             os.makedirs(os.path.dirname(path), exist_ok=True)
             with open(path, "wb") as fh:
                 fh.write(data)
-        # 組み立て終えてから入れ替える。置けなければ、前の写しを戻す。
-        previous = os.path.exists(target)
-        if previous:
+        bad = checked(new)[2]
+        if bad:
+            raise Stop("\n".join(["組み立てた写しが確かめを通りません"] + ["%s: %s" % d for d in bad]))
+        # 組み立てて確かめてから入れ替える。置けなければ、前の写しを戻す。
+        if os.path.exists(target):
             os.rename(target, old)
-        try:
-            os.rename(new, target)
-        except OSError:
-            if previous:
+            require_untouched(old)  # 前に確かめた後で、足されたものがないか
+        os.rename(new, target)
+    except BaseException:
+        if os.path.exists(old):
+            try:
                 os.rename(old, target)
-            raise
+            except OSError:
+                work = None  # 前の写しは消さない
+                raise Stop("前の写しを戻せませんでした。次の場所に残しています:\n" + old)
+        raise
     finally:
-        shutil.rmtree(work, ignore_errors=True)
+        if work:
+            shutil.rmtree(work, ignore_errors=True)
     print("写しました: %s（%d ファイル）" % (number, len(source)))
 
 
