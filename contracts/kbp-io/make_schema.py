@@ -42,7 +42,7 @@ defs = {
         {"type": "string", "pattern": "^wmh:(goal|question|task|artifact|doc)/%s@[1-9][0-9]*(#.+)?$" % ULID},
         {"type": "string", "pattern": "^wmh:report/%s(#.+)?$" % ULID}, kref("source", "knowledge", "proposal"),
         {"type": "string", "pattern": "^(kbp:entry|acz:message)/%s(#.+)?$" % ULID}, {"type": "string", "pattern": "^acz:thread/%s#turn=.+$" % ULID},
-        {"type": "string", "pattern": "^git:[^@]+@[0-9a-f]{7,64}:.+$"}, {"type": "string", "pattern": "^((wp|ad|kh):.+|[wxdgq]-[0-9a-f]{8,})$"}]},
+        {"type": "string", "pattern": "^git:[^@]+@[0-9a-f]{7,64}(:.+)?$"}, {"type": "string", "pattern": "^((wp|ad|kh):.+|[wxdgq]-[0-9a-f]{8,})$"}]},
     "ai": obj({"all": enum("allow", "deny")}, {"except": {"type": "object", "additionalProperties": enum("allow", "deny")}}, extra=False),
     "external": enum("none", "limited", "public"),
     "warning": obj({"code": S, "message": S}, {"ref": ref("any_ref")}),
@@ -139,7 +139,7 @@ defs.update({
     "data_verify": obj({"backup": ref("backup"), "good": B, "problems": arr(S)}),
     "data_restore": obj({"backup": ref("backup"), "position": S, "numbers": enum("carried", "skipped"), "reapplied": obj({"visibility": N, "redacted": N}),
                          "previous_place": null(S)}),
-    "data_export": obj({"place": S, "at": ref("time"), "schema": N, "objects": N, "bytes": N, "sha256": S}),
+    "data_export": obj({"place": S, "at": ref("time"), "schema": N, "objects": N, "bytes": N, "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}}),
     # ---- 変化（WMHと同じ形） ----
     "data_changes": obj({"position": {"type": "string", "pattern": "^%s:[0-9]+$" % ULID}, "items": arr(obj({
         "ref": {"anyOf": [kref("knowledge", "proposal", "source"), kref("entry")]}, "type": enum("visibility", "redacted", "state"), "source": null(ref("any_ref")),

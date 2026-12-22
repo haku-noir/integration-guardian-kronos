@@ -210,7 +210,7 @@ S = {"S1": dict(id=ulid("kbp-S1", 5), minute=5, kind="paper", title="写真に�
                 state="available", ai=ALLOW, place="archive/ad-thread/0a1b2c.md", terms=None, caution=None, own=True, toc=[], digest="b" * 64,
                 old="ad:thread/0a1b2c3d4e5f")}
 OLD_LINES = {(11762, 11765): (41, 47), (11770, 11770): None}     # 写しにある発言と、ツールの結果だけの番号
-OLD_IDS = {"x-05b306cc259032bd": "git:%s@%s:docs/ai-context/x-05b306cc259032bd/RESULT.md" % (OLD, C9)}
+OLD_IDS = {"x-0123456789abcdef": "git:%s@%s:docs/ai-context/x-0123456789abcdef/RESULT.md" % (OLD, C9)}
 
 
 def sref(key, version=None, place=""):
