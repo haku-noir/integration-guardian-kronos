@@ -9,7 +9,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.dont_write_bytecode = True
 import rules  # noqa: E402
-from world import (ALLOW, BACKUP, COMMIT, PATH_VALUES, EVENTS, GENERATION, C1, C3, C8, CONTRACT, DENY, DOCS, E, K, NO_CODEX, NOW, OLD, OLD_IDS, P, REPO, S, SPACE, TOPICS, WORKS, WORK_WORDS,  # noqa: E402
+from world import (ALLOW, BACKUP, COMMIT_MINUTE, PATH_VALUES, EVENTS, GENERATION, C1, C3, C8, CONTRACT, DENY, DOCS, E, K, NO_CODEX, NOW, OLD, OLD_IDS, P, REPO, S, SPACE, TOPICS, WORKS, WORK_WORDS,  # noqa: E402
                    at, eref, kref, pref, sref, thread, ulid, wmh)
 
 OUT, EX = os.path.join(HERE, "examples"), {}
@@ -245,8 +245,8 @@ AD, X1 = "ad:thread/0a1b2c3d4e5f#seq=11762..11765", "x-0123456789abcdef"
 commit = "git:%s@%s" % (REPO, C3)
 whole = rules.combine([v for _, v in PATH_VALUES])       # どのファイルを含むか決めつけず、取り込み元で最も厳しい値にする
 gone = "git:%s@%s" % ("0123456789abcdef" * 2 + "01234567", C1)
-ex("resolve.commit", "resolve", "パスのないGitの参照は、コミットの全体を指す。題はコミット文の1行目。値は、その取り込み元で最も厳しいもの。登録していないリポジトリは、値を決められないので返さない", [commit, gone],
-   {"items": [item(commit, COMMIT["title"], None, "available", None, None, None, at(COMMIT["minute"]), ai=whole, changed=False),
+ex("resolve.commit", "resolve", "パスのないGitの参照は、コミットの全体を指す。コミット文は、パスごとの公開範囲では守れないので、題に使わない。値は、その取り込み元で最も厳しいもの。登録していないリポジトリは、値を決められないので返さない", [commit, gone],
+   {"items": [item(commit, "%s のコミット %s" % (DOCS["G1"]["collection"], C3[:12]), None, "available", None, None, None, at(COMMIT_MINUTE), ai=whole, changed=False),
               {"ref": gone, "status": "not_found", "note": "このリポジトリは、取り込み元に登録されていない"}]}, who="K", session=START)
 ex("resolve.commit-codex", "resolve", "取り込み元に codex に送れない文書があるので、コミットの題も返さない", [commit], {"items": [{"ref": commit, "status": "withheld"}]}, who="L", reader="ai:codex",
    session=START, withheld=1)

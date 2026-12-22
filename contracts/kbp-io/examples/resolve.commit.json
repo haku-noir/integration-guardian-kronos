@@ -1,7 +1,7 @@
 {
  "name": "resolve.commit",
  "op": "resolve",
- "about": "パスのないGitの参照は、コミットの全体を指す。題はコミット文の1行目。値は、その取り込み元で最も厳しいもの。登録していないリポジトリは、値を決められないので返さない",
+ "about": "パスのないGitの参照は、コミットの全体を指す。コミット文は、パスごとの公開範囲では守れないので、題に使わない。値は、その取り込み元で最も厳しいもの。登録していないリポジトリは、値を決められないので返さない",
  "env": {
   "KBP_FOR": "ai:claude",
   "KBP_ACTOR": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16",
@@ -28,7 +28,7 @@
     {
      "ref": "git:9f1c2d3e4b5a69788796a5b4c3d2e1f00f1e2d3c@3333cccc4444dddd5555eeee6666ffff7777aaaa",
      "status": "ok",
-     "title": "撮影日を読む順を決める",
+     "title": "写真整理アプリ のコミット 3333cccc4444",
      "summary": null,
      "state": "available",
      "version": null,
