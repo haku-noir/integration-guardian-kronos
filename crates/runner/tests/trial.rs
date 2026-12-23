@@ -63,7 +63,7 @@ fn play(name: &str, mode: Value, call_ms: u64, steps: Steps) -> (Seen, Folder) {
     let folder = Folder::new(name);
     let settings = settings(&folder, mode, call_ms);
     let place = Place::create(&settings, "one", &["kbp"], &[]).unwrap();
-    let seen = Trial::new(&settings, &place).play(&plan(), true, steps);
+    let seen = Trial::new(&settings, &place, &[]).play(&plan(), true, steps);
     (seen, folder)
 }
 
@@ -197,7 +197,7 @@ fn mistakes_of_the_steps_are_problems() {
     let settings = settings(&folder, json!({}), LONG);
     for (index, (why, steps)) in cases.into_iter().enumerate() {
         let place = Place::create(&settings, &index.to_string(), &["kbp"], &[]).unwrap();
-        let seen = Trial::new(&settings, &place).play(&plan(), true, steps);
+        let seen = Trial::new(&settings, &place, &[]).play(&plan(), true, steps);
         let expected = match why {
             "成功していない" => "返事を読めない",
             "使わない製品" => "本物の場所がない",

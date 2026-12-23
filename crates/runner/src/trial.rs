@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::PathBuf;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -54,16 +55,23 @@ struct State {
 pub struct Trial<'t> {
     pub place: &'t Place,
     settings: &'t Settings,
+    order: &'t [usize],
     state: RefCell<State>,
 }
 
 impl<'t> Trial<'t> {
-    pub fn new(settings: &'t Settings, place: &'t Place) -> Trial<'t> {
+    /// `order` は、この流れで試す順番（[`crate::order`]）。
+    pub fn new(settings: &'t Settings, place: &'t Place, order: &'t [usize]) -> Trial<'t> {
         Trial {
             place,
             settings,
+            order,
             state: RefCell::default(),
         }
+    }
+
+    pub fn order(&self) -> &'t [usize] {
+        self.order
     }
 
     /// 確かめたことを残す。`call` は、もとにした呼び出し。
@@ -308,6 +316,23 @@ impl Started<'_> {
             ));
         }
         Ok(call)
+    }
+
+    /// 台本の `gate` の行で、待ち始めるまで待つ。
+    pub fn reach(&self, fault: &str) -> Step<()> {
+        let what = format!("「{fault}」で待ち始めない");
+        let mark = self.gate(fault, "waiting");
+        self.trial.until(self, &what, || Ok(mark.exists()))
+    }
+
+    /// 待っている呼び出しを、先へ進める。
+    pub fn release(&self, fault: &str) -> Step<()> {
+        fs::write(self.gate(fault, "go"), "").map_err(|e| format!("合図を書けない: {e}"))
+    }
+
+    fn gate(&self, fault: &str, kind: &str) -> PathBuf {
+        let records = self.trial.place.records();
+        records.join(format!("gates/{fault}-{}.{kind}", self.call))
     }
 
     /// 強制終了する。製品が既に終わっていれば、「途中で止めた」ことにならないので、誤り。
