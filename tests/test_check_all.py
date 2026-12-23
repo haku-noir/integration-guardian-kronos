@@ -41,6 +41,8 @@ CASES = {
                    "steps": [{"op": "source", "of": "R", "value": DENY}], "after": [{"R": DENY, "K": DENY}]}],
     "session": [{"name": "読んだ後", "own": ALLOW, "from": [], "lines": [{"ai": DENY}], "out": DENY}],
     "resync": [{"name": "戻った", "known": DENY, "now": ALLOW, "derived_before": DENY, "keep": DENY, "derived_after": DENY}],
+    "parse": [{"name": "同じ鍵が二度ある", "text": '{"all":"deny","all":"allow"}', "ok": False},
+              {"name": "一括だけ", "text": '{"all":"deny"}', "ok": True, "value": DENY}],
 }
 
 
@@ -262,7 +264,8 @@ class CheckAllTest(unittest.TestCase):
 
     def test_item6_every_kind_of_case(self):  # IGK-4：送れない内容は届かない
         wrong = {"combine": ("out", ALLOW), "readable": ("out", True), "tighten": ("out", ALLOW),
-                 "propagate": ("after", [{"R": DENY, "K": ALLOW}]), "session": ("out", ALLOW), "resync": ("keep", ALLOW)}
+                 "propagate": ("after", [{"R": DENY, "K": ALLOW}]), "session": ("out", ALLOW), "resync": ("keep", ALLOW),
+                 "parse": ("text", '{"all":"deny"}')}  # 断るはずのものが読める
         for kind, (field, value) in wrong.items():
             self.data["kbp"]["visibility-cases.json"] = cases = copy.deepcopy(CASES)
             cases[kind][0][field] = value
