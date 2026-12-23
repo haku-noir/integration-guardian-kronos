@@ -73,6 +73,8 @@ pub struct Product {
 }
 
 pub struct Settings {
+    /// `launch` を持つ、進行役の実行ファイル。
+    pub launcher: PathBuf,
     pub relay: PathBuf,
     pub relay_sha256: String,
     pub contracts: PathBuf,
@@ -118,6 +120,7 @@ impl Settings {
         }
         let relay = from_base(file.relay);
         Ok(Settings {
+            launcher: env::current_exe().map_err(|e| format!("自分の場所が分からない: {e}"))?,
             relay_sha256: file_digest(&relay)?,
             relay,
             contracts: from_base(file.contracts),
