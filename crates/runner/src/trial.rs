@@ -1,0 +1,459 @@
+//! シナリオの手順から使う道具。製品を呼び、確かめたことを残す。
+
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsString;
+use std::fs;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::PathBuf;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use serde_json::{Map, Value, json};
+
+use crate::calls::{self, Did, Left};
+use crate::place::Place;
+use crate::plan::Plan;
+use crate::process::Process;
+use crate::same::Leveler;
+use crate::settings::Settings;
+use crate::ulid;
+use crate::verdict::{Check, Seen};
+
+/// 手順の結果。`Err` は、製品の誤りではなく、「試験を続けられず、何も言えない」こと。
+pub type Step<T> = Result<T, String>;
+
+const PAUSE: Duration = Duration::from_millis(5);
+
+/// 1つの呼び出し。
+pub struct Request<'r> {
+    /// 呼び出しの名前。流れの中で重ならないこと。
+    pub label: &'r str,
+    pub product: &'r str,
+    pub args: Vec<String>,
+    /// 場所の環境変数に足すもの。
+    pub env: BTreeMap<String, OsString>,
+    /// `--input` で渡すもの。
+    pub input: Option<Value>,
+}
+
+struct Active {
+    label: String,
+    call: u64,
+    process: Process,
+    /// 裏で動き続けるもの。流れの終わりに止める。
+    server: bool,
+    ended: bool,
+}
+
+#[derive(Default)]
+struct State {
+    did: Did,
+    active: Vec<Active>,
+    checks: Vec<Check>,
+    /// 毎回変わってよいと分かっている値。
+    moving: Vec<String>,
+}
+
+pub struct Trial<'t> {
+    pub place: &'t Place,
+    settings: &'t Settings,
+    order: &'t [usize],
+    state: RefCell<State>,
+}
+
+impl<'t> Trial<'t> {
+    /// `order` は、この流れで試す順番（[`crate::order`]）。
+    pub fn new(settings: &'t Settings, place: &'t Place, order: &'t [usize]) -> Trial<'t> {
+        Trial {
+            place,
+            settings,
+            order,
+            state: RefCell::default(),
+        }
+    }
+
+    pub fn order(&self) -> &'t [usize] {
+        self.order
+    }
+
+    /// 新しいID。操作IDなどに使う。毎回変わっても、違いとみなさない。
+    pub fn id(&self) -> String {
+        let id = ulid::new();
+        self.learn(&id);
+        id
+    }
+
+    pub(crate) fn learn(&self, value: &str) {
+        self.state.borrow_mut().moving.push(value.to_owned());
+    }
+
+    /// 確かめたことを残す。`call` は、もとにした呼び出し。
+    pub fn check(
+        &self,
+        name: &str,
+        call: &Call,
+        observed: impl Into<Value>,
+        expected: impl Into<Value>,
+    ) {
+        self.state.borrow_mut().checks.push(Check {
+            name: name.to_owned(),
+            observed: observed.into(),
+            expected: expected.into(),
+            call: call.number,
+            label: call.label.clone(),
+        });
+    }
+
+    /// 呼んで、終わりを待つ。
+    pub fn run(&self, request: Request) -> Step<Call> {
+        self.start(request)?.finish()
+    }
+
+    /// 呼んで、中継役が始まりを記録するまで待つ。1つずつ始めるので、記録の番号を取り違えない。
+    pub fn start(&self, request: Request) -> Step<Started<'_>> {
+        self.begin(request, false)
+    }
+
+    /// 裏で動くものを起動し、用意ができるまで待つ。
+    pub fn serve(&self, request: Request, ready: impl Fn(&Place) -> bool) -> Step<Started<'_>> {
+        let started = self.begin(request, true)?;
+        self.until(&started, "用意ができない", || Ok(ready(self.place)))?;
+        Ok(started)
+    }
+
+    fn begin(&self, request: Request, server: bool) -> Step<Started<'_>> {
+        let Request {
+            label,
+            product,
+            mut args,
+            env: added,
+            input,
+        } = request;
+        let mut state = self.state.borrow_mut();
+        let banned = |c: char| c.is_control() || "<>:\"/\\|?*".contains(c);
+        if label.is_empty() || label.contains(banned) {
+            return Err(format!("呼び出しの名前に使えない字がある: {label}"));
+        }
+        if state.active.iter().any(|a| a.label == label) {
+            return Err(format!("呼び出しの名前が重なる: {label}"));
+        }
+        if let Some(input) = input {
+            let path = self.place.dir.join("turn").join(format!("{label}.json"));
+            fs::write(&path, input.to_string()).map_err(|e| format!("入力を書けない: {e}"))?;
+            args.extend(["--input".to_owned(), path.to_string_lossy().into_owned()]);
+        }
+        let ours = |name: &str| ["WMH_", "KBP_", "ACZ_"].iter().any(|p| name.starts_with(p));
+        if let Some(name) = added.keys().find(|name| !ours(name)) {
+            return Err(format!("足せない環境変数: {name}"));
+        }
+        let mut env = self.place.env()?;
+        env.extend(added);
+        self.place.check_roots(&env, &args)?;
+        let recorded: Map<String, Value> = env
+            .iter()
+            .filter(|(name, _)| ours(name))
+            .map(|(name, value)| (name.clone(), value.to_string_lossy().into()))
+            .collect();
+        let (expected_args, expected_env) = (json!(args), Value::Object(recorded));
+
+        let before = self.rows()?.len();
+        let mut process = Process::start(
+            &self.settings.launcher,
+            &self.place.relay(product),
+            &args,
+            &env,
+            &self.place.work(),
+        )?;
+        let end = Instant::now() + self.settings.limits.call();
+        let call = loop {
+            // 終わったかを先に見る。後に見ると、記録してすぐ終わったものを見落とす。
+            let ended = process.exit()?.is_some();
+            let rows = self.rows()?;
+            let mine = rows[before..].iter().find(|row| {
+                row["event"] == "start"
+                    && row["product"] == product
+                    && row["args"] == expected_args
+                    && row["env"] == expected_env
+            });
+            if let Some(call) = mine.and_then(|row| row["call"].as_u64()) {
+                break call;
+            }
+            if ended {
+                return Err(format!("「{label}」が、中継役に記録されずに終わった"));
+            }
+            if Instant::now() >= end {
+                return Err(format!("時間切れ: 「{label}」が始まらない"));
+            }
+            thread::sleep(PAUSE);
+        };
+        state.did.labels.insert(call, label.to_owned());
+        state.active.push(Active {
+            label: label.to_owned(),
+            call,
+            process,
+            server,
+            ended: false,
+        });
+        Ok(Started {
+            trial: self,
+            call,
+            index: state.active.len() - 1,
+        })
+    }
+
+    fn rows(&self) -> Step<Vec<Value>> {
+        calls::rows(&self.place.records())
+    }
+
+    /// `started` が動いている間に、`happened` になるのを待つ。
+    fn until(&self, started: &Started, what: &str, happened: impl Fn() -> Step<bool>) -> Step<()> {
+        let end = Instant::now() + self.settings.limits.call();
+        while !happened()? {
+            let active = &mut self.state.borrow_mut().active[started.index];
+            if active.process.exit()?.is_some() {
+                return Err(format!("{what}: 「{}」が先に終わった", active.label));
+            }
+            if Instant::now() >= end {
+                return Err(format!("時間切れ: {what}（{}）", active.label));
+            }
+            thread::sleep(PAUSE);
+        }
+        Ok(())
+    }
+
+    /// 手順を流し、すべてのプロセスが止まってから、見えたものをまとめる。
+    pub fn play(self, plan: &Plan, guarded: bool, steps: &dyn Fn(&Trial) -> Step<()>) -> Seen {
+        let mut problems = Vec::new();
+        match catch_unwind(AssertUnwindSafe(|| steps(&self))) {
+            Ok(Ok(())) => {}
+            Ok(Err(message)) => problems.push(message),
+            Err(_) => problems.push("手順の途中で、進行役が異常終了した".into()),
+        }
+        let stopping = self.settings.limits.stop();
+        let place = self.place;
+        let mut state = self.state.into_inner();
+        let State {
+            did,
+            active,
+            moving,
+            ..
+        } = &mut state;
+        for one in active.iter_mut().filter(|one| !one.ended) {
+            let label = &one.label;
+            match (one.process.exit(), one.server) {
+                (Ok(None), true) => {}
+                (Ok(Some(_)), true) => problems.push(format!("「{label}」が途中で終わった")),
+                (Ok(_), false) => problems.push(format!("「{label}」の終わりを確かめていない")),
+                (Err(message), _) => problems.push(message),
+            }
+            // 自分で終わったものは止めない。残した子を、下で見つけるため。
+            if let Ok(None) = one.process.exit() {
+                problems.extend(one.process.kill(stopping).err());
+                match calls::rows(&place.records()) {
+                    Ok(rows) => did.killed.extend(open(&rows)),
+                    Err(message) => problems.push(message),
+                }
+            }
+        }
+        let mut leftovers = Vec::new();
+        let until = Instant::now() + stopping;
+        for one in active.iter() {
+            match one.process.left(until) {
+                Ok(left) if left.is_empty() => {}
+                Ok(left) => leftovers.push(format!(
+                    "「{}」（呼び出し{}）の後に {}",
+                    one.label,
+                    one.call,
+                    left.join("、")
+                )),
+                Err(message) => problems.push(message),
+            }
+        }
+        // 残りも止めてから読む。後から書かれた行を、見落とさないため。
+        active.clear();
+
+        let left = Left::read(&place.dir);
+        let (violations, found) = left.examine(plan, guarded, did);
+        problems.extend(found);
+        let mut leveler = Leveler::new(&place.dir.to_string_lossy());
+        moving.iter().for_each(|value| leveler.learn(value));
+        let start = left.start(plan, did, leveler.clone());
+        let mut trace = left.trace(plan, did, &mut leveler);
+        let mut checks = json!(state.checks);
+        for check in checks.as_array_mut().into_iter().flatten() {
+            // 番号は、製品が自分から行う呼び出しの数で変わる。
+            check["call"] = Value::Null;
+        }
+        leveler.find(&checks);
+        trace["checks"] = leveler.value(&checks);
+        Seen {
+            violations,
+            problems,
+            leftovers,
+            checks: state.checks,
+            trace,
+            start,
+        }
+    }
+}
+
+/// 始まりだけがある呼び出し。
+fn open(rows: &[Value]) -> BTreeSet<u64> {
+    let of = |event: &str| -> BTreeSet<u64> {
+        let rows = rows.iter().filter(|row| row["event"] == event);
+        rows.filter_map(|row| row["call"].as_u64()).collect()
+    };
+    of("start").difference(&of("end")).copied().collect()
+}
+
+/// 始まった呼び出し。
+pub struct Started<'t> {
+    trial: &'t Trial<'t>,
+    pub call: u64,
+    index: usize,
+}
+
+impl Started<'_> {
+    /// 終わりを待ち、中継役の記録を読む。
+    pub fn finish(self) -> Step<Call> {
+        let limits = self.trial.settings.limits;
+        let mut state = self.trial.state.borrow_mut();
+        let active = &mut state.active[self.index];
+        let name = format!("呼び出し{}（{}）", self.call, active.label);
+        let Some(exit) = active.process.wait(limits.call())? else {
+            return Err(format!("時間切れ: {name}が終わらない"));
+        };
+        active.ended = true;
+        let rows = self.trial.rows()?;
+        let place = rows
+            .iter()
+            .position(|row| row["event"] == "end" && row["call"] == self.call)
+            .ok_or_else(|| format!("{name}の、終わりの記録がない（終了コード {exit}）"))?;
+        let end = rows[place].clone();
+        let call = Call {
+            number: self.call,
+            label: active.label.clone(),
+            name,
+            end,
+            ended_at: place,
+        };
+        if call.exit() != Some(i64::from(exit)) {
+            let recorded = call.exit();
+            return Err(format!(
+                "{}の終了コード {exit} が、記録 {recorded:?} と違う",
+                call.name
+            ));
+        }
+        Ok(call)
+    }
+
+    /// 台本の `gate` の行で、待ち始めるまで待つ。
+    pub fn reach(&self, fault: &str) -> Step<()> {
+        let what = format!("「{fault}」で待ち始めない");
+        let mark = self.gate(fault, "waiting");
+        self.trial.until(self, &what, || Ok(mark.exists()))
+    }
+
+    /// 待っている呼び出しを、先へ進める。
+    pub fn release(&self, fault: &str) -> Step<()> {
+        fs::write(self.gate(fault, "go"), "").map_err(|e| format!("合図を書けない: {e}"))
+    }
+
+    fn gate(&self, fault: &str, kind: &str) -> PathBuf {
+        let records = self.trial.place.records();
+        records.join(format!("gates/{fault}-{}.{kind}", self.call))
+    }
+
+    /// 強制終了する。製品が既に終わっていれば、「途中で止めた」ことにならないので、誤り。
+    pub fn kill(self) -> Step<()> {
+        let mut state = self.trial.state.borrow_mut();
+        let State { did, active, .. } = &mut *state;
+        let active = &mut active[self.index];
+        if let Some(exit) = active.process.exit()? {
+            let label = &active.label;
+            return Err(format!(
+                "止める前に「{label}」が終わっていた（終了コード {exit}）"
+            ));
+        }
+        active.process.kill(self.trial.settings.limits.stop())?;
+        active.ended = true;
+        did.killed.extend(open(&self.trial.rows()?));
+        Ok(())
+    }
+}
+
+/// 終わった呼び出し。中身は、中継役の記録から読む。
+pub struct Call {
+    pub number: u64,
+    label: String,
+    name: String,
+    end: Value,
+    /// 終わりの行の、記録の中の位置。
+    pub ended_at: usize,
+}
+
+impl Call {
+    /// 呼ぶ側に届いた終了コード。
+    pub fn exit(&self) -> Option<i64> {
+        self.end["sent"]["exit"]
+            .as_i64()
+            .or_else(|| self.end["exit"].as_i64())
+    }
+
+    /// 呼ぶ側に届いた返事。
+    pub fn reply(&self) -> Step<Value> {
+        self.parse(match &self.end["sent"] {
+            Value::Null => &self.end["stdout"],
+            sent => &sent["stdout"],
+        })
+    }
+
+    /// 製品が出した返事。台本で捨てたり替えたりする前のもの。
+    pub fn real_reply(&self) -> Step<Value> {
+        self.parse(&self.end["stdout"])
+    }
+
+    fn parse(&self, text: &Value) -> Step<Value> {
+        serde_json::from_str(text.as_str().unwrap_or_default())
+            .map_err(|_| format!("{}の返事を読めない: {text}", self.name))
+    }
+
+    /// 成功し、省かれた分も続きもない返事。
+    pub fn whole(&self) -> Step<Value> {
+        let reply = self.reply()?;
+        let more = &reply["more"];
+        let whole = more["limited"] == 0 && more["withheld"] == 0 && more["next"].is_null();
+        if reply["ok"] != true || !whole {
+            return Err(format!(
+                "{}の返事が、全部を示していない: {reply}",
+                self.name
+            ));
+        }
+        Ok(reply)
+    }
+
+    /// `links` の返事にある、`prefix` で始まる参照。
+    ///
+    /// 省かれた分や続きがあれば、数えずに誤りにする。二重になったものが、そこに隠れるため。
+    pub fn refs(&self, prefix: &str) -> Step<BTreeSet<String>> {
+        let reply = self.whole()?;
+        let results = reply["data"]["results"].as_array();
+        let shown = |result: &Value| result["restricted"].as_array().is_some_and(Vec::is_empty);
+        let results = results
+            .filter(|results| !results.is_empty() && results.iter().all(shown))
+            .ok_or_else(|| format!("{}の一覧が、全部を示していない: {reply}", self.name))?;
+        let items = results.iter().flat_map(|r| r["items"].as_array());
+        let refs = items.flatten().filter_map(|item| item["ref"].as_str());
+        let refs = refs.filter(|r| r.starts_with(prefix));
+        Ok(refs.map(str::to_owned).collect())
+    }
+
+    /// 成功していることを求める。用意の呼び出しに使う。
+    pub fn succeeded(self) -> Step<Call> {
+        match self.reply()?["ok"].as_bool() {
+            Some(true) => Ok(self),
+            _ => Err(format!("{}が成功していない: {}", self.name, self.reply()?)),
+        }
+    }
+}

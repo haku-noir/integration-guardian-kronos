@@ -1,0 +1,20 @@
+//! 進行役。試験の場所を用意し、製品を呼び、合否を決めて記録する。
+
+pub mod actor;
+pub mod calls;
+pub mod order;
+pub mod place;
+pub mod plan;
+pub mod process;
+pub mod report;
+pub mod same;
+pub mod scenario;
+pub mod scenarios;
+pub mod settings;
+pub mod suite;
+pub mod trial;
+pub mod ulid;
+pub mod verdict;
+
+/// 3製品。
+pub const PRODUCTS: [&str; 3] = ["wmh", "kbp", "acz"];

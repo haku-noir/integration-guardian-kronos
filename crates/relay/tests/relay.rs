@@ -128,13 +128,22 @@ fn a_child_left_behind_survives_a_normal_end() {
 fn relay_errors_stop_before_calling_the_real_one() {
     let stage = Stage::new("errors");
     let fails = |name: &str, why: &str| {
-        let output = run(stage.command(&stage.relay(name), &["echo"]), None);
+        let mut command = stage.command(&stage.relay(name), &["echo", "鍵-secret"]);
+        command.env("ACZ_TOKEN", "secret");
+        let output = run(command, None);
         let stderr = String::from_utf8(output.stderr).unwrap();
         assert_eq!(output.status.code(), Some(97), "{why}: {stderr}");
         assert!(output.stdout.is_empty(), "{why}");
         assert!(stderr.starts_with("中継役の誤り: "), "{why}: {stderr}");
         assert!(stderr.contains(why), "{why}: {stderr}");
         assert!(!stage.dir.join("called").exists(), "{why}");
+        // 始まりの行がないので、実行ファイルの隣にだけ残る。
+        let left = fs::read_to_string(stage.dir.join("relay/relay-errors.jsonl")).unwrap();
+        let row: Value = serde_json::from_str(left.lines().last().unwrap()).unwrap();
+        assert_eq!(row["product"], name, "{why}");
+        assert_eq!(row["args"], json!(["echo", "鍵-[伏せた値]"]), "{why}");
+        assert!(row["error"].as_str().unwrap().contains(why), "{why}: {row}");
+        assert!(row["at"].as_str().unwrap().ends_with('Z'), "{why}");
     };
     place(
         Path::new(env!("CARGO_BIN_EXE_relay")),
@@ -164,6 +173,14 @@ fn relay_errors_stop_before_calling_the_real_one() {
     fails("wmh", "記録に書けない");
     fs::remove_file(stage.dir.join("relay/relay.json")).unwrap();
     fails("wmh", "設定を読めない");
+    let left = fs::read_to_string(stage.dir.join("relay/relay-errors.jsonl")).unwrap();
+    assert_eq!(left.lines().count(), 8);
+
+    // 書けなくても、97で終わる。
+    fs::remove_file(stage.dir.join("relay/relay-errors.jsonl")).unwrap();
+    fs::create_dir(stage.dir.join("relay/relay-errors.jsonl")).unwrap();
+    let output = run(stage.wmh(&["echo"]), None);
+    assert_eq!(output.status.code(), Some(97));
 }
 
 #[test]

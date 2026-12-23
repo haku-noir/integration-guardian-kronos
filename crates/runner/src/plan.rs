@@ -1,0 +1,181 @@
+//! シナリオが初めに言っておくこと。何を確かめ、どこで失敗を起こし、守りを外すと何が落ちるか。
+
+use std::collections::BTreeSet;
+
+use serde_json::Value;
+
+use crate::PRODUCTS;
+use crate::place::is_fixed;
+
+/// 中継役の台本の1行と、それが起きるはずの呼び出し。
+pub struct Fault {
+    /// 進行役の呼び出しの名前。ここに書いた呼び出しのすべてで起き、ほかでは起きない。
+    pub at: Vec<&'static str>,
+    pub row: Value,
+}
+
+impl Fault {
+    pub fn name(&self) -> &str {
+        self.row["name"].as_str().unwrap_or_default()
+    }
+}
+
+/// 製品が自分から行った呼び出しを指すときの名前。
+pub const BY_PRODUCT: &str = "製品からの呼び出し";
+
+/// 出ると分かっている製品の違反。ちょうどこの件数だけを許す。
+pub struct Allowed {
+    /// 出る呼び出しの名前か、[`BY_PRODUCT`]。
+    pub at: &'static str,
+    pub count: usize,
+    pub product: &'static str,
+    pub op: &'static str,
+    /// 中継役の記録の `kind`。
+    pub kind: &'static str,
+    pub reason: &'static str,
+}
+
+/// 製品が自分から行い、回数が毎回変わってよい呼び出し。
+pub struct Varies {
+    pub product: &'static str,
+    pub op: &'static str,
+    pub reason: &'static str,
+}
+
+/// 守りを外した場合。
+pub struct Unguarded {
+    pub about: &'static str,
+    pub faults: Vec<Fault>,
+    /// 落ちるはずの確かめと、そのときの値。
+    pub falls: Vec<(&'static str, Value)>,
+}
+
+impl Unguarded {
+    pub fn new(about: &'static str) -> Unguarded {
+        Unguarded {
+            about,
+            faults: Vec::new(),
+            falls: Vec::new(),
+        }
+    }
+
+    pub fn fault(mut self, at: &[&'static str], row: Value) -> Unguarded {
+        let at = at.to_vec();
+        self.faults.push(Fault { at, row });
+        self
+    }
+
+    pub fn falls(mut self, check: &'static str, observed: impl Into<Value>) -> Unguarded {
+        self.falls.push((check, observed.into()));
+        self
+    }
+}
+
+pub struct Plan {
+    /// `S7-capture-reply` の形。場所のフォルダの名前にもなる。
+    pub id: &'static str,
+    /// 確かめる決まり（`IGK-3`）。
+    pub rules: Vec<&'static str>,
+    pub title: &'static str,
+    /// 動かす製品。ほかの製品が呼ばれたら、試験の誤りになる。
+    pub uses: Vec<&'static str>,
+    pub faults: Vec<Fault>,
+    pub checks: Vec<&'static str>,
+    pub unguarded: Unguarded,
+    pub allows: Vec<Allowed>,
+    pub varies: Vec<Varies>,
+}
+
+impl Plan {
+    /// この流れで中継役に渡す台本。
+    pub fn faults(&self, guarded: bool) -> Vec<&Fault> {
+        let extra = self.unguarded.faults.iter().filter(|_| !guarded);
+        self.faults.iter().chain(extra).collect()
+    }
+
+    /// 書き方の誤り。1つでもあれば、流さずに無効とする。
+    pub fn mistakes(&self) -> Vec<String> {
+        let mut found = Vec::new();
+        let mut wrong = |bad: bool, what: &str| {
+            if bad {
+                found.push(format!("シナリオの書き方の誤り: {what}"));
+            }
+        };
+        let letters = |c: char| c.is_ascii_alphanumeric() || c == '-';
+        wrong(
+            self.id.is_empty() || !self.id.chars().all(letters),
+            "番号に使えるのは、英数字と - だけ",
+        );
+        let known = |rule: &&str| {
+            let number = rule.strip_prefix("IGK-").and_then(|n| n.parse().ok());
+            number.is_some_and(|n: u8| (1..=RULES).contains(&n) && **rule == format!("IGK-{n}"))
+        };
+        wrong(
+            self.rules.is_empty() || !self.rules.iter().all(known),
+            "確かめる決まりがないか、知らない番号がある",
+        );
+        wrong(
+            self.uses.is_empty() || !self.uses.iter().all(|p| PRODUCTS.contains(p)),
+            "動かす製品がないか、知らない製品がある",
+        );
+        wrong(self.checks.is_empty(), "確かめることがない");
+        wrong(repeats(self.checks.iter()), "確かめの名前が重なる");
+
+        let faults = self.faults(false);
+        wrong(self.unguarded.faults.is_empty(), "守りを外す台本の行がない");
+        wrong(
+            faults
+                .iter()
+                .any(|f| f.name().is_empty() || f.at.is_empty()),
+            "台本の行に、名前か、起きる呼び出しがない",
+        );
+        wrong(
+            repeats(faults.iter().map(|f| f.name())),
+            "台本の行の名前が重なる",
+        );
+        let moves = |fault: &&Fault| {
+            let named = |key: &str, test: fn(&str) -> bool| {
+                let edit = &fault.row[key];
+                let set = edit["set"].as_object();
+                let removed = edit["remove"].as_array().into_iter().flatten();
+                set.is_some_and(|set| set.keys().any(|name| test(name)))
+                    || removed.filter_map(Value::as_str).any(test)
+            };
+            named("args", |name| name == "--data") || named("env", is_fixed)
+        };
+        wrong(
+            faults.iter().any(moves),
+            "台本で、データの根元、設定、場所の環境変数を替えている",
+        );
+        let falls = &self.unguarded.falls;
+        wrong(falls.is_empty(), "守りを外すと落ちる確かめがない");
+        wrong(
+            repeats(falls.iter().map(|(name, _)| name)),
+            "落ちる確かめの名前が重なる",
+        );
+        wrong(
+            falls.iter().any(|(name, _)| !self.checks.contains(name)),
+            "落ちるはずの確かめが、確かめることの中にない",
+        );
+        wrong(
+            self.allows.iter().any(|a| a.count == 0),
+            "許す違反の件数が0",
+        );
+        let reasons = self.allows.iter().map(|a| a.reason);
+        wrong(
+            reasons
+                .chain(self.varies.iter().map(|v| v.reason))
+                .any(|r| r.trim().is_empty()),
+            "許す違反か、回数が変わる呼び出しに、理由がない",
+        );
+        found
+    }
+}
+
+/// 製品をまたぐ決まりの数（`docs/design.md` の3章）。
+pub const RULES: u8 = 12;
+
+fn repeats<T: Ord>(names: impl Iterator<Item = T>) -> bool {
+    let mut seen = BTreeSet::new();
+    !names.into_iter().all(|name| seen.insert(name))
+}

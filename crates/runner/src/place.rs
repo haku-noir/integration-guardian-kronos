@@ -1,0 +1,363 @@
+//! 1回の流れに1つ使う、別のフォルダ。製品には、この中だけが見えるようにする。
+
+use std::collections::BTreeMap;
+use std::env;
+use std::ffi::OsString;
+use std::fs;
+use std::io;
+use std::path::{Component, Path, PathBuf, absolute};
+use std::process::{Command, Stdio};
+use std::thread;
+use std::time::Duration;
+
+use serde_json::{Value, json};
+
+use crate::PRODUCTS;
+use crate::settings::{Settings, files, line};
+
+/// 受け継いでよい環境変数。外す名前を並べると漏れるので、要るものだけを渡す。
+const KEPT: [&str; 11] = [
+    "SystemRoot",
+    "SystemDrive",
+    "windir",
+    "ComSpec",
+    "PATHEXT",
+    "OS",
+    "NUMBER_OF_PROCESSORS",
+    "PROCESSOR_ARCHITECTURE",
+    "LANG",
+    "LC_ALL",
+    "TZ",
+];
+
+/// 環境変数と、それが指す、場所の中のフォルダ。
+const FOLDERS: [(&str, &str); 14] = [
+    ("WMH_DATA", "data/cosmos"),
+    ("KBP_DATA", "data/cosmos"),
+    ("ACZ_DATA", "data/cosmos"),
+    ("WMH_CONFIG", "config"),
+    ("KBP_CONFIG", "config"),
+    ("ACZ_CONFIG", "config"),
+    // `*_DATA` と `*_CONFIG` を見落とす製品があっても、本物に届かないようにする。
+    ("LOCALAPPDATA", "home/local"),
+    ("APPDATA", "home/roaming"),
+    ("USERPROFILE", "home"),
+    ("HOME", "home"),
+    ("XDG_DATA_HOME", "home/share"),
+    ("XDG_CONFIG_HOME", "home/config"),
+    ("TEMP", "temp"),
+    ("TMP", "temp"),
+];
+
+/// 場所が決める環境変数。シナリオからは替えられない。
+pub fn is_fixed(name: &str) -> bool {
+    let mut names = FOLDERS.iter().map(|(name, _)| *name).chain(["PATH"]);
+    names.any(|fixed| fixed.eq_ignore_ascii_case(name))
+}
+
+pub struct Place {
+    pub dir: PathBuf,
+}
+
+impl Place {
+    /// `uses` は、動かす製品。中継役は、使わない製品の分も置く。置かないと、利用者が入れた本物が
+    /// `PATH` から見つかってしまう。
+    pub fn create(
+        settings: &Settings,
+        name: &str,
+        uses: &[&str],
+        faults: &[&Value],
+    ) -> Result<Place, String> {
+        let failed = |e: io::Error| format!("場所を作れない: {e}");
+        not_real_data(&settings.places, |name| env::var_os(name))?;
+        let place = Place {
+            dir: settings.places.join(name),
+        };
+        fs::create_dir_all(place.dir.parent().unwrap_or(&settings.places)).map_err(failed)?;
+        // 前の試験の残りを使わないように、もうあれば止める。
+        fs::create_dir(&place.dir).map_err(failed)?;
+        let folders = FOLDERS.iter().map(|(_, folder)| *folder);
+        for folder in folders.chain(["relay", "records", "work", "turn"]) {
+            fs::create_dir_all(place.dir.join(folder)).map_err(failed)?;
+        }
+
+        let mut real = BTreeMap::new();
+        for product in uses {
+            let given = settings
+                .products
+                .get(product)
+                .ok_or_else(|| format!("設定に {product} の指定がない"))?;
+            // 1つのフォルダにまとめると、Windowsでは、隣にある本物を中継役より先に見つける。
+            let folder = place.dir.join("real").join(product);
+            let exe = match &given.folder {
+                Some(source) => {
+                    let of_exe = given.exe.strip_prefix(source);
+                    let of_exe = of_exe.map_err(|_| format!("{product} の exe が、folder の外"))?;
+                    for name in files(source)?
+                        .iter()
+                        .filter(|name| Path::new(name) != of_exe)
+                    {
+                        let to = folder.join(name);
+                        fs::create_dir_all(to.parent().unwrap_or(&folder)).map_err(failed)?;
+                        fs::copy(source.join(name), to).map_err(failed)?;
+                    }
+                    folder.join(of_exe)
+                }
+                None => folder.join(executable(product)),
+            };
+            link(&given.exe, &exe).map_err(failed)?;
+            real.insert(product, exe);
+        }
+        for product in PRODUCTS {
+            link(&settings.relay, &place.relay(product)).map_err(failed)?;
+        }
+        let relay = json!({
+            "real": real,
+            "records": "../records",
+            "contracts": settings.contracts,
+        });
+        let write = |name: &str, value: Value| {
+            fs::write(place.dir.join("relay").join(name), value.to_string()).map_err(failed)
+        };
+        write("relay.json", relay)?;
+        if !faults.is_empty() {
+            write("faults.json", json!({ "faults": faults }))?;
+        }
+
+        let made = Command::new("git")
+            .args(["init", "--quiet", "--bare", "--template=", "remote.git"])
+            .current_dir(&place.dir)
+            .env_clear()
+            .envs(place.env()?)
+            .stdin(Stdio::null())
+            .output();
+        match made {
+            Ok(output) if output.status.success() => Ok(place),
+            Ok(output) => Err(format!(
+                "偽の送り先を作れない: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            )),
+            Err(e) => Err(format!("偽の送り先を作れない（git）: {e}")),
+        }
+    }
+
+    pub fn relay(&self, product: &str) -> PathBuf {
+        self.dir.join("relay").join(executable(product))
+    }
+
+    pub fn records(&self) -> PathBuf {
+        self.dir.join("records")
+    }
+
+    /// 製品の作業フォルダ。
+    pub fn work(&self) -> PathBuf {
+        self.dir.join("work")
+    }
+
+    /// 製品に渡す環境変数の全部。操作する人などは、呼ぶ側が足す。
+    pub fn env(&self) -> Result<BTreeMap<String, OsString>, String> {
+        self.env_from(|name| env::var_os(name))
+    }
+
+    fn env_from(
+        &self,
+        parent: impl Fn(&str) -> Option<OsString>,
+    ) -> Result<BTreeMap<String, OsString>, String> {
+        let kept = KEPT.iter().filter_map(|name| Some((*name, parent(name)?)));
+        let folders = FOLDERS
+            .iter()
+            .map(|(name, folder)| (*name, self.dir.join(folder).into_os_string()));
+        let mut env: BTreeMap<String, OsString> = kept
+            .chain(folders)
+            .map(|(name, value)| (name.to_owned(), value))
+            .collect();
+        let path = parent("PATH").unwrap_or_default();
+        let path = [self.dir.join("relay")]
+            .into_iter()
+            .chain(env::split_paths(&path));
+        let path = env::join_paths(path).map_err(|e| format!("PATH を作れない: {e}"))?;
+        env.insert("PATH".into(), path);
+        env.insert("GIT_CONFIG_NOSYSTEM".into(), "1".into());
+        Ok(env)
+    }
+
+    /// 呼び出しに渡す最後の値で、データの根元と設定が、場所の外を指していないかを見る。
+    pub fn check_roots(
+        &self,
+        env: &BTreeMap<String, OsString>,
+        args: &[String],
+    ) -> Result<(), String> {
+        for (name, folder) in env.iter().filter(|(n, _)| is_fixed(n) && *n != "PATH") {
+            self.inside(name, Path::new(folder))?;
+            if name.to_ascii_uppercase().ends_with("_CONFIG") {
+                self.check_config(Path::new(folder))?;
+            }
+        }
+        for (index, arg) in args.iter().enumerate() {
+            let given = match arg.strip_prefix("--data") {
+                Some("") => args.get(index + 1).map(String::as_str),
+                Some(rest) => rest.strip_prefix('='),
+                None => None,
+            };
+            if let Some(given) = given {
+                self.inside("--data", Path::new(given))?;
+            }
+        }
+        Ok(())
+    }
+
+    fn check_config(&self, folder: &Path) -> Result<(), String> {
+        match fs::read_to_string(self.work().join(folder).join("cosmos.toml")) {
+            Ok(text) => {
+                let table: toml::Table = toml::from_str(&text).map_err(|e| {
+                    format!("cosmos.toml の{}行目: TOMLとして読めない", line(&text, &e))
+                })?;
+                match table.get("data_root").map(|root| root.as_str()) {
+                    Some(Some(root)) => self.inside("data_root", Path::new(root)),
+                    Some(None) => Err("cosmos.toml の data_root が文字列でない".into()),
+                    None => Ok(()),
+                }
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(format!("cosmos.toml を読めない: {e}")),
+        }
+    }
+
+    /// 製品が作ったファイルを読む。リンクに替えられていれば、場所の外を読まないように断る。
+    pub fn read_file(&self, path: &Path) -> Result<Vec<u8>, String> {
+        let failed = |e: io::Error| format!("ファイルを読めない（{}）: {e}", path.display());
+        if !path.symlink_metadata().map_err(failed)?.is_file() {
+            return Err(format!("ふつうのファイルでない: {}", path.display()));
+        }
+        self.inside("読むファイル", path)?;
+        fs::read(path).map_err(failed)
+    }
+
+    /// リンクをたどった先が、場所の中か。
+    fn inside(&self, name: &str, path: &Path) -> Result<(), String> {
+        if under(&self.work().join(path), &self.dir)? {
+            Ok(())
+        } else {
+            Err(format!("場所の外を指す: {name}（{}）", path.display()))
+        }
+    }
+
+    /// 消す。Windowsでは、同じ実行ファイルがほかの場所で動いている間は消せないので、少し待つ。
+    pub fn remove(&self) -> Result<(), String> {
+        let mut last = Ok(());
+        for _ in 0..20 {
+            last = fs::remove_dir_all(&self.dir);
+            match &last {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => {
+                    thread::sleep(Duration::from_millis(50));
+                }
+                _ => return Ok(()),
+            }
+        }
+        last.map_err(|e| format!("場所を消せない（{}）: {e}", self.dir.display()))
+    }
+}
+
+fn executable(product: &str) -> String {
+    format!("{product}{}", env::consts::EXE_SUFFIX)
+}
+
+/// 写しを書き込むと、並行する起動が「使用中」で失敗することがあるため、まず結ぶ。
+fn link(from: &Path, to: &Path) -> io::Result<()> {
+    fs::create_dir_all(to.parent().unwrap_or(to))?;
+    fs::hard_link(from, to).or_else(|_| fs::copy(from, to).map(drop))
+}
+
+/// `path` が `folder` の中か。まだないパスは、今ある親までをたどって見る。
+fn under(path: &Path, folder: &Path) -> Result<bool, String> {
+    let failed = |e: io::Error| format!("場所を確かめられない（{}）: {e}", path.display());
+    let path = absolute(path).map_err(failed)?;
+    if path.components().any(|part| part == Component::ParentDir) {
+        return Ok(false);
+    }
+    let existing = path.ancestors().find(|p| p.symlink_metadata().is_ok());
+    let existing = existing.unwrap_or(&path).canonicalize().map_err(failed)?;
+    Ok(existing.starts_with(folder.canonicalize().map_err(failed)?))
+}
+
+/// 場所を、利用者の本物の `cosmos` の中に作らない。
+fn not_real_data(places: &Path, parent: impl Fn(&str) -> Option<OsString>) -> Result<(), String> {
+    let from = |name: &str, rest: &str| parent(name).map(|value| PathBuf::from(value).join(rest));
+    let real = [
+        from("LOCALAPPDATA", "cosmos"),
+        from("APPDATA", "cosmos"),
+        from("XDG_DATA_HOME", "cosmos"),
+        from("XDG_CONFIG_HOME", "cosmos"),
+        from("HOME", ".local/share/cosmos"),
+        from("HOME", ".config/cosmos"),
+        from("HOME", "Library/Application Support/cosmos"),
+        from("WMH_DATA", ""),
+        from("KBP_DATA", ""),
+        from("ACZ_DATA", ""),
+        from("WMH_CONFIG", ""),
+        from("KBP_CONFIG", ""),
+        from("ACZ_CONFIG", ""),
+    ];
+    for real in real.into_iter().flatten().filter(|real| real.exists()) {
+        if under(places, &real)? {
+            return Err("場所を、利用者のデータのフォルダの中に作ろうとした".into());
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn folder(name: &str) -> PathBuf {
+        let name = format!("igk-place-{name}-{}", std::process::id());
+        let dir = env::temp_dir().join(name);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// 利用者の値は、製品の場所も、鍵も、1つも渡らない。
+    #[test]
+    fn nothing_of_the_user_reaches_the_products() {
+        let place = Place { dir: folder("env") };
+        let parent = |name: &str| Some(OsString::from(format!("利用者の{name}")));
+        let env = place.env_from(parent).unwrap();
+        for (name, value) in &env {
+            let value = value.to_string_lossy();
+            match name.as_str() {
+                "PATH" => {
+                    let value = OsString::from(&*value);
+                    let paths: Vec<PathBuf> = env::split_paths(&value).collect();
+                    assert_eq!(paths, [place.dir.join("relay"), "利用者のPATH".into()]);
+                }
+                "GIT_CONFIG_NOSYSTEM" => assert_eq!(value, "1"),
+                kept if KEPT.contains(&kept) => {}
+                _ => assert!(
+                    Path::new(&*value).starts_with(&place.dir),
+                    "{name}: {value}"
+                ),
+            }
+        }
+        for name in ["WMH_ACTOR", "KBP_FOR", "ACZ_TOKEN", "ANTHROPIC_API_KEY"] {
+            assert!(!env.contains_key(name), "{name}");
+        }
+        for name in ["LOCALAPPDATA", "APPDATA", "HOME", "KBP_DATA", "ACZ_CONFIG"] {
+            assert!(env.contains_key(name), "{name}");
+        }
+        fs::remove_dir_all(&place.dir).unwrap();
+    }
+
+    #[test]
+    fn places_are_not_made_inside_the_real_data() {
+        let user = folder("user");
+        let data = user.join("cosmos/igk");
+        fs::create_dir_all(&data).unwrap();
+        for name in ["LOCALAPPDATA", "XDG_DATA_HOME", "KBP_DATA", "KBP_CONFIG"] {
+            let parent = |asked: &str| (asked == name).then(|| user.clone().into_os_string());
+            assert!(not_real_data(&data, parent).is_err(), "{name}");
+        }
+        assert!(not_real_data(&data, |_| None).is_ok());
+        fs::remove_dir_all(&user).unwrap();
+    }
+}
