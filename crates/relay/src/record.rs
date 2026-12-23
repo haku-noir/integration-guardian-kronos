@@ -36,7 +36,7 @@ pub fn end(folder: &Path, row: Value) -> Result<(), String> {
 }
 
 /// 返したファイルを閉じると、鍵が放れる。
-fn lock(folder: &Path) -> io::Result<File> {
+pub fn lock(folder: &Path) -> io::Result<File> {
     fs::create_dir_all(folder)?;
     let file = OpenOptions::new()
         .create(true)

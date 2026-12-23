@@ -3,7 +3,7 @@
 
 use std::env;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::path::Path;
 use std::process::{Command, ExitCode, Stdio};
 use std::thread;
@@ -38,6 +38,27 @@ fn main() -> io::Result<ExitCode> {
             writeln!(err, "op: 01QAP8QZ005JY9NP39HYAA8SAG")?;
             wait_for("go")?;
             writeln!(out, "done")?;
+        }
+        // 同じ `--op` は1回だけ受け付ける、変更の操作。受け付けた順を `accepted.log` に残す。
+        "capture" => {
+            let op = args.iter().position(|a| a == "--op");
+            let op = op
+                .and_then(|i| args.get(i + 1))
+                .cloned()
+                .unwrap_or_default();
+            let mut accepted = OpenOptions::new()
+                .create(true)
+                .read(true)
+                .append(true)
+                .open("accepted.log")?;
+            accepted.lock()?;
+            let mut known = String::new();
+            accepted.read_to_string(&mut known)?;
+            if !known.lines().any(|line| line == op) {
+                writeln!(accepted, "{op}")?;
+            }
+            writeln!(err, "op: {op}")?;
+            writeln!(out, "accepted {op}")?;
         }
         // 指定のファイルを返事にする。
         "reply" => {

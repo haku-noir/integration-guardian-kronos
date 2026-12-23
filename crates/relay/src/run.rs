@@ -20,6 +20,8 @@ pub struct Done {
     pub stderr: Vec<u8>,
     /// 読んだ標準入力と、終わりまで読めたか。引き継いだら `None`。
     pub stdin: Option<(Vec<u8>, bool)>,
+    /// 呼ぶ側が標準出力を閉じた。`stdout` は、そこまでの分。
+    pub stdout_closed: bool,
 }
 
 #[derive(Default)]
@@ -28,6 +30,8 @@ struct Stream {
     /// 本物の出力を読んで待っているなら、待ち始めた時。
     waiting: Option<Instant>,
     ended: bool,
+    /// `to` に書けなくなったので、`from` を閉じた。
+    closed: bool,
 }
 
 type Shared = Arc<Mutex<Stream>>;
@@ -84,12 +88,14 @@ pub fn run(
         let mut s = hold(&s);
         (std::mem::take(&mut s.bytes), s.ended)
     });
+    let stdout_closed = hold(&streams[0]).closed;
     let [stdout, stderr] = streams.map(|s| std::mem::take(&mut hold(&s).bytes));
     Ok(Done {
         exit: code(status),
         stdout,
         stderr,
         stdin,
+        stdout_closed,
     })
 }
 
@@ -125,6 +131,7 @@ fn copy(
             if failed {
                 to = None;
                 if !keep_reading {
+                    hold(&stream).closed = true;
                     break;
                 }
             }

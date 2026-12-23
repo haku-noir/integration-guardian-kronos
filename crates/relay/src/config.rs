@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use contract_check::Contract;
 use serde::Deserialize;
 
-const PRODUCTS: [&str; 3] = ["wmh", "kbp", "acz"];
+pub const PRODUCTS: [&str; 3] = ["wmh", "kbp", "acz"];
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -23,6 +23,9 @@ pub struct Setup {
     pub real: PathBuf,
     pub records: PathBuf,
     pub contract: Contract,
+    /// 中継役のフォルダ。`relay.json` と `faults.json` を置く。
+    pub base: PathBuf,
+    pub contracts: PathBuf,
 }
 
 /// 相対パスは、`relay.json` のフォルダから数える。
@@ -55,10 +58,13 @@ pub fn load() -> Result<Setup, String> {
     if same {
         return Err("本物の場所が、中継役自身を指している".into());
     }
+    let contracts = base.join(file.contracts);
     Ok(Setup {
         product,
         real,
         records: base.join(file.records),
-        contract: contract_check::load(&base.join(file.contracts), product)?,
+        contract: contract_check::load(&contracts, product)?,
+        base: base.to_owned(),
+        contracts,
     })
 }
