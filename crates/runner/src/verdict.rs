@@ -348,6 +348,12 @@ mod tests {
             runs[3].seen.checks[1].observed = json!(0);
         };
         assert_eq!(after(both), Fail);
+        // 落ちるはずの値に、期待と同じ値を書いたもの。守りを外しても何も変わらない。
+        let same = |plan: &mut Plan, runs: &mut Vec<Run>| {
+            guarded(plan, runs);
+            plan.unguarded.falls[0].1 = json!(1);
+        };
+        assert_eq!(after(same), Fail);
     }
 
     #[test]
@@ -395,6 +401,12 @@ mod tests {
             };
             assert_eq!(after(broken), Fail);
         }
+        // ほかの流れが無効でも、消えない。
+        let another = |_: &mut Plan, runs: &mut Vec<Run>| {
+            runs[0].seen.violations.push(violation());
+            runs[3].seen.problems.push("時間切れ".into());
+        };
+        assert_eq!(after(another), Fail);
     }
 
     #[test]
