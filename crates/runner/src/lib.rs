@@ -11,6 +11,7 @@ pub mod same;
 pub mod scenario;
 pub mod scenarios;
 pub mod settings;
+pub mod suite;
 pub mod trial;
 pub mod ulid;
 pub mod verdict;
