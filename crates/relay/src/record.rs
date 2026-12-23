@@ -2,11 +2,14 @@
 //!
 //! `calls.lock` は、書く間の鍵と、呼び出しの番号の控えを兼ねる。
 
+use std::env;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
-use serde_json::Value;
+use serde_json::{Value, json};
+
+use crate::mask::Mask;
 
 /// 始まりの行に番号を付けて足し、その番号を返す。
 pub fn start(folder: &Path, mut row: Value) -> Result<u64, String> {
@@ -33,6 +36,26 @@ pub fn end(folder: &Path, row: Value) -> Result<(), String> {
     lock(folder)
         .and_then(|_lock| append(folder, &row))
         .map_err(|e| format!("終わりの記録に書けない: {e}"))
+}
+
+/// 始まりの行を書く前の誤りを、実行ファイルの隣の `relay-errors.jsonl` に足す。
+/// 設定が読めないときは記録のフォルダが分からないので、隣に置く。
+pub fn early_error(message: &str, at: &str) -> io::Result<()> {
+    let exe = env::current_exe()?;
+    let mask = Mask::from_env();
+    let args = env::args_os().skip(1);
+    let args: Vec<Value> = args.map(|a| mask.text(a.as_encoded_bytes())).collect();
+    let row = json!({
+        "at": at,
+        "product": exe.file_stem().map(|name| name.to_string_lossy()),
+        "args": args,
+        "error": mask.text(message.as_bytes()),
+    });
+    OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(exe.with_file_name("relay-errors.jsonl"))?
+        .write_all(format!("{row}\n").as_bytes())
 }
 
 /// 返したファイルを閉じると、鍵が放れる。
@@ -71,8 +94,6 @@ fn append(folder: &Path, row: &Value) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use std::thread;
-
-    use serde_json::json;
 
     use super::*;
 

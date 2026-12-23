@@ -10,6 +10,7 @@ mod record;
 mod rewrite;
 mod run;
 
+use std::cell::Cell;
 use std::env;
 use std::ffi::{OsStr, OsString};
 use std::fs;
@@ -32,8 +33,13 @@ const RELAY_ERROR: i32 = 97;
 const STOPPED: i32 = 98;
 
 fn main() {
-    let exit = relay().unwrap_or_else(|message| {
+    let started = Cell::new(false);
+    let exit = relay(&started).unwrap_or_else(|message| {
         complain(&message);
+        // 記録のどこにも残らない誤り。書けなくても、終わり方は変えない。
+        if !started.get() {
+            let _ = record::early_error(&message, &now());
+        }
         RELAY_ERROR
     });
     std::process::exit(exit);
@@ -52,7 +58,8 @@ fn now() -> String {
     humantime::format_rfc3339_millis(SystemTime::now()).to_string()
 }
 
-fn relay() -> Result<i32, String> {
+/// 始まりの行を書いたら、`started` を立てる。
+fn relay(started: &Cell<bool>) -> Result<i32, String> {
     let setup = config::load()?;
     let raw_args: Vec<OsString> = env::args_os().skip(1).collect();
     let args: Vec<String> = raw_args
@@ -100,6 +107,7 @@ fn relay() -> Result<i32, String> {
         start["fault"] = json!(fired.name);
     }
     let call = record::start(&setup.records, start)?;
+    started.set(true);
     let act = fired.as_ref().map(|f| &f.act);
     // 選んだ行が起きたか、空振りしたかを数える。
     let tally = |applied| {
