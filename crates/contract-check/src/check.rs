@@ -1,13 +1,11 @@
 //! 1回の呼び出しの照合。
 
 use std::collections::BTreeMap;
-use std::sync::LazyLock;
 
-use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::shape::Shapes;
+use crate::shape::{Issue, Shapes};
 
 /// 違反の種類。`CallerInput` だけが呼ぶ側の誤りで、ほかは製品の誤り。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -135,11 +133,10 @@ impl Contract {
             match serde_json::from_slice::<Value>(input) {
                 Ok(input) => {
                     if let Some(shape) = op.and_then(|o| o.input.as_ref()) {
-                        for (at, message) in self.shapes.validate(shape, &input, "$") {
-                            found.add(Kind::CallerInput, &at, message);
+                        for issue in self.shapes.validate(shape, &input, "$") {
+                            found.add(Kind::CallerInput, &issue.at, issue.message);
                         }
                     }
-                    references(&input, "$", Kind::CallerInput, &mut found);
                 }
                 Err(_) => found.add(Kind::CallerInput, "$", "入力がJSONでない"),
             }
@@ -163,8 +160,23 @@ impl Contract {
         {
             shapes.extend(self.shapes.validate(&op.data, data, "$.data"));
         }
-        for (at, message) in shapes {
-            found.add(Kind::Shape, &at, message);
+        for Issue {
+            at,
+            message,
+            reference,
+        } in shapes
+        {
+            let kind = if reference {
+                Kind::Reference
+            } else {
+                Kind::Shape
+            };
+            found.add(kind, &at, message);
+        }
+        if ok == Some(true)
+            && let Some(op) = op
+        {
+            self.check_data(exchange.args, &op.op, reply, found);
         }
         match ok {
             Some(true) if exchange.exit != 0 => {
@@ -180,8 +192,13 @@ impl Contract {
             _ => {}
         }
         let id = reply["op"].as_str();
-        if option(exchange.args, "--op").is_some_and(|given| id != Some(given)) {
+        // IDを読む前の断りは `null`。`--op` を渡していてもよい。
+        let refused_early = ok == Some(false) && reply["op"].is_null();
+        let given = option(exchange.args, "--op");
+        if !refused_early && given.is_some_and(|given| id != Some(given)) {
             found.add(Kind::OpId, "$.op", "--op と違う");
+        } else if ok == Some(true) && id.is_none() && op.is_some_and(|o| o.kind == "change") {
+            found.add(Kind::OpId, "$.op", "変更が成功したのに、op がない");
         }
         // `null` は、領域が決まる前の断り。
         if let (Some(given), Some(space)) =
@@ -204,7 +221,27 @@ impl Contract {
                 found.add(Kind::StderrOp, "stderr", message);
             }
         }
-        references(reply, "$", Kind::Reference, found);
+    }
+
+    /// 形では表せない、操作ごとの決まり。成功の返事に使う。
+    fn check_data(&self, args: &[String], op: &str, reply: &Value, found: &mut Found) {
+        // 語を変えて件数を見れば中身を探れるので、文での検索と照合は、件数を示さない。
+        if ["find", "search", "match"].contains(&op) && !reply["more"]["withheld"].is_null() {
+            let message = "文の検索と照合で、withheld が null でない";
+            found.add(Kind::Shape, "$.more.withheld", message);
+        }
+        if op == "version" && reply["data"]["contract"].as_str() != Some(&self.version) {
+            let message = format!("束の版 {} と違う", self.version);
+            found.add(Kind::Version, "$.data.contract", message);
+        }
+        if op == "resolve" {
+            // 渡した参照は、操作の後、最初の `--` で始まる引数の前まで。
+            let given = args.iter().skip(1).take_while(|a| !a.starts_with("--"));
+            if reply["data"]["items"].as_array().map(Vec::len) != Some(given.count()) {
+                let message = "渡した参照の数と違う";
+                found.add(Kind::Shape, "$.data.items", message);
+            }
+        }
     }
 }
 
@@ -234,41 +271,4 @@ fn parse_output(stdout: &[u8], found: &mut Found) -> Option<Value> {
         found.add(Kind::Output, "stdout", "JSONが一つだけ、になっていない");
     }
     parsed
-}
-
-/// 参照の形をした文字列が、約束の書き方かを確かめる。旧版の参照は見ない。
-fn references(value: &Value, path: &str, kind: Kind, found: &mut Found) {
-    static LIKE: LazyLock<Regex> = LazyLock::new(|| fixed("^(wmh|kbp|acz):[A-Za-z_-]+/"));
-    static FULL: LazyLock<Regex> = LazyLock::new(|| {
-        fixed("^(wmh|kbp|acz):[a-z]+/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?(#.+)?$")
-    });
-    // 今の値だけの種類は、版を持たない（約束2章）。
-    static CURRENT: LazyLock<Regex> =
-        LazyLock::new(|| fixed("^(wmh:(project|actor|run)|acz:(profile|workspace))/[^#]*@"));
-    static GIT: LazyLock<Regex> = LazyLock::new(|| fixed("^git:[^@]+@[0-9a-f]{7,64}(:.+)?$"));
-    match value {
-        Value::String(text) if !text.contains(char::is_whitespace) => {
-            let git = text.starts_with("git:") && !text.starts_with("git://");
-            if LIKE.is_match(text) && !FULL.is_match(text) || git && !GIT.is_match(text) {
-                found.add(kind, path, "参照の書き方が違う");
-            } else if CURRENT.is_match(text) {
-                found.add(kind, path, "版のない種類に、版が付いている");
-            }
-        }
-        Value::Array(items) => {
-            for (i, item) in items.iter().enumerate() {
-                references(item, &format!("{path}[{i}]"), kind, found);
-            }
-        }
-        Value::Object(map) => {
-            for (key, item) in map {
-                references(item, &format!("{path}.{key}"), kind, found);
-            }
-        }
-        _ => {}
-    }
-}
-
-fn fixed(source: &str) -> Regex {
-    Regex::new(source).expect("固定の正規表現")
 }

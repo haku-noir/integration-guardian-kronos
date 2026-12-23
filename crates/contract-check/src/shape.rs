@@ -1,12 +1,22 @@
 //! 約束の形（JSON Schema）のうち、約束が使っている書き方だけに対応した照合。
 //! 対応していない書き方は、読み飛ばさずに、読み込みで止める。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use regex::Regex;
 use serde_json::{Map, Value};
 
+use crate::reference;
+
 const TYPES: [&str; 6] = ["object", "array", "string", "integer", "boolean", "null"];
+
+/// 合わない1か所。
+pub(crate) struct Issue {
+    pub at: String,
+    pub message: String,
+    /// 参照の書き方の違い。
+    pub reference: bool,
+}
 
 pub(crate) struct Shapes {
     defs: BTreeMap<String, Shape>,
@@ -16,6 +26,10 @@ pub(crate) struct Shapes {
 #[derive(Default)]
 struct Shape {
     reference: Option<String>,
+    /// 参照を置く場所（`*_ref` を指すか、製品の参照の正規表現を直接書いた所）。
+    holds_ref: bool,
+    /// `time` を指す所。
+    holds_time: bool,
     any_of: Vec<Shape>,
     constant: Option<Value>,
     choices: Option<Vec<Value>>,
@@ -59,15 +73,33 @@ impl Shapes {
         self.defs.contains_key(name)
     }
 
-    /// 合わない所を、場所と説明の組で返す。`name` は `has` で確かめたもの。
-    pub fn validate(&self, name: &str, value: &Value, path: &str) -> Vec<(String, String)> {
+    /// 合わない所を返す。`name` は `has` で確かめたもの。
+    pub fn validate(&self, name: &str, value: &Value, path: &str) -> Vec<Issue> {
         let mut found = Vec::new();
         self.walk(&self.defs[name], value, path, &mut found);
+        // 同じ場所を、指す側と指される側の両方が参照とすることがある。
+        let mut seen = BTreeSet::new();
+        found.retain(|i| !i.reference || seen.insert(i.at.clone()));
         found
     }
 
-    fn walk(&self, shape: &Shape, value: &Value, path: &str, found: &mut Vec<(String, String)>) {
-        let mut fail = |message: String| found.push((path.to_owned(), message));
+    fn walk(&self, shape: &Shape, value: &Value, path: &str, found: &mut Vec<Issue>) {
+        let issue = |at: String, message: String, reference: bool| Issue {
+            at,
+            message,
+            reference,
+        };
+        if let Value::String(text) = value {
+            if shape.holds_ref
+                && let Some(message) = reference::problem(text)
+            {
+                found.push(issue(path.to_owned(), message.into(), true));
+            }
+            if shape.holds_time && humantime::parse_rfc3339(text).is_err() {
+                found.push(issue(path.to_owned(), "実在する日時でない".into(), false));
+            }
+        }
+        let mut fail = |message: String| found.push(issue(path.to_owned(), message, false));
         if let Some(kind) = &shape.kind {
             let fits = match kind.as_str() {
                 "object" => value.is_object(),
@@ -125,7 +157,9 @@ impl Shapes {
                     let at = format!("{path}.{key}");
                     match shape.properties.get(key).or(shape.additional.as_deref()) {
                         Some(of) => self.walk(of, item, &at, found),
-                        None if shape.closed => found.push((at, "知らない項目".into())),
+                        None if shape.closed => {
+                            found.push(issue(at, "知らない項目".into(), false));
+                        }
                         None => {}
                     }
                 }
@@ -141,7 +175,12 @@ impl Shapes {
             self.walk(branch, value, path, &mut errors);
             errors
         });
-        found.extend(closest.min_by_key(Vec::len).unwrap_or_default());
+        // 同じ数なら、参照として調べられた方を採る。
+        let rank = |issues: &Vec<Issue>| {
+            let shapes = issues.iter().filter(|i| !i.reference).count();
+            (shapes, shapes == issues.len())
+        };
+        found.extend(closest.min_by_key(rank).unwrap_or_default());
     }
 }
 
@@ -156,6 +195,8 @@ fn compile(value: &Value, names: &Map<String, Value>) -> Result<Shape, String> {
             "$ref" => {
                 let name = v.as_str().and_then(|s| s.strip_prefix("#/$defs/"));
                 let name = name.filter(|n| names.contains_key(*n)).ok_or_else(bad)?;
+                shape.holds_ref |= name.ends_with("_ref");
+                shape.holds_time = name == "time";
                 shape.reference = Some(name.into());
             }
             "anyOf" => {
@@ -168,7 +209,14 @@ fn compile(value: &Value, names: &Map<String, Value>) -> Result<Shape, String> {
                 let kind = v.as_str().filter(|t| TYPES.contains(t)).ok_or_else(bad)?;
                 shape.kind = Some(kind.into());
             }
-            "pattern" => shape.pattern = Some(pattern(v.as_str().ok_or_else(bad)?)?),
+            "pattern" => {
+                let source = v.as_str().ok_or_else(bad)?;
+                let product = [
+                    "^wmh:", "^kbp:", "^acz:", "^git:", "^(wmh", "^(kbp", "^(acz",
+                ];
+                shape.holds_ref |= product.iter().any(|p| source.starts_with(p));
+                shape.pattern = Some(pattern(source)?);
+            }
             "minimum" => shape.minimum = Some(v.as_i64().ok_or_else(bad)?),
             "minLength" => shape.min_length = Some(count()?),
             "maxLength" => shape.max_length = Some(count()?),

@@ -4,6 +4,7 @@
 
 mod check;
 mod load;
+mod reference;
 mod shape;
 
 pub use check::{Contract, Exchange, Kind, Report, Violation, option};

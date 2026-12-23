@@ -118,6 +118,7 @@ fn broken_examples_are_found_by_kind() {
             }
             e.args
                 .extend(["--op".into(), "01HZZZZZZZZZZZZZZZZZZZZZZZ".into()]);
+            e.reply["op"] = json!("01HYYYYYYYYYYYYYYYYYYYYYYY");
             e.reply.to_string().into_bytes()
         }),
         (Kind::Output, |e| {
@@ -211,39 +212,170 @@ fn references_unknown_operations_and_calls_without_json() {
     let refused = report(&["task", "add", "--json"], None, &failure(json!([]))).unwrap();
     assert_eq!(refused.op.as_deref(), Some("task add"));
     assert_eq!(kinds(&refused), []);
-    let id = "01QAP8QZ00A4NDQJD9EBAP5VM3";
+}
+
+const ID: &str = "01QAP8QZ00A4NDQJD9EBAP5VM3";
+
+fn exchange(product: &str, args: &[&str], input: Option<&str>, reply: &Value) -> Report {
+    let args: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
+    let exit = i32::from(reply["ok"] == false);
+    let contract = load(&contracts(), product).unwrap();
+    let report = contract.check(&Exchange {
+        args: &args,
+        input: input.map(str::as_bytes),
+        stdout: reply.to_string().as_bytes(),
+        stderr: None,
+        exit,
+    });
+    report.expect("--json を持つ")
+}
+
+fn refusal(refs: Value) -> Value {
+    json!({"contract": "0.9", "ok": false, "space": null, "op": null, "error": {
+        "code": "not_found", "message": "git:setup と wmh:task/abc の話", "rule": null,
+        "refs": refs, "missing": [], "next": ["wmh:task/abc"]}})
+}
+
+#[test]
+fn references_are_checked_where_the_shape_puts_them() {
+    let good = [
+        format!("wmh:task/{ID}@2#sec=a%20b"),
+        format!("wmh:run/{ID}#sec=a@1"),
+        format!("kbp:entry/{ID}#line=10"),
+        format!("kbp:source/{ID}@1#line=10-20"),
+        format!("kbp:source/{ID}@1#page=3"),
+        format!("kbp:source/{ID}@1#t=509.5"),
+        format!("kbp:source/{ID}@1#t=509.5-518.7"),
+        format!("acz:thread/{ID}#turn=12-15"),
+        format!("acz:workspace/{ID}"),
+        "git:repo@1234567:docs/a.md#line=1".to_owned(),
+        "git:repo@1234567".to_owned(),
+        "ad:thread/0a1b#seq=3..3".to_owned(),
+        "wp:x".to_owned(),
+    ];
+    // 題や本文、次の手の文は、見た目が参照でも調べない。
+    let report = exchange("kbp", &["show", "--json"], None, &refusal(json!(good)));
+    assert_eq!(kinds(&report), [], "{:?}", report.violations);
     for bad in [
-        format!("wmh:task/{}", id.to_lowercase()),
-        format!("wmh:task/{id}@0"),
-        format!("wmh:Task/{id}"),
+        format!("wmh:task/{}", ID.to_lowercase()),
+        format!("wmh:task/{ID}@0"),
+        format!("wmh:Task/{ID}"),
+        format!("wmh:task/{ID}#sec=a b"),
+        format!("wmh:task/{ID}#seq=1"),
+        format!("wmh:task/{ID}#line=0"),
+        format!("wmh:task/{ID}#line=1-"),
+        format!("wmh:task/{ID}#page=1-2"),
+        format!("wmh:task/{ID}#t=.5"),
+        format!("wmh:task/{ID}#turn=a"),
         "kbp:entry/1".to_owned(),
         "git:repo:docs/a.md".to_owned(),
-        format!("wmh:project/{id}@1"),
-        format!("wmh:actor/{id}@2"),
-        format!("wmh:run/{id}@1#sec=a"),
-        format!("acz:profile/{id}@1"),
-        format!("acz:workspace/{id}@1"),
+        "git:repo@1234567#line=1".to_owned(),
+        format!("wmh:project/{ID}@1"),
+        format!("wmh:actor/{ID}@2"),
+        format!("wmh:run/{ID}@1#sec=a"),
+        format!("acz:profile/{ID}@1"),
+        format!("acz:workspace/{ID}@1"),
     ] {
-        let found = report(&["show", "--json"], None, &failure(json!([bad]))).unwrap();
+        let found = exchange("kbp", &["show", "--json"], None, &refusal(json!([bad])));
         assert_eq!(kinds(&found), [Kind::Reference], "{bad}");
-        assert_eq!(found.violations[0].at, "$.error.next[0]");
-        let input = json!({"title": "題", "source": bad}).to_string();
-        let found = report(
-            &["task", "add", "--json"],
+        assert_eq!(found.violations[0].at, "$.error.refs[0]");
+        let input = json!({"body": "git:setup", "refs": [bad]}).to_string();
+        let report = exchange(
+            "kbp",
+            &["capture", "--json"],
             Some(&input),
-            &failure(json!([])),
+            &refusal(json!([])),
         );
-        assert_eq!(kinds(&found.unwrap()), [Kind::CallerInput], "{bad}");
+        let found = kinds(&report);
+        assert!(!found.is_empty(), "{bad}");
+        assert!(found.iter().all(|k| *k == Kind::CallerInput), "{found:?}");
     }
-    let good = json!([
-        format!("wmh:task/{id}@2#sec=a"),
-        format!("wmh:run/{id}#sec=a@1"),
-        format!("acz:workspace/{id}"),
-        "wmh: の文",
-        "wp:x"
-    ]);
-    let found = report(&["show", "--json"], None, &failure(good)).unwrap();
-    assert_eq!(kinds(&found), []);
+    // 形が `*_ref` を使わず、正規表現を直接書いた参照の場所も調べる。
+    let reply = json!({"contract": "0.9", "ok": true, "space": "main", "op": null,
+        "warnings": [], "more": {"limited": 0, "withheld": 0, "next": null},
+        "data": {"ref": format!("wmh:task/{ID}#line=x"), "can_ready": true,
+            "missing": [], "notes": []}});
+    let report = exchange("wmh", &["task", "check", "--json"], None, &reply);
+    assert_eq!(kinds(&report), [Kind::Reference], "{:?}", report.violations);
+    assert_eq!(report.violations[0].at, "$.data.ref");
+}
+
+/// 成功した例を1か所ずつ壊し、指定の場所の違反が見つかることを確かめる。壊せた数を返す。
+fn broken_success(kind: Kind, at: &str, broken: impl Fn(&mut Example) -> bool) -> usize {
+    let mut count = 0;
+    for (contract, mut list) in all() {
+        for e in list.iter_mut().filter(|e| e.reply["ok"] == true) {
+            if !broken(e) {
+                continue;
+            }
+            count += 1;
+            let report = check(&contract, e, e.reply.to_string().as_bytes(), None);
+            let found = |v: &contract_check::Violation| v.kind == kind && v.at == at;
+            let violations = &report.violations;
+            assert!(violations.iter().any(found), "{}: {violations:?}", e.name);
+        }
+    }
+    count
+}
+
+#[test]
+fn searching_by_words_does_not_count_withheld() {
+    let count = broken_success(Kind::Shape, "$.more.withheld", |e| {
+        let by_words = ["find", "search", "match"].contains(&e.args[0].as_str());
+        if by_words {
+            e.reply["more"]["withheld"] = json!(0);
+        }
+        by_words
+    });
+    assert!(count > 2);
+}
+
+#[test]
+fn a_successful_change_has_an_operation_id() {
+    let count = broken_success(Kind::OpId, "$.op", |e| {
+        let change = e.reply["op"].is_string();
+        if let Some(i) = e.args.iter().position(|a| a == "--op") {
+            e.args.drain(i..i + 2);
+        }
+        e.reply["op"] = Value::Null;
+        change
+    });
+    assert!(count > 0);
+    // IDを読む前の断りは、`--op` を渡していても `null` でよい。
+    let args = ["capture", "--op", ID, "--json"];
+    let report = exchange("kbp", &args, None, &refusal(json!([])));
+    assert_eq!(kinds(&report), [], "{:?}", report.violations);
+}
+
+#[test]
+fn version_resolve_and_times_are_checked() {
+    let count = broken_success(Kind::Version, "$.data.contract", |e| {
+        let version = e.args[0] == "version";
+        if version {
+            e.reply["data"]["contract"] = json!("0.8");
+        }
+        version
+    });
+    assert_eq!(count, 3);
+    let count = broken_success(Kind::Shape, "$.data.items", |e| {
+        let resolve = e.args[0] == "resolve";
+        if resolve {
+            e.args.insert(1, format!("wmh:task/{ID}"));
+        }
+        resolve
+    });
+    assert!(count > 0);
+    for time in ["2030-02-30T00:00:00.000Z", "2030-01-01T24:00:00.000Z"] {
+        let count = broken_success(Kind::Shape, "$.data.items[0].updated_at", |e| {
+            let has =
+                e.args[0] == "resolve" && e.reply["data"]["items"][0]["updated_at"].is_string();
+            if has {
+                e.reply["data"]["items"][0]["updated_at"] = json!(time);
+            }
+            has
+        });
+        assert!(count > 0);
+    }
 }
 
 #[test]
