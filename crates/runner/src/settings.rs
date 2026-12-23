@@ -107,6 +107,10 @@ impl Settings {
                 Some(folder) => folder.join(exe),
                 None => from_base(exe),
             };
+            // 代役は、隣の `stand-in.toml` がないと動かない。
+            if !stand_in && exe.with_file_name("stand-in.toml").exists() {
+                return Err(format!("{name} は代役なのに、stand_in が false"));
+            }
             let exe_sha256 = file_digest(&exe)?;
             let sha256 = digest(&exe, folder.as_deref())?;
             let product = Product {

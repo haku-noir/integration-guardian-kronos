@@ -17,23 +17,26 @@ pub fn launcher() -> PathBuf {
 
 /// 試験用の小さな製品（`examples/small.rs`）。
 pub fn small() -> PathBuf {
-    launcher().with_file_name(format!("examples/small{EXE_SUFFIX}"))
+    TOOLS.join(format!("examples/small{EXE_SUFFIX}"))
 }
 
 pub fn contracts() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../contracts")
 }
 
-/// 中継役と代役。`cargo test -p runner` だけでは作られないので、初めに1回作る。
+/// 中継役、代役、試験用の製品。試験を絞って流すと作られず、古いものを使ってしまうので、初めに1回作る。
 static TOOLS: LazyLock<PathBuf> = LazyLock::new(|| {
     let folder = launcher().parent().unwrap().to_owned();
     let made = Command::new(env!("CARGO"))
-        .args(["build", "--quiet", "-p", "relay", "-p", "stand-in"])
+        .args([
+            "build", "--quiet", "-p", "relay", "-p", "stand-in", "--bins",
+        ])
+        .args(["-p", "runner", "--example", "small"])
         .arg("--target-dir")
         .arg(folder.parent().unwrap())
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .status();
-    assert!(made.unwrap().success(), "中継役と代役を作れない");
+    assert!(made.unwrap().success(), "試験に使うものを作れない");
     folder
 });
 

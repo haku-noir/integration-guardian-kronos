@@ -63,11 +63,11 @@ impl Place {
         faults: &[&Value],
     ) -> Result<Place, String> {
         let failed = |e: io::Error| format!("場所を作れない: {e}");
-        fs::create_dir_all(&settings.places).map_err(failed)?;
         not_real_data(&settings.places, |name| env::var_os(name))?;
         let place = Place {
             dir: settings.places.join(name),
         };
+        fs::create_dir_all(place.dir.parent().unwrap_or(&settings.places)).map_err(failed)?;
         // 前の試験の残りを使わないように、もうあれば止める。
         fs::create_dir(&place.dir).map_err(failed)?;
         let folders = FOLDERS.iter().map(|(_, folder)| *folder);

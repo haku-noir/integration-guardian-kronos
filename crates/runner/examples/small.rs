@@ -9,6 +9,8 @@
 //! | `hang` | 返らなくなる操作 |
 //! | `break` | 約束にない形で返す操作 |
 //! | `leave` | 子を残して終わる操作 |
+//! | `title` | `links` の題 |
+//! | `more` | 真なら、`links` に続きがあると返す |
 //! | `count` | 呼ばれた回数を数えるファイル。`links` の題に回数を入れる |
 //! | `call` | 投入の前に呼ぶ、ほかの製品と引数 |
 
@@ -57,6 +59,9 @@ fn main() {
         "warnings": [],
         "more": {"limited": 0, "withheld": 0, "next": null},
     });
+    if op == "links" && mode["more"] == true {
+        reply["more"]["limited"] = json!(1);
+    }
     if mode["break"] == op {
         reply["data"] = json!({});
     }
@@ -134,7 +139,7 @@ fn capture(args: &[String], mode: &Value) -> Value {
 }
 
 fn links(asked: &str, mode: &Value) -> Value {
-    let mut title = "架空の気づき".to_owned();
+    let mut title = mode["title"].as_str().unwrap_or("架空の気づき").to_owned();
     if let Some(path) = mode["count"].as_str() {
         let mut file = OpenOptions::new()
             .create(true)

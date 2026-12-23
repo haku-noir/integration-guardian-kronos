@@ -388,6 +388,25 @@ impl Call {
             .map_err(|_| format!("{}の返事を読めない: {text}", self.name))
     }
 
+    /// `links` の返事にある、`prefix` で始まる参照の種類の数。
+    ///
+    /// 省かれた分や続きがあれば、数えずに誤りにする。二重になったものが、そこに隠れるため。
+    pub fn distinct_refs(&self, prefix: &str) -> Step<usize> {
+        let reply = self.reply()?;
+        let more = &reply["more"];
+        let whole = more["limited"] == 0 && more["withheld"] == 0 && more["next"].is_null();
+        let results = reply["data"]["results"].as_array();
+        let results = results.filter(|_| reply["ok"] == true && whole);
+        let shown = |result: &Value| result["restricted"].as_array().is_some_and(Vec::is_empty);
+        let results = results
+            .filter(|results| !results.is_empty() && results.iter().all(shown))
+            .ok_or_else(|| format!("{}の一覧が、全部を示していない: {reply}", self.name))?;
+        let items = results.iter().flat_map(|r| r["items"].as_array());
+        let refs = items.flatten().filter_map(|item| item["ref"].as_str());
+        let refs: BTreeSet<&str> = refs.filter(|r| r.starts_with(prefix)).collect();
+        Ok(refs.len())
+    }
+
     /// 成功していることを求める。用意の呼び出しに使う。
     pub fn succeeded(self) -> Step<Call> {
         match self.reply()?["ok"].as_bool() {
