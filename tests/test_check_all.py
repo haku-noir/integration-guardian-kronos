@@ -42,7 +42,7 @@ CASES = {
     "session": [{"name": "読んだ後", "own": ALLOW, "from": [], "lines": [{"ai": DENY}], "out": DENY}],
     "resync": [{"name": "戻った", "known": DENY, "now": ALLOW, "derived_before": DENY, "keep": DENY, "derived_after": DENY}],
     "parse": [{"name": "同じ鍵が二度ある", "text": '{"all":"deny","all":"allow"}', "ok": False},
-              {"name": "一括だけ", "text": '{"all":"deny"}', "ok": True, "value": DENY}],
+              {"name": "個別の指定", "text": '{"all":"allow","except":{"codex":"deny"}}', "ok": True, "value": DENY}],
 }
 
 
