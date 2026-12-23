@@ -44,6 +44,27 @@ fn main() -> io::Result<ExitCode> {
             out.write_all(&fs::read(&args[1])?)?;
             return Ok(ExitCode::from(args[2].parse::<u8>().unwrap_or(1)));
         }
+        // 1行だけ読んで返し、残りを読まずに終わる。
+        "first" => {
+            let mut line = String::new();
+            io::stdin().read_line(&mut line)?;
+            out.write_all(line.as_bytes())?;
+        }
+        // 書けなくなるまで書き続ける。
+        "flood" => {
+            for _ in 0..1000 {
+                let chunk = [b'f'; 65536];
+                if out.write_all(&chunk).and_then(|()| out.flush()).is_err() {
+                    fs::write("broken", "")?;
+                    return Ok(ExitCode::from(9));
+                }
+            }
+        }
+        // 会話の値のファイルを作り直す。
+        "rewrite" => {
+            let value = env::var("WMH_AI").unwrap_or_default();
+            fs::write(value.trim_start_matches('@'), "new 1\nnew 2\n")?;
+        }
         // 秘密を、出力と会話の値のファイルに出す。
         "token" => {
             let token = env::var("ACZ_TOKEN").unwrap_or_default();
@@ -60,7 +81,8 @@ fn main() -> io::Result<ExitCode> {
             spawn_child(&["hold", "child"])?;
             hold("real")?;
         }
-        // 裏に子を残して、すぐ終わる。子は、出力を引き継いだまま残る。
+        // 裏に子を残して、すぐ終わる。子の出力は null にするが、Windowsでは出力のパイプの
+        // ハンドルも子に渡るので、子が終わるまで、パイプは閉じない。
         "leave" => {
             spawn_child(&["later"])?;
             wait_for("later.ready")?;

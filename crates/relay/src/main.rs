@@ -10,11 +10,11 @@ mod run;
 use std::env;
 use std::ffi::OsString;
 use std::fs;
-use std::io::{self, Read, Write};
+use std::io::{self, Write};
 use std::path::PathBuf;
 use std::time::SystemTime;
 
-use contract_check::{Exchange, option};
+use contract_check::{Exchange, Kind, Violation, option};
 use serde_json::{Value, json};
 
 use mask::Mask;
@@ -48,29 +48,22 @@ fn relay() -> Result<i32, String> {
         .collect();
     let mask = Mask::from_env();
 
-    // 閉じない呼び出し元で止まらないように、引数が求めるときだけ読む。ほかは本物にそのまま渡す。
-    let reads_stdin = args
-        .iter()
-        .any(|a| ["-", "--input=-", "--match=-"].contains(&a.as_str()));
-    let stdin = if reads_stdin {
-        let mut bytes = Vec::new();
-        io::stdin()
-            .read_to_end(&mut bytes)
-            .map_err(|e| format!("標準入力を読めない: {e}"))?;
-        Some(bytes)
-    } else {
-        None
-    };
+    // `-` が標準入力を指すと分かる引数のときだけ読む。ほかは本物にそのまま渡す。
+    let dash = |name| option(&args, name) == Some("-");
+    let read_stdin = dash("--input") || dash("--match");
+    let mut unreadable = false;
     let (input, input_record) = match option(&args, "--input") {
-        Some("-") => (stdin.clone(), Value::Null),
+        Some("-") | None => (None, Value::Null),
         Some(path) => match fs::read(path) {
             Ok(bytes) => {
                 let record = mask.text(&bytes);
                 (Some(bytes), record)
             }
-            Err(e) => (None, json!({"unreadable": e.to_string()})),
+            Err(e) => {
+                unreadable = true;
+                (None, json!({"unreadable": e.to_string()}))
+            }
         },
-        None => (None, Value::Null),
     };
 
     let contained = contain::Contained::new()?;
@@ -85,24 +78,40 @@ fn relay() -> Result<i32, String> {
             "args": raw_args.iter().map(|a| mask.text(a.as_encoded_bytes())).collect::<Vec<_>>(),
             "cwd": mask.text(cwd.as_os_str().as_encoded_bytes()),
             "env": mask.product_env(),
-            "stdin": stdin.as_deref().map(|bytes| mask.text(bytes)),
             "input": input_record,
         }),
     )?;
 
     // 失敗を起こす働きを足すときは、呼ぶ前はここ、返事の扱いは `run` に渡す出力先を替える。
-    let done = run::run(&setup.real, &raw_args, stdin, (io::stdout(), io::stderr()))?;
+    let done = run::run(
+        &setup.real,
+        &raw_args,
+        read_stdin,
+        (io::stdout(), io::stderr()),
+    )?;
     if let Err(message) = contained.release() {
         complain(&message);
     }
 
-    let check = setup.contract.check(&Exchange {
+    // 終わりまで読めていない入力は、JSONとして読めるときだけ照合する。
+    let streamed = done.stdin.as_ref().filter(|(bytes, ended)| {
+        dash("--input") && (*ended || serde_json::from_slice::<Value>(bytes).is_ok())
+    });
+    let mut check = setup.contract.check(&Exchange {
         args: &args,
-        input: input.as_deref(),
+        input: input.as_deref().or(streamed.map(|(bytes, _)| &bytes[..])),
         stdout: &done.stdout,
         stderr: Some(&done.stderr),
         exit: done.exit,
     });
+    if let Some(check) = check.as_mut().filter(|_| unreadable) {
+        check.violations.push(Violation {
+            kind: Kind::CallerInput,
+            at: "$".into(),
+            message: "--input のファイルを読めない".into(),
+        });
+    }
+    let (ai_added, ai_recreated) = ai_files.added(&mask);
     let end = json!({
         "event": "end",
         "call": call,
@@ -110,7 +119,10 @@ fn relay() -> Result<i32, String> {
         "exit": done.exit,
         "stdout": mask.text(&done.stdout),
         "stderr": mask.text(&done.stderr),
-        "ai_added": ai_files.added(&mask),
+        "stdin": done.stdin.as_ref().map(|(bytes, _)| mask.text(bytes)),
+        "stdin_ended": done.stdin.as_ref().map(|(_, ended)| ended),
+        "ai_added": ai_added,
+        "ai_recreated": ai_recreated,
         "check": mask.value(json!(check)),
     });
     // 返事は出し終えているので、書けなくても、本物の終了コードを返す。
@@ -120,12 +132,12 @@ fn relay() -> Result<i32, String> {
     Ok(done.exit)
 }
 
-/// 会話の値のファイルと、呼ぶ前の長さ。
-struct AiFiles(Vec<(PathBuf, usize)>);
+/// 会話の値のファイルと、呼ぶ前の中身。
+struct AiFiles(Vec<(PathBuf, Vec<u8>)>);
 
 impl AiFiles {
     fn measure() -> AiFiles {
-        let mut files: Vec<(PathBuf, usize)> = Vec::new();
+        let mut files: Vec<(PathBuf, Vec<u8>)> = Vec::new();
         for key in ["WMH_AI", "KBP_AI", "ACZ_AI"] {
             let Some(value) = env::var_os(key) else {
                 continue;
@@ -134,28 +146,31 @@ impl AiFiles {
                 continue;
             };
             if files.iter().all(|(known, _)| *known != path) {
-                let length = fs::metadata(&path).map_or(0, |m| m.len() as usize);
-                files.push((path, length));
+                let before = fs::read(&path).unwrap_or_default();
+                files.push((path, before));
             }
         }
         AiFiles(files)
     }
 
-    /// 呼び出しの間に足された行。同時に動くほかの呼び出しが足した行も含む。
-    fn added(&self, mask: &Mask) -> Vec<Value> {
-        let mut lines = Vec::new();
+    /// 呼び出しの間に足された行と、作り直されたか。作り直されていれば、全部の行を返す。
+    /// 同時に動くほかの呼び出しが足した行も含む。
+    fn added(&self, mask: &Mask) -> (Vec<Value>, bool) {
+        let (mut lines, mut recreated) = (Vec::new(), false);
         for (path, before) in &self.0 {
             match fs::read(path) {
                 Ok(bytes) => {
-                    // 短くなっていれば作り直されているので、全部が新しい行。
-                    let new = bytes.get(*before..).unwrap_or(&bytes);
+                    let new = bytes.strip_prefix(&before[..]).unwrap_or_else(|| {
+                        recreated = true;
+                        &bytes
+                    });
                     let new = new.split(|&b| b == b'\n').filter(|l| !l.is_empty());
                     lines.extend(new.map(|line| mask.text(line)));
                 }
-                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(e) if e.kind() == io::ErrorKind::NotFound => recreated |= !before.is_empty(),
                 Err(e) => lines.push(json!({"unreadable": e.to_string()})),
             }
         }
-        lines
+        (lines, recreated)
     }
 }

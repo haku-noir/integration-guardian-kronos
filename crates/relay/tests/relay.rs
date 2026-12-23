@@ -1,7 +1,7 @@
 //! 中継役を一時フォルダに製品の名前で置き、試験用の本物の代わりを呼ぶ。
 
 use std::fs;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::mpsc;
@@ -167,6 +167,7 @@ fn passes_everything_through_and_records_it() {
     let stage = Stage::new("through");
     fs::write(stage.dir.join("in.json"), r#"{"title":"ファイルの題"}"#).unwrap();
     let input = b"line\r\n\xff\x00end";
+    // `-` だけの語は、ほかの意味もあるので、標準入力を引き継ぐ（`find -` など）。
     let calls: [&[&str]; 3] = [
         &["echo", "空白 と \"引用\" \\", "", "-"],
         &["echo", "--input", "in.json"],
@@ -189,7 +190,7 @@ fn passes_everything_through_and_records_it() {
     assert_eq!(start["env"], json!({"WMH_NOTE": "覚え"}));
     assert!(start["cwd"].as_str().unwrap().contains("through-"));
     assert!(start["at"].as_str().unwrap().ends_with('Z'));
-    assert_eq!(start["stdin"], json!({"hex": "6c696e650d0aff00656e64"}));
+    assert_eq!((start.get("stdin"), &end["stdin"]), (None, &Value::Null));
     assert_eq!(
         (&end["event"], &end["call"]),
         (&json!("end"), &start["call"])
@@ -197,23 +198,23 @@ fn passes_everything_through_and_records_it() {
     assert_eq!(end["exit"], 7);
     assert_eq!(end["stderr"], json!({"hex": "fffe20657272"}));
     assert_eq!(end["check"], Value::Null);
-    // `-` がなければ、読まずに引き継ぐ。`--input <ファイル>` は中身を残す。
-    assert_eq!(rows[2]["stdin"], Value::Null);
+    // `--input <ファイル>` は中身を残す。`--match=-` は、読んだ分を終わりの行に残す。
     assert_eq!(rows[2]["input"], r#"{"title":"ファイルの題"}"#);
-    assert!(rows[4]["stdin"].is_object());
+    assert_eq!(rows[5]["stdin"], json!({"hex": "6c696e650d0aff00656e64"}));
 }
 
 #[test]
 fn large_input_and_output_do_not_stall() {
     let stage = Stage::new("big");
     let input = vec![b'i'; 10 * 1024 * 1024];
-    let output = run(stage.wmh(&["big", "-"]), Some(&input));
+    let output = run(stage.wmh(&["big", "--input", "-"]), Some(&input));
     assert!(output.status.success());
     assert_eq!(output.stdout.len(), 20 * 1024 * 1024);
     assert!(output.stdout[10 * 1024 * 1024..] == input[..]);
     assert_eq!(output.stderr.len(), 10 * 1024 * 1024);
     let rows = stage.rows();
-    assert_eq!(rows[0]["stdin"].as_str().unwrap().len(), input.len());
+    assert_eq!(rows[1]["stdin"].as_str().unwrap().len(), input.len());
+    assert_eq!(rows[1]["stdin_ended"], true);
     assert_eq!(
         rows[1]["stdout"].as_str().unwrap().len(),
         output.stdout.len()
@@ -263,7 +264,7 @@ fn killing_the_relay_stops_the_real_one_and_its_child() {
 #[test]
 fn a_child_left_behind_survives_a_normal_end() {
     let stage = Stage::new("leave");
-    // 呼ぶ側の出力は、子が引き継いでも待たされないように、つながない。
+    // 呼ぶ側の出力のハンドルも子に渡るので、つながない（つなぐと、子が終わるまで閉じない）。
     let mut command = stage.wmh(&["leave"]);
     command.stdout(Stdio::null()).stderr(Stdio::null());
     assert!(run(command, None).status.success());
@@ -303,6 +304,10 @@ fn relay_errors_stop_before_calling_the_real_one() {
     fails("wmh", "中継役自身");
     with("contracts", json!("missing"));
     fails("wmh", "bundle.json");
+    stage.config(&stage.settings());
+    fs::create_dir_all(stage.dir.join("records")).unwrap();
+    fs::write(stage.dir.join("records/calls.lock"), "abc").unwrap();
+    fails("wmh", "番号の控え");
     fs::write(stage.dir.join("file"), "").unwrap();
     with("records", json!("../file"));
     fails("wmh", "記録に書けない");
@@ -318,9 +323,9 @@ fn eight_processes_do_not_break_the_record() {
     thread::scope(|scope| {
         for _ in 0..8 {
             scope.spawn(|| {
-                run(stage.wmh(&["echo", "-"]), Some(&large));
+                run(stage.wmh(&["echo", "--match", "-"]), Some(&large));
                 for _ in 1..5 {
-                    run(stage.wmh(&["echo", "-"]), Some(b"small"));
+                    run(stage.wmh(&["echo", "--match", "-"]), Some(b"small"));
                 }
             });
         }
@@ -342,12 +347,14 @@ fn secrets_are_hidden_only_in_the_record() {
     let stage = Stage::new("secrets");
     let token = "tok-\"SECRET\"-9f2";
     fs::write(stage.dir.join("ai.jsonl"), "before\n").unwrap();
-    let quoted = json!({"token": token}).to_string();
-    fs::write(stage.dir.join("in.json"), &quoted).unwrap();
-    let mut command = stage.wmh(&["token", token, "-", "--input", "in.json"]);
+    // 秘密を、書き方を変えて書いた入力。
+    let quoted = r##"{"token":"\u0074ok-\"SECRET\"-9f2","link":"#open=\u0074icket-777"}"##;
+    fs::write(stage.dir.join("in.json"), quoted).unwrap();
+    let mut command = stage.wmh(&["token", token, "--match", "-", "--input", "in.json"]);
     command
         .env("ACZ_TOKEN", token)
         .env("WMH_OTHER", format!("x{token}y"))
+        .env(format!("WMH_{token}"), "1")
         .env("WMH_AI", "@ai.jsonl");
     let output = run(command, Some(quoted.as_bytes()));
     let stdout = String::from_utf8(output.stdout).unwrap();
@@ -356,6 +363,7 @@ fn secrets_are_hidden_only_in_the_record() {
     let record = fs::read_to_string(stage.dir.join("records/calls.jsonl")).unwrap();
     assert!(!record.contains("SECRET"), "{record}");
     assert!(!record.contains("ticket-123"), "{record}");
+    assert!(!record.contains("icket-777"), "{record}");
     let rows = stage.rows();
     assert_eq!(rows[0]["env"]["ACZ_TOKEN"], "[伏せた値]");
     assert_eq!(rows[0]["env"]["WMH_OTHER"], "x[伏せた値]y");
@@ -375,6 +383,71 @@ fn violations_are_recorded_and_the_reply_is_unchanged() {
         let has = found.as_array().unwrap().iter().any(|v| v["kind"] == kind);
         assert!(has, "{kind}: {found}");
     }
+}
+
+/// 呼ぶ側が出力を閉じたら、直接呼んだときと同じように、本物の書き込みが失敗する。
+#[test]
+fn closing_the_output_breaks_the_real_one() {
+    let stage = Stage::new("flood");
+    let mut child = stage.wmh(&["flood"]).spawn().unwrap();
+    let mut stdout = child.stdout.take().unwrap();
+    stdout.read_exact(&mut [0; 10]).unwrap();
+    drop(stdout);
+    until("中継役が終わる", || {
+        child.try_wait().unwrap().is_some()
+    });
+    assert_eq!(child.wait().unwrap().code(), Some(9));
+    assert!(stage.dir.join("broken").exists());
+}
+
+/// 標準入力の終わりを待たずに本物を呼び、本物が先に終われば返る。
+#[test]
+fn stdin_flows_without_waiting_for_its_end() {
+    let stage = Stage::new("first");
+    let mut command = stage.wmh(&["first", "--input", "-"]);
+    let mut child = command.stdin(Stdio::piped()).spawn().unwrap();
+    // 閉じないまま持つ。
+    let mut pipe = child.stdin.take().unwrap();
+    pipe.write_all(b"a\n").unwrap();
+    until("中継役が終わる", || {
+        child.try_wait().unwrap().is_some()
+    });
+    assert_eq!(child.wait_with_output().unwrap().stdout, b"a\n");
+    let end = &stage.rows()[1];
+    assert_eq!(
+        (&end["stdin"], &end["stdin_ended"]),
+        (&json!("a\n"), &json!(false))
+    );
+}
+
+#[test]
+fn a_recreated_value_file_keeps_every_line() {
+    let stage = Stage::new("rewrite");
+    fs::write(stage.dir.join("ai.jsonl"), "old\n").unwrap();
+    let mut command = stage.wmh(&["rewrite"]);
+    command.env("WMH_AI", "@ai.jsonl");
+    run(command, None);
+    let end = &stage.rows()[1];
+    assert_eq!(end["ai_added"], json!(["new 1", "new 2"]));
+    assert_eq!(end["ai_recreated"], true);
+}
+
+#[test]
+fn an_unreadable_input_file_is_the_callers_violation() {
+    let stage = Stage::new("unreadable");
+    fs::write(stage.dir.join("reply.json"), "{}").unwrap();
+    let args = [
+        "reply",
+        "reply.json",
+        "1",
+        "--json",
+        "--input",
+        "missing.json",
+    ];
+    run(stage.wmh(&args), None);
+    let found = stage.rows()[1]["check"]["violations"].clone();
+    let caller = |v: &Value| v["kind"] == "caller_input";
+    assert!(found.as_array().unwrap().iter().any(caller), "{found}");
 }
 
 /// 例を返す代役を本物にして、直接呼んだ場合と比べる。

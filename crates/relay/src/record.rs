@@ -14,7 +14,11 @@ pub fn start(folder: &Path, mut row: Value) -> Result<u64, String> {
         let mut lock = lock(folder)?;
         let mut last = String::new();
         lock.read_to_string(&mut last)?;
-        let call = last.trim().parse::<u64>().unwrap_or(0) + 1;
+        let broken = |_| io::Error::other("番号の控え（calls.lock）が数でない");
+        let call = match last.as_str() {
+            "" => 1,
+            text => text.trim().parse::<u64>().map_err(broken)? + 1,
+        };
         // 番号は短くならないので、消さずに上から書く（途中で止まっても、空にならない）。
         lock.seek(SeekFrom::Start(0))?;
         write!(lock, "{call}")?;

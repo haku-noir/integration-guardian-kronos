@@ -11,11 +11,15 @@ use std::time::{Duration, Instant};
 /// 本物が終わった後、何も来ない出力を待つ上限。本物の出力は終わる前に書き終えているので、
 /// ここまで来ないなら、裏に残した子が出力を握っている。
 const HELD_OPEN: Duration = Duration::from_secs(1);
+/// 本物が終わった後、呼ぶ側の標準入力の終わりを待つ上限。
+const STDIN_AFTER_EXIT: Duration = Duration::from_millis(200);
 
 pub struct Done {
     pub exit: i32,
     pub stdout: Vec<u8>,
     pub stderr: Vec<u8>,
+    /// 読んだ標準入力と、終わりまで読めたか。引き継いだら `None`。
+    pub stdin: Option<(Vec<u8>, bool)>,
 }
 
 #[derive(Default)]
@@ -32,16 +36,16 @@ fn hold(stream: &Shared) -> std::sync::MutexGuard<'_, Stream> {
     stream.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// `stdin` が `None` なら、中継役の標準入力をそのまま引き継ぐ。
+/// `read_stdin` なら、中継役の標準入力を本物へ流しながら取っておく。違えば、そのまま引き継ぐ。
 pub fn run(
     real: &Path,
     args: &[OsString],
-    stdin: Option<Vec<u8>>,
+    read_stdin: bool,
     (out, err): (impl Write + Send + 'static, impl Write + Send + 'static),
 ) -> Result<Done, String> {
     let mut child = Command::new(real)
         .args(args)
-        .stdin(if stdin.is_some() {
+        .stdin(if read_stdin {
             Stdio::piped()
         } else {
             Stdio::inherit()
@@ -50,12 +54,13 @@ pub fn run(
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("本物を起動できない: {e}"))?;
-    if let (Some(bytes), Some(mut pipe)) = (stdin, child.stdin.take()) {
-        // 本物が読まずに終わることもあるので、書けなくてもよい。
-        thread::spawn(move || pipe.write_all(&bytes));
-    }
+    // 本物が読むのをやめても、呼ぶ側が書いた分は、記録のために読み続ける。
+    let input = child
+        .stdin
+        .take()
+        .map(|pipe| copy(std::io::stdin(), pipe, true));
     let streams = match (child.stdout.take(), child.stderr.take()) {
-        (Some(stdout), Some(stderr)) => [forward(stdout, out), forward(stderr, err)],
+        (Some(stdout), Some(stderr)) => [copy(stdout, out, false), copy(stderr, err, false)],
         _ => return Err("本物の出力を受け取れない".into()),
     };
 
@@ -71,20 +76,35 @@ pub fn run(
     while !streams.iter().all(finished) {
         thread::sleep(Duration::from_millis(2));
     }
+    let waiting = |s: &Shared| !hold(s).ended && exited.elapsed() < STDIN_AFTER_EXIT;
+    while input.as_ref().is_some_and(waiting) {
+        thread::sleep(Duration::from_millis(2));
+    }
+    let stdin = input.map(|s| {
+        let mut s = hold(&s);
+        (std::mem::take(&mut s.bytes), s.ended)
+    });
     let [stdout, stderr] = streams.map(|s| std::mem::take(&mut hold(&s).bytes));
     Ok(Done {
         exit: code(status),
         stdout,
         stderr,
+        stdin,
     })
 }
 
-fn forward(mut from: impl Read + Send + 'static, mut to: impl Write + Send + 'static) -> Shared {
+/// `from` を読んで `to` に流し、取っておく。`to` に書けなくなったら、`keep_reading` でなければ
+/// `from` を閉じる。直接呼んだときと同じように、書く側の書き込みが失敗する。
+fn copy(
+    mut from: impl Read + Send + 'static,
+    to: impl Write + Send + 'static,
+    keep_reading: bool,
+) -> Shared {
     let shared = Shared::default();
     let stream = shared.clone();
     thread::spawn(move || {
         let mut chunk = vec![0; 64 * 1024];
-        let mut open = true;
+        let mut to = Some(to);
         loop {
             hold(&stream).waiting = Some(Instant::now());
             let read = from.read(&mut chunk);
@@ -98,13 +118,19 @@ fn forward(mut from: impl Read + Send + 'static, mut to: impl Write + Send + 'st
             };
             held.bytes.extend_from_slice(&chunk[..length]);
             drop(held);
-            // 呼ぶ側が読むのをやめても、記録のために、本物の出力は読み切る。
-            open = open
-                && to
-                    .write_all(&chunk[..length])
-                    .and_then(|()| to.flush())
-                    .is_ok();
+            let failed = to.as_mut().is_some_and(|to| {
+                let written = to.write_all(&chunk[..length]).and_then(|()| to.flush());
+                written.is_err()
+            });
+            if failed {
+                to = None;
+                if !keep_reading {
+                    break;
+                }
+            }
         }
+        // 閉じてから、終わったことにする。
+        drop((from, to));
         hold(&stream).ended = true;
     });
     shared

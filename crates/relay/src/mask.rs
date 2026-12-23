@@ -56,7 +56,8 @@ impl Mask {
 
     /// 記録に入れる値。UTF-8なら文字列、そうでなければ `{"hex": "…"}`。
     pub fn text(&self, bytes: &[u8]) -> Value {
-        match String::from_utf8(self.hide(bytes)) {
+        let hidden = self.hide(bytes);
+        match String::from_utf8(self.rewritten(&hidden).unwrap_or(hidden)) {
             Ok(text) => Value::String(text),
             Err(e) => {
                 let mut hex = String::new();
@@ -66,6 +67,18 @@ impl Mask {
                 json!({"hex": hex})
             }
         }
+    }
+
+    /// 秘密が、書き方を変えて（`\u0074` など）JSONに書かれていたら、読み解いた値を伏せて書き直す。
+    fn rewritten(&self, bytes: &[u8]) -> Option<Vec<u8>> {
+        let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
+        let values: Vec<Value> = serde_json::Deserializer::from_slice(bytes)
+            .into_iter()
+            .collect::<Result<_, _>>()
+            .ok()?;
+        let hidden: Vec<Value> = values.iter().map(|v| self.value(v.clone())).collect();
+        let lines: Vec<String> = hidden.iter().map(Value::to_string).collect();
+        (hidden != values).then(|| lines.join("\n").into_bytes())
     }
 
     /// JSONの中の、すべての文字列とキーを伏せる。
@@ -84,7 +97,7 @@ impl Mask {
         }
     }
 
-    /// `WMH_`、`KBP_`、`ACZ_` で始まる環境変数。
+    /// `WMH_`、`KBP_`、`ACZ_` で始まる環境変数。名前も伏せる。
     pub fn product_env(&self) -> Map<String, Value> {
         env::vars_os()
             .filter_map(|(key, value)| {
@@ -93,7 +106,8 @@ impl Mask {
                 let ours = ["WMH_", "KBP_", "ACZ_"]
                     .iter()
                     .any(|p| upper.starts_with(p));
-                ours.then(|| (key, self.text(value.as_encoded_bytes())))
+                let name = String::from_utf8_lossy(&self.hide(key.as_bytes())).into_owned();
+                ours.then(|| (name, self.text(value.as_encoded_bytes())))
             })
             .collect()
     }
