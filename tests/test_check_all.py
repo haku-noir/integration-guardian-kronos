@@ -41,6 +41,8 @@ CASES = {
                    "steps": [{"op": "source", "of": "R", "value": DENY}], "after": [{"R": DENY, "K": DENY}]}],
     "session": [{"name": "読んだ後", "own": ALLOW, "from": [], "lines": [{"ai": DENY}], "out": DENY}],
     "resync": [{"name": "戻った", "known": DENY, "now": ALLOW, "derived_before": DENY, "keep": DENY, "derived_after": DENY}],
+    "parse": [{"name": "同じ鍵が二度ある", "text": '{"all":"deny","all":"allow"}', "ok": False},
+              {"name": "個別の指定", "text": '{"all":"allow","except":{"codex":"deny"}}', "ok": True, "value": DENY}],
 }
 
 
@@ -167,7 +169,7 @@ class CheckAllTest(unittest.TestCase):
         self.build("wmh")
         self.failing(3, "操作 wmh task edit")
 
-    def test_item4_references(self):  # IK-1：参照は、どの製品でも同じ対象の同じ版
+    def test_item4_references(self):  # IGK-1：参照は、どの製品でも同じ対象の同じ版
         wrong = ["wmh:task/%s@9" % TASK, "wmh:doc/%s@4" % ONLY_IN_WORLD, "wmh:doc/%s@2" % TASK, "wmh:task/%s@1" % ONLY_IN_WORLD]
         self.example("kbp")["refs"] += wrong  # C2：種類とIDの組で照合する
         self.build("kbp")
@@ -260,9 +262,10 @@ class CheckAllTest(unittest.TestCase):
         self.build("kbp")
         self.failing(6, "combine がないか、空", "tighten がないか、空", "readable 0: 答えが真偽値でない", "session 読んだ後: 値は")
 
-    def test_item6_every_kind_of_case(self):  # IK-4：送れない内容は届かない
+    def test_item6_every_kind_of_case(self):  # IGK-4：送れない内容は届かない
         wrong = {"combine": ("out", ALLOW), "readable": ("out", True), "tighten": ("out", ALLOW),
-                 "propagate": ("after", [{"R": DENY, "K": ALLOW}]), "session": ("out", ALLOW), "resync": ("keep", ALLOW)}
+                 "propagate": ("after", [{"R": DENY, "K": ALLOW}]), "session": ("out", ALLOW), "resync": ("keep", ALLOW),
+                 "parse": ("text", '{"all":"deny"}')}  # 断るはずのものが読める
         for kind, (field, value) in wrong.items():
             self.data["kbp"]["visibility-cases.json"] = cases = copy.deepcopy(CASES)
             cases[kind][0][field] = value

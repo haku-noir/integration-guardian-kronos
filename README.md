@@ -1,4 +1,4 @@
-# Integration Kronos（IK）
+# Integration Guardian Kronos（IGK）
 
 [English](README.en.md)
 
