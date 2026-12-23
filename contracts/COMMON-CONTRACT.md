@@ -27,6 +27,8 @@ WMH、ACZ、KBPが互いを使うための、操作とデータの形を決め�
 | macOS | `~/Library/Application Support/cosmos` | 同じ |
 | Linux | `$XDG_DATA_HOME/cosmos`（なければ `~/.local/share/cosmos`） | `$XDG_CONFIG_HOME/cosmos`（なければ `~/.config/cosmos`） |
 
+領域の名前は、英小文字、数字、`-` だけとし、英数字で始める。32文字まで。OSが特別に扱う名前（`con`、`nul`、`prn`、`aux`、`com1`〜`com9`、`lpt1`〜`lpt9` など）は使えない。使えない名前は `invalid_input` で断る。
+
 `cosmos.toml` には、データの根元を次の形で書く。
 
 ```toml
@@ -169,6 +171,7 @@ data_root = "D:/cosmos"
 | `external` | `none`、`limited`、`public` |
 
 - プロバイダの名前は、ACZの接続の単位とする（`claude`、`codex`、`agy`）。後から増えたプロバイダには、`all` が効く。
+- プロバイダの名前は、英小文字、数字、`-`、`_` の32文字までとする。ほかの文字がある名前、32文字を超える名前、同じ鍵が二度ある値、`all` と `except` のほかの項目、`allow` と `deny` のほかの値は、`invalid_input` で断る。製品や部品で読み方が分かれると、送れないという指定が効かなくなるため。
 - 読む相手は `--for` か、環境変数 `WMH_FOR`・`KBP_FOR`・`ACZ_FOR` で示す。ACZは、子プロセスを起動するときに、今のプロバイダを渡す。
 
 | 値 | 返すもの |
