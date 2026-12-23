@@ -6,6 +6,7 @@ pub mod plan;
 pub mod process;
 pub mod same;
 pub mod settings;
+pub mod trial;
 pub mod ulid;
 pub mod verdict;
 
