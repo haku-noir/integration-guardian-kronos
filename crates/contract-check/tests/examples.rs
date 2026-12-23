@@ -218,6 +218,11 @@ fn references_unknown_operations_and_calls_without_json() {
         format!("wmh:Task/{id}"),
         "kbp:entry/1".to_owned(),
         "git:repo:docs/a.md".to_owned(),
+        format!("wmh:project/{id}@1"),
+        format!("wmh:actor/{id}@2"),
+        format!("wmh:run/{id}@1#sec=a"),
+        format!("acz:profile/{id}@1"),
+        format!("acz:workspace/{id}@1"),
     ] {
         let found = report(&["show", "--json"], None, &failure(json!([bad]))).unwrap();
         assert_eq!(kinds(&found), [Kind::Reference], "{bad}");
@@ -230,7 +235,36 @@ fn references_unknown_operations_and_calls_without_json() {
         );
         assert_eq!(kinds(&found.unwrap()), [Kind::CallerInput], "{bad}");
     }
-    let good = json!([format!("wmh:task/{id}@2#sec=a"), "wmh: の文", "wp:x"]);
+    let good = json!([
+        format!("wmh:task/{id}@2#sec=a"),
+        format!("wmh:run/{id}#sec=a@1"),
+        format!("acz:workspace/{id}"),
+        "wmh: の文",
+        "wp:x"
+    ]);
     let found = report(&["show", "--json"], None, &failure(good)).unwrap();
     assert_eq!(kinds(&found), []);
+}
+
+#[test]
+fn space_of_the_reply_follows_the_argument() {
+    let mut given = 0;
+    for (contract, list) in all() {
+        for e in list
+            .iter()
+            .filter(|e| e.args.iter().any(|a| a == "--space"))
+        {
+            given += 1;
+            let found = |space: Value| {
+                let mut reply = e.reply.clone();
+                reply["space"] = space;
+                let report = check(&contract, e, reply.to_string().as_bytes(), None);
+                kinds(&report).contains(&Kind::Space)
+            };
+            assert!(found(json!("other-space")), "{}", e.name);
+            // 領域が決まる前の断りは `null`。
+            assert!(!found(Value::Null), "{}", e.name);
+        }
+    }
+    assert!(given > 0);
 }

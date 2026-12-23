@@ -24,6 +24,8 @@ pub enum Kind {
     OpId,
     /// 標準エラーの `op: <ULID>` の行。
     StderrOp,
+    /// 返事の `space` が、`--space` と違う（別の領域を読み書きした）。
+    Space,
     Reference,
     CallerInput,
 }
@@ -181,6 +183,13 @@ impl Contract {
         if option(exchange.args, "--op").is_some_and(|given| id != Some(given)) {
             found.add(Kind::OpId, "$.op", "--op と違う");
         }
+        // `null` は、領域が決まる前の断り。
+        if let (Some(given), Some(space)) =
+            (option(exchange.args, "--space"), reply["space"].as_str())
+            && space != given
+        {
+            found.add(Kind::Space, "$.space", "--space と違う");
+        }
         // 返事に操作IDがなければ、IDを読む前に断っているので、行を求めない。
         if let (Some(op), Some(id), Some(stderr)) = (op, id, exchange.stderr)
             && op.kind == "change"
@@ -233,12 +242,17 @@ fn references(value: &Value, path: &str, kind: Kind, found: &mut Found) {
     static FULL: LazyLock<Regex> = LazyLock::new(|| {
         fixed("^(wmh|kbp|acz):[a-z]+/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?(#.+)?$")
     });
+    // 今の値だけの種類は、版を持たない（約束2章）。
+    static CURRENT: LazyLock<Regex> =
+        LazyLock::new(|| fixed("^(wmh:(project|actor|run)|acz:(profile|workspace))/[^#]*@"));
     static GIT: LazyLock<Regex> = LazyLock::new(|| fixed("^git:[^@]+@[0-9a-f]{7,64}(:.+)?$"));
     match value {
         Value::String(text) if !text.contains(char::is_whitespace) => {
             let git = text.starts_with("git:") && !text.starts_with("git://");
             if LIKE.is_match(text) && !FULL.is_match(text) || git && !GIT.is_match(text) {
                 found.add(kind, path, "参照の書き方が違う");
+            } else if CURRENT.is_match(text) {
+                found.add(kind, path, "版のない種類に、版が付いている");
             }
         }
         Value::Array(items) => {

@@ -11,3 +11,7 @@ publish = false
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
+
+# 出力先を小さくする。止まった場所の行番号は残る。
+[profile.dev]
+debug = "line-tables-only"

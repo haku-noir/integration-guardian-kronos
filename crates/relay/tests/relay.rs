@@ -39,6 +39,17 @@ fn contracts() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../contracts")
 }
 
+/// 通った試験の置き場所は消す（大きな記録が残るため）。落ちた試験の分は、調べられるように残す。
+impl Drop for Stage {
+    fn drop(&mut self) {
+        if !thread::panicking() {
+            // 実行ファイルは消せないことがあるので、記録を先に消す。
+            let _ = fs::remove_dir_all(self.dir.join("records"));
+            let _ = fs::remove_dir_all(&self.dir);
+        }
+    }
+}
+
 impl Stage {
     fn new(name: &str) -> Stage {
         let dir =
