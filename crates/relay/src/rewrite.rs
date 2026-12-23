@@ -34,6 +34,7 @@ pub struct Called {
     pub input: Option<Vec<u8>>,
 }
 
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
 enum Step {
     Key(String),
     Index(usize),
@@ -62,6 +63,16 @@ fn path(text: &str) -> Option<Vec<Step>> {
         }
     }
     (!steps.is_empty()).then_some(steps)
+}
+
+/// 同じ場所か、親と子の場所。`[*]` は、どの番号とも重なる。
+fn overlaps(a: &[Step], b: &[Step]) -> bool {
+    a.iter().zip(b).all(|pair| {
+        matches!(
+            pair,
+            (Step::All, Step::Index(_)) | (Step::Index(_), Step::All)
+        ) || pair.0 == pair.1
+    })
 }
 
 /// `new` が `None` なら消す。場所があれば `true`。`[*]` は、一つでもあれば `true`。
@@ -110,21 +121,27 @@ impl Edit {
         self.set.is_empty() && self.remove.is_empty()
     }
 
-    /// 台本に書いた場所が、読める形か。
+    /// 台本に書いた場所が、読める形で、順番で結果が変わらないか。
     pub fn check_paths(&self) -> Result<(), String> {
-        let mut paths = self.set.keys().chain(&self.remove);
-        match paths.find(|p| path(p).is_none()) {
-            Some(bad) => Err(format!("場所の書き方が違う: {bad}")),
-            None => Ok(()),
+        let mut seen: Vec<(&String, Vec<Step>)> = Vec::new();
+        for at in self.set.keys().chain(&self.remove) {
+            let steps = path(at).ok_or_else(|| format!("場所の書き方が違う: {at}"))?;
+            if let Some((other, _)) = seen.iter().find(|(_, s)| overlaps(s, &steps)) {
+                return Err(format!("同じ場所か、親と子の場所がある: {other} と {at}"));
+            }
+            seen.push((at, steps));
         }
+        Ok(())
     }
 
     /// すべての場所を替えられたら `true`。
     fn json(&self, value: &mut Value) -> bool {
-        let set = self.set.iter().map(|(at, new)| (at, Some(new)));
-        let changes = set.chain(self.remove.iter().map(|at| (at, None)));
-        for (at, new) in changes {
-            if !path(at).is_some_and(|steps| apply(value, &steps, new)) {
+        // 後ろの番号から消すので、番号は、消す前の配列のもの。
+        let mut removed: Vec<Option<Vec<Step>>> = self.remove.iter().map(|at| path(at)).collect();
+        removed.sort_by(|a, b| b.cmp(a));
+        let set = self.set.iter().map(|(at, new)| (path(at), Some(new)));
+        for (steps, new) in set.chain(removed.into_iter().map(|steps| (steps, None))) {
+            if !steps.is_some_and(|steps| apply(value, &steps, new)) {
                 return false;
             }
         }
@@ -132,21 +149,26 @@ impl Edit {
     }
 }
 
-/// JSONの本文を替える。キーの順は変わる。末尾の改行は残す。
-fn body(bytes: &[u8], change: impl FnOnce(&mut Value) -> bool) -> Option<Vec<u8>> {
-    let mut value: Value = serde_json::from_slice(bytes).ok()?;
+/// JSONの本文を替える。場所がなければ `None`、中身が同じなら `Some(None)`。
+/// 替えた本文は、キーの順が変わる。末尾の改行は残す。
+fn body(bytes: &[u8], change: impl FnOnce(&mut Value) -> bool) -> Option<Option<Vec<u8>>> {
+    let original: Value = serde_json::from_slice(bytes).ok()?;
+    let mut value = original.clone();
     if !change(&mut value) {
         return None;
     }
-    let mut text = value.to_string().into_bytes();
-    if bytes.ends_with(b"\n") {
-        text.push(b'\n');
-    }
-    Some(text)
+    Some((value != original).then(|| {
+        let mut text = value.to_string().into_bytes();
+        if bytes.ends_with(b"\n") {
+            text.push(b'\n');
+        }
+        text
+    }))
 }
 
+/// 替えた返事。空振りなら `None`。
 pub fn reply(stdout: &[u8], edit: &Edit) -> Option<Vec<u8>> {
-    body(stdout, |value| edit.json(value))
+    body(stdout, |value| edit.json(value)).flatten()
 }
 
 /// 返事の `contract` と、`version` 操作なら `data.contract` を替える。
@@ -161,6 +183,12 @@ pub fn version(stdout: &[u8], version: &str, version_op: bool) -> Option<Vec<u8>
         }
         true
     })
+    .flatten()
+}
+
+/// 替えた入力。場所がなければ `None`、中身が同じなら `Some(None)`。
+pub fn input(edit: &Edit, bytes: &[u8]) -> Option<Option<Vec<u8>>> {
+    body(bytes, |value| edit.json(value))
 }
 
 /// `--name 値` と `--name=値` の場所。値が次の語なら、その長さは2。
@@ -190,13 +218,9 @@ pub fn replace_value(args: &mut [OsString], name: &str, value: &str) -> bool {
     true
 }
 
-/// `input` は、呼ぶ側の入力。`--op` に `"new"` を書くと、`new_op` の値になる。
-pub fn call(
-    edit: &CallEdit,
-    args: &[OsString],
-    input: Option<&[u8]>,
-    new_op: &str,
-) -> Option<Called> {
+/// 引数と環境変数を替える（入力は [`input`]）。消すか替える相手がなければ `None`。
+/// `--op` に `"new"` を書くと、`new_op` の値になる。
+pub fn call(edit: &CallEdit, args: &[OsString], new_op: &str) -> Option<Called> {
     let mut args = args.to_vec();
     for (name, value) in &edit.args.set {
         let value = match value.as_str()? {
@@ -213,22 +237,19 @@ pub fn call(
     }
     let mut vars = Vec::new();
     for (name, value) in &edit.env.set {
-        env::var_os(name)?;
-        vars.push((name.clone(), Some(value.as_str()?.to_owned())));
+        let value = value.as_str()?;
+        if env::var_os(name)? != value {
+            vars.push((name.clone(), Some(value.to_owned())));
+        }
     }
     for name in &edit.env.remove {
         env::var_os(name)?;
         vars.push((name.clone(), None));
     }
-    let input = if edit.input.is_empty() {
-        None
-    } else {
-        Some(body(input?, |value| edit.input.json(value))?)
-    };
     Some(Called {
         args,
         env: vars,
-        input,
+        input: None,
     })
 }
 

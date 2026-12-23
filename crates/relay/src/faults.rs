@@ -8,7 +8,8 @@ use std::fs;
 use std::io::ErrorKind;
 
 use contract_check::option;
-use serde::{Deserialize, Serialize};
+use serde::de::{Error, MapAccess, SeqAccess, Visitor};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::config::{PRODUCTS, Setup};
@@ -140,8 +141,11 @@ struct Row {
 struct Count {
     /// 条件に当てはまった呼び出しの数。
     matched: u64,
+    /// 行を選んだ数。空振りでも戻さない。
     used: u64,
-    /// 当てはまったが、替える所がなかった数。`used` には数えない。
+    /// 実際に起きた数。
+    applied: u64,
+    /// 当てはまったが、替える所がなかった数。
     missed: u64,
     /// 使える回数（数か `"all"`）。
     times: Value,
@@ -154,7 +158,9 @@ pub fn claim(setup: &Setup, args: &[String]) -> Result<Option<Fired>, String> {
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(format!("台本を読めない: {e}")),
     };
-    let file: File = serde_json::from_slice(&text).map_err(|e| format!("台本の形が違う: {e}"))?;
+    let shape = |e| format!("台本の形が違う: {e}");
+    serde_json::from_slice::<Unique>(&text).map_err(shape)?;
+    let file: File = serde_json::from_slice(&text).map_err(shape)?;
     let catalogs = catalogs(setup)?;
     let mut names = BTreeSet::new();
     let mut rows = Vec::new();
@@ -284,6 +290,17 @@ fn row(map: Map<String, Value>, catalogs: &BTreeMap<&str, Catalog>) -> Result<Ro
 
 fn check_call(edit: &CallEdit) -> Result<(), String> {
     let CallEdit { args, env, input } = edit;
+    let names = |edit: &Edit| edit.set.keys().chain(&edit.remove).cloned().collect();
+    let (args_named, env_named): (Vec<String>, Vec<String>) = (names(args), names(env));
+    // 環境変数の名前は、大文字と小文字を区別しない。
+    let folded = env_named.iter().map(|n| n.to_ascii_uppercase());
+    if repeats(args_named.clone()) || repeats(folded.collect()) {
+        return Err("同じ名前が二度ある".into());
+    }
+    let moves_input = |n: &String| n == "--input" || n == "--match";
+    if !input.is_empty() && args_named.iter().any(moves_input) {
+        return Err("input を替える行で、--input と --match は変えられない".into());
+    }
     if args.is_empty() && env.is_empty() && input.is_empty() {
         return Err("替える所がない".into());
     }
@@ -300,6 +317,11 @@ fn check_call(edit: &CallEdit) -> Result<(), String> {
         return Err("args と env の値は文字列".into());
     }
     input.check_paths()
+}
+
+fn repeats(mut names: Vec<String>) -> bool {
+    names.sort();
+    names.windows(2).any(|pair| pair[0] == pair[1])
 }
 
 /// 当てはまる行のそれぞれで回数を数え、上から見て、最初に使える行を使う。
@@ -329,12 +351,15 @@ fn count<'a>(
     })
 }
 
-/// 使った回を、空振りに数え直す。
-pub fn missed(setup: &Setup, name: &str) -> Result<(), String> {
+/// 選んだ行が起きたか（`applied`）、空振りしたか（`missed`）を数える。
+pub fn outcome(setup: &Setup, name: &str, applied: bool) -> Result<(), String> {
     update(setup, |state| {
         if let Some(count) = state.get_mut(name) {
-            count.used = count.used.saturating_sub(1);
-            count.missed += 1;
+            if applied {
+                count.applied += 1;
+            } else {
+                count.missed += 1;
+            }
         }
     })
 }
@@ -412,4 +437,61 @@ fn refusal(
             .into_bytes(),
         exit,
     })
+}
+
+/// 同じ鍵が二度ないかだけを、入れ子の中まで見る。`serde_json` は、後の値で黙って上書きする。
+struct Unique;
+
+impl<'de> Deserialize<'de> for Unique {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Unique, D::Error> {
+        deserializer.deserialize_any(Unique)
+    }
+}
+
+impl<'de> Visitor<'de> for Unique {
+    type Value = Unique;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("JSON")
+    }
+
+    fn visit_bool<E>(self, _: bool) -> Result<Unique, E> {
+        Ok(Unique)
+    }
+
+    fn visit_i64<E>(self, _: i64) -> Result<Unique, E> {
+        Ok(Unique)
+    }
+
+    fn visit_u64<E>(self, _: u64) -> Result<Unique, E> {
+        Ok(Unique)
+    }
+
+    fn visit_f64<E>(self, _: f64) -> Result<Unique, E> {
+        Ok(Unique)
+    }
+
+    fn visit_str<E>(self, _: &str) -> Result<Unique, E> {
+        Ok(Unique)
+    }
+
+    fn visit_unit<E>(self) -> Result<Unique, E> {
+        Ok(Unique)
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut items: A) -> Result<Unique, A::Error> {
+        while items.next_element::<Unique>()?.is_some() {}
+        Ok(Unique)
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Unique, A::Error> {
+        let mut keys = BTreeSet::new();
+        while let Some(key) = map.next_key::<String>()? {
+            if !keys.insert(key.clone()) {
+                return Err(A::Error::custom(format!("同じ鍵が二度ある: {key}")));
+            }
+            map.next_value::<Unique>()?;
+        }
+        Ok(Unique)
+    }
 }

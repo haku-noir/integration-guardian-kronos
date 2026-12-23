@@ -40,8 +40,12 @@ fn main() {
 }
 
 fn complain(message: &str) {
+    let _ = io::stderr().write_all(error_line(message).as_bytes());
+}
+
+fn error_line(message: &str) -> String {
     let line = message.split_whitespace().collect::<Vec<_>>().join(" ");
-    let _ = writeln!(io::stderr(), "中継役の誤り: {line}");
+    format!("中継役の誤り: {line}\n")
 }
 
 fn now() -> String {
@@ -97,8 +101,20 @@ fn relay() -> Result<i32, String> {
     }
     let call = record::start(&setup.records, start)?;
     let act = fired.as_ref().map(|f| &f.act);
+    // 選んだ行が起きたか、空振りしたかを数える。
+    let tally = |applied| {
+        if let Some(fired) = &fired
+            && let Err(message) = faults::outcome(&setup, &fired.name, applied)
+        {
+            complain(&message);
+        }
+    };
     let pause = |when| match &fired {
-        Some(fired) => wait(&setup.records, fired, call, when, &masked_args),
+        Some(fired) => wait(&setup.records, fired, call, when, &masked_args).map(|waited| {
+            if waited {
+                tally(true);
+            }
+        }),
         None => Ok(()),
     };
     // 中継役の誤り。起きても、終わりの行は残す。
@@ -110,28 +126,35 @@ fn relay() -> Result<i32, String> {
         Some(Act::StopBefore) => Some(None),
         _ => None,
     };
-    // 先に読み切った標準入力。本物を呼ばないときと、入力を替えるときだけ読む。
-    let needed = match act {
-        Some(Act::RewriteCall(edit)) => !edit.input.is_empty(),
-        _ => instead.is_some(),
-    };
-    let drained = (read_stdin && needed && failed.is_none()).then(drain);
-
+    // 先に読み切った標準入力。入力を替えるときだけ読む。
+    let mut drained = None;
     let mut missed = false;
     let mut called = None;
+    let mut handed = None;
     if let (Some(Act::RewriteCall(edit)), None) = (act, &failed) {
-        let source = match &drained {
-            Some((bytes, _)) => Some(&bytes[..]),
-            None => input.as_deref(),
-        };
-        called = rewrite::call(edit, &raw_args, source, &rewrite::new_op(call));
+        called = rewrite::call(edit, &raw_args, &rewrite::new_op(call)).and_then(|mut changed| {
+            // 引数と環境変数で空振りと分かれば、入力は読まない。
+            if !edit.input.is_empty() {
+                drained = read_stdin.then(drain);
+                let source = drained.as_ref().map(|(bytes, _)| &bytes[..]);
+                changed.input = rewrite::input(&edit.input, source.or(input.as_deref())?)?;
+            }
+            let differs = changed.args != raw_args || !changed.env.is_empty();
+            (differs || changed.input.is_some()).then_some(changed)
+        });
         missed = called.is_none();
+        if missed {
+            tally(false);
+        }
         // `--input <ファイル>` の中身は、替えたものを記録のフォルダに置いて、指し直す。
         if let (Some(fired), Some(changed), false) = (&fired, &mut called, read_stdin)
             && let Some(bytes) = &changed.input
         {
             let name = format!("{}-{call}.json", fired.name);
-            failed = hand_over(&setup.records, &name, bytes, &mut changed.args).err();
+            match hand_over(&setup.records, &name, bytes, &mut changed.args) {
+                Ok(file) => handed = Some(file),
+                Err(message) => failed = Some(message),
+            }
         }
     }
     let empty = Vec::new();
@@ -178,6 +201,7 @@ fn relay() -> Result<i32, String> {
     } else {
         None
     };
+    drop(handed);
     if let Err(message) = contained.release() {
         complain(&message);
     }
@@ -241,17 +265,19 @@ fn relay() -> Result<i32, String> {
         _ => None,
     });
     let edits_reply = matches!(act, Some(Act::Version(_) | Act::RewriteReply(_)));
-    missed |= edits_reply && done.is_some() && replaced.is_none();
-    if let Some(fired) = fired.as_ref().filter(|_| missed)
-        && let Err(message) = faults::missed(&setup, &fired.name)
-    {
-        complain(&message);
+    if edits_reply && done.is_some() && replaced.is_none() {
+        missed = true;
+        tally(false);
     }
 
     // 呼ぶ側に渡すものと、終了コード。
     let mut closed = done.as_ref().is_some_and(|d| d.stdout_closed);
-    let (sent, exit) = if failed.is_some() {
-        (Reply::none(RELAY_ERROR), RELAY_ERROR)
+    let (sent, exit) = if let Some(message) = &failed {
+        // 本物の標準エラーは届いていて、この後に、中継役の誤りの行が出る。
+        let mut sent = Reply::none(RELAY_ERROR);
+        sent.stderr = done.as_ref().map_or_else(Vec::new, |d| d.stderr.clone());
+        sent.stderr.extend(error_line(message).into_bytes());
+        (sent, RELAY_ERROR)
     } else {
         match (instead, &done) {
             (Some(Some(reply)), _) => {
@@ -278,6 +304,17 @@ fn relay() -> Result<i32, String> {
             }
         }
     };
+
+    // 起きた回数。待った分は、待ち終えた時に数えている。
+    let happened = match act {
+        Some(Act::Refuse(_) | Act::StopBefore) => true,
+        Some(Act::DropReply | Act::RewriteCall(_)) => done.is_some() && !missed,
+        Some(Act::Version(_) | Act::RewriteReply(_)) => replaced.is_some(),
+        _ => false,
+    };
+    if happened {
+        tally(true);
+    }
 
     let mut end = json!({
         "event": "end",
@@ -330,22 +367,31 @@ fn drain() -> (Vec<u8>, bool) {
     (bytes, ended)
 }
 
+/// 本物に渡すために置いたファイル。伏せていないので、手放すときに消す。
+struct Handed(PathBuf);
+
+impl Drop for Handed {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
 /// 替えた入力をファイルにして、`--input` をそこに向ける。
 fn hand_over(
     records: &Path,
     name: &str,
     bytes: &[u8],
     args: &mut [OsString],
-) -> Result<(), String> {
+) -> Result<Handed, String> {
     let folder = records.join("inputs");
-    let path = folder.join(name);
+    let file = Handed(folder.join(name));
     fs::create_dir_all(&folder)
-        .and_then(|()| fs::write(&path, bytes))
+        .and_then(|()| fs::write(&file.0, bytes))
         .map_err(|e| format!("替えた入力を書けない: {e}"))?;
-    if !rewrite::replace_value(args, "--input", &path.to_string_lossy()) {
+    if !rewrite::replace_value(args, "--input", &file.0.to_string_lossy()) {
         return Err("替えた入力を渡す `--input` がない".into());
     }
-    Ok(())
+    Ok(file)
 }
 
 fn exchange(
@@ -384,18 +430,18 @@ fn difference(mask: &Mask, called: &Called, raw_args: &[OsString]) -> Value {
     difference
 }
 
-/// 台本の行が、この時に待つことを求めていれば、待つ。
+/// 台本の行が、この時に待つことを求めていれば、待つ。待ったら `true`。
 fn wait(
     records: &Path,
     fired: &Fired,
     call: u64,
     when: When,
     args: &[Value],
-) -> Result<(), String> {
+) -> Result<bool, String> {
     match fired.act {
         Act::Delay(at, ms) if at == when => {
             thread::sleep(Duration::from_millis(ms));
-            Ok(())
+            Ok(true)
         }
         Act::Gate(at, limit) if at == when => {
             let info = json!({
@@ -405,9 +451,9 @@ fn wait(
                 "when": when,
                 "args": args,
             });
-            act::gate(records, &format!("{}-{call}", fired.name), &info, limit)
+            act::gate(records, &format!("{}-{call}", fired.name), &info, limit).map(|()| true)
         }
-        _ => Ok(()),
+        _ => Ok(false),
     }
 }
 
