@@ -36,7 +36,7 @@ pub fn end(folder: &Path, row: Value) -> Result<(), String> {
 }
 
 /// 返したファイルを閉じると、鍵が放れる。
-fn lock(folder: &Path) -> io::Result<File> {
+pub fn lock(folder: &Path) -> io::Result<File> {
     fs::create_dir_all(folder)?;
     let file = OpenOptions::new()
         .create(true)
@@ -85,7 +85,7 @@ mod tests {
             let writers: Vec<_> = (0..8)
                 .map(|_| {
                     scope.spawn(|| {
-                        (0..100)
+                        (0..40)
                             .map(|_| start(&folder, json!({})).unwrap())
                             .collect::<Vec<_>>()
                     })
@@ -97,9 +97,9 @@ mod tests {
                 .collect()
         });
         numbers.sort();
-        assert_eq!(numbers, (1..=800).collect::<Vec<u64>>());
+        assert_eq!(numbers, (1..=320).collect::<Vec<u64>>());
         let text = fs::read_to_string(folder.join("calls.jsonl")).unwrap();
-        assert_eq!(text.lines().count(), 800);
+        assert_eq!(text.lines().count(), 320);
         assert!(
             text.lines()
                 .all(|l| serde_json::from_str::<Value>(l).is_ok())

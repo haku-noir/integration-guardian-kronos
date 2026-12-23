@@ -3,11 +3,13 @@
 
 use std::env;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::path::Path;
 use std::process::{Command, ExitCode, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
+
+use serde_json::json;
 
 fn main() -> io::Result<ExitCode> {
     let args: Vec<String> = env::args().skip(1).collect();
@@ -39,6 +41,42 @@ fn main() -> io::Result<ExitCode> {
             wait_for("go")?;
             writeln!(out, "done")?;
         }
+        // 同じ `--op` は1回だけ受け付ける、変更の操作。受け付けた順を `accepted.log` に残す。
+        "capture" => {
+            let op = args.iter().position(|a| a == "--op");
+            let op = op
+                .and_then(|i| args.get(i + 1))
+                .cloned()
+                .unwrap_or_default();
+            let mut accepted = OpenOptions::new()
+                .create(true)
+                .read(true)
+                .append(true)
+                .open("accepted.log")?;
+            accepted.lock()?;
+            let mut known = String::new();
+            accepted.read_to_string(&mut known)?;
+            if !known.lines().any(|line| line == op) {
+                writeln!(accepted, "{op}")?;
+            }
+            // 受け取ったもの。`--input` は、指す中身を読む。
+            let input = match args.iter().position(|a| a == "--input") {
+                Some(i) if args[i + 1] == "-" => Some(io::read_to_string(io::stdin())?),
+                Some(i) => Some(fs::read_to_string(&args[i + 1])?),
+                None => None,
+            };
+            let seen = json!({
+                "args": args,
+                "for": env::var("KBP_FOR").ok(),
+                "token": env::var("ACZ_TOKEN").ok(),
+                "input": input,
+            });
+            fs::write("seen.json", seen.to_string())?;
+            writeln!(err, "op: {op}")?;
+            writeln!(out, "accepted {op}")?;
+        }
+        // 作業フォルダの `reply.json` を返事にする。
+        "version" | "show" => out.write_all(&fs::read("reply.json")?)?,
         // 指定のファイルを返事にする。
         "reply" => {
             out.write_all(&fs::read(&args[1])?)?;

@@ -20,6 +20,8 @@ pub struct Done {
     pub stderr: Vec<u8>,
     /// 読んだ標準入力と、終わりまで読めたか。引き継いだら `None`。
     pub stdin: Option<(Vec<u8>, bool)>,
+    /// 呼ぶ側が標準出力を閉じた。`stdout` は、そこまでの分。
+    pub stdout_closed: bool,
 }
 
 #[derive(Default)]
@@ -28,6 +30,8 @@ struct Stream {
     /// 本物の出力を読んで待っているなら、待ち始めた時。
     waiting: Option<Instant>,
     ended: bool,
+    /// `to` に書けなくなったので、`from` を閉じた。
+    closed: bool,
 }
 
 type Shared = Arc<Mutex<Stream>>;
@@ -36,29 +40,51 @@ fn hold(stream: &Shared) -> std::sync::MutexGuard<'_, Stream> {
     stream.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// `read_stdin` なら、中継役の標準入力を本物へ流しながら取っておく。違えば、そのまま引き継ぐ。
+/// 本物の標準入力。
+pub enum Input {
+    /// 中継役のものを、そのまま引き継ぐ。
+    Inherit,
+    /// 中継役のものを、本物へ流しながら取っておく。
+    Stream,
+    /// 中継役が用意した中身。
+    Given(Vec<u8>),
+}
+
+/// `env` は、引き継ぐ環境変数から替える分。`None` は、消す。
 pub fn run(
     real: &Path,
     args: &[OsString],
-    read_stdin: bool,
+    env: &[(String, Option<String>)],
+    input: Input,
     (out, err): (impl Write + Send + 'static, impl Write + Send + 'static),
 ) -> Result<Done, String> {
-    let mut child = Command::new(real)
+    let mut command = Command::new(real);
+    for (name, value) in env {
+        match value {
+            Some(value) => command.env(name, value),
+            None => command.env_remove(name),
+        };
+    }
+    let mut child = command
         .args(args)
-        .stdin(if read_stdin {
-            Stdio::piped()
-        } else {
-            Stdio::inherit()
+        .stdin(match input {
+            Input::Inherit => Stdio::inherit(),
+            _ => Stdio::piped(),
         })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("本物を起動できない: {e}"))?;
     // 本物が読むのをやめても、呼ぶ側が書いた分は、記録のために読み続ける。
-    let input = child
-        .stdin
-        .take()
-        .map(|pipe| copy(std::io::stdin(), pipe, true));
+    let input = match (input, child.stdin.take()) {
+        (Input::Stream, Some(pipe)) => Some(copy(std::io::stdin(), pipe, true)),
+        (Input::Given(bytes), Some(mut pipe)) => {
+            // 本物が読まずに終わってもよいので、書けたかは見ない。
+            thread::spawn(move || pipe.write_all(&bytes));
+            None
+        }
+        _ => None,
+    };
     let streams = match (child.stdout.take(), child.stderr.take()) {
         (Some(stdout), Some(stderr)) => [copy(stdout, out, false), copy(stderr, err, false)],
         _ => return Err("本物の出力を受け取れない".into()),
@@ -84,12 +110,14 @@ pub fn run(
         let mut s = hold(&s);
         (std::mem::take(&mut s.bytes), s.ended)
     });
+    let stdout_closed = hold(&streams[0]).closed;
     let [stdout, stderr] = streams.map(|s| std::mem::take(&mut hold(&s).bytes));
     Ok(Done {
         exit: code(status),
         stdout,
         stderr,
         stdin,
+        stdout_closed,
     })
 }
 
@@ -125,6 +153,7 @@ fn copy(
             if failed {
                 to = None;
                 if !keep_reading {
+                    hold(&stream).closed = true;
                     break;
                 }
             }
