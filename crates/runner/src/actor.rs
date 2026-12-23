@@ -93,11 +93,11 @@ impl<'t> Person<'t> {
         Ask::new(self.trial, (product, label, words), who, env.into())
     }
 
-    /// 本文に `mark` がある、KBPの投入の全部。`source` は、送った時の発端。
+    /// 場所にある、KBPの投入の全部。`source` は、送った時の発端。
     ///
     /// 書き出しの形は約束にないので、そこからはIDだけを集め、中身は公開操作で読む。約束の `show`
     /// には発端がないので、`links` で読む。
-    pub fn entries(&self, label: &str, mark: &str, source: &str) -> Step<Entries> {
+    pub fn entries(&self, label: &str, source: &str) -> Step<Entries> {
         let exported = self.export(&format!("{label}（書き出し）"))?;
         let ask = |what: &str, words: &[&str]| {
             let label = format!("{label}（{what}）");
@@ -114,35 +114,32 @@ impl<'t> Person<'t> {
         let extra = listed.iter().filter(|entry| !exported.contains(entry));
         let asked: Vec<&String> = exported.iter().chain(extra).collect();
         // `op` の返事の中の、聞いた参照ごとの項目。50件ずつ聞く。
-        let read = |op: &str, asked: &[&String]| -> Step<Vec<Value>> {
+        let read = |op: &str| -> Step<Vec<Value>> {
             let mut items = Vec::new();
             for (index, part) in asked.chunks(50).enumerate() {
                 let refs = part.iter().map(|entry| entry.as_str());
                 let words: Vec<&str> = [op].into_iter().chain(refs).collect();
                 let call = ask(&format!("{op}{}", index + 1), &words)?;
-                let found = call.whole()?["data"]["items"].clone();
-                let told = list(&found).map(|item| &item["ref"]);
-                if !told.eq(part.iter().copied()) {
-                    return Err(format!("{op} が、聞いた参照のとおりに答えない: {found}"));
-                }
-                items.extend(list(&found).cloned());
+                items.extend(in_order(&call.whole()?["data"]["items"], part)?);
             }
             Ok(items)
         };
-        let mut known = Vec::new();
-        for (entry, item) in asked.iter().zip(read("resolve", &asked)?) {
-            match item["status"].as_str() {
-                Some("ok") if exported.contains(entry) => known.push(*entry),
-                Some("ok") => return Err(format!("書き出しに、一覧の投入がない: {entry}")),
-                Some("not_found") => {}
-                _ => return Err(format!("投入か確かめられない: {item}")),
+        let (mut saved, mut split) = (BTreeMap::new(), BTreeSet::new());
+        let answers = read("resolve")?.into_iter().zip(read("show")?);
+        for (entry, (resolved, shown)) in asked.iter().zip(answers) {
+            let exists = |item: &Value| match item["status"].as_str() {
+                Some("ok") if exported.contains(entry) => Ok(true),
+                Some("ok") => Err(format!("書き出しに、一覧の投入がない: {entry}")),
+                Some("not_found") => Ok(false),
+                _ => Err(format!("投入か確かめられない: {item}")),
+            };
+            let opened = exists(&shown)?;
+            if exists(&resolved)? != opened {
+                split.insert((*entry).clone());
             }
-        }
-        let mut saved = BTreeMap::new();
-        for (entry, item) in known.iter().zip(read("show", &known)?) {
-            let body = item["detail"]["body"].as_str();
-            let body = body.ok_or_else(|| format!("投入の本文を読めない: {item}"))?;
-            if body.contains(mark) {
+            if opened {
+                let body = shown["detail"]["body"].as_str();
+                let body = body.ok_or_else(|| format!("投入の本文を読めない: {shown}"))?;
                 saved.insert((*entry).clone(), (body.to_owned(), source_of(entry)));
             }
         }
@@ -150,6 +147,7 @@ impl<'t> Person<'t> {
             links,
             listed,
             saved,
+            split,
         })
     }
 
@@ -188,8 +186,46 @@ pub struct Entries {
     pub links: Call,
     /// 一覧に出た投入の参照。
     pub listed: BTreeSet<String>,
-    /// 参照ごとの、本文と発端。発端がなければ `null`。
+    /// `show` で開けた投入の、本文と発端。発端がなければ `null`。
     pub saved: BTreeMap<String, (String, Value)>,
+    /// `resolve` と `show` で、あるかないかの答えが違う参照。
+    pub split: BTreeSet<String>,
+}
+
+/// 聞いた参照の順に並べた項目。返事の順番は、約束で決まっていない。
+fn in_order(items: &Value, asked: &[&String]) -> Step<Vec<Value>> {
+    let told: BTreeMap<&str, &Value> = list(items)
+        .filter_map(|item| Some((item["ref"].as_str()?, item)))
+        .collect();
+    let found: Option<Vec<Value>> = asked
+        .iter()
+        .map(|entry| told.get(entry.as_str()).map(|item| (*item).clone()))
+        .collect();
+    // 余りと重なりは、数で分かる。
+    let same = list(items).count() == asked.len();
+    found
+        .filter(|_| same)
+        .ok_or_else(|| format!("聞いた参照のとおりに答えない: {items}"))
+}
+
+#[test]
+fn items_are_matched_by_reference() {
+    let (a, b) = ("a".to_owned(), "b".to_owned());
+    let asked = [&a, &b];
+    let (one, two) = (json!({"ref": "a"}), json!({"ref": "b", "n": 1}));
+    let expected = vec![one.clone(), two.clone()];
+    assert_eq!(in_order(&json!([two, one]), &asked), Ok(expected));
+    // 欠け、余り、重なり、別の参照。
+    for wrong in [
+        json!([one]),
+        json!([one, two, {"ref": "c"}]),
+        json!([one, two, two]),
+        json!([one, one]),
+        json!([one, {"ref": "c"}]),
+        json!([one, two, {}]),
+    ] {
+        assert!(in_order(&wrong, &asked).is_err(), "{wrong}");
+    }
 }
 
 /// 毎回変わる参照を、名前に替えた集まり。名前のないものは、参照のまま残す。

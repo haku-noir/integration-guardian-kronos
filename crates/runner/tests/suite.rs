@@ -294,7 +294,9 @@ fn subtle_faults_do_not_pass() {
         ("orphan", Fail, "送り直しの後の投入"),
         ("body", Fail, "1回目の投入の中身が変わらない"),
         ("lost", Fail, "送り直しの後の投入"),
-        // 正しい製品。本文を `\uXXXX` で書き、決めた呼び出しの回数、文の中のID、場所が変わる。
+        ("unindexed", Fail, "resolve と show の答えの違い"),
+        ("bad_b", Fail, "送り直しの投入の中身"),
+        // 正しい製品。本文を `\uXXXX` で書き、逆の順に答え、決めた呼び出しの回数、文の中のID、場所が変わる。
         ("good", Outcome::Pass, ""),
         ("wrongref", Fail, "1回目の投入の中身"),
         ("busy", Fail, "送り直しが成功した"),
@@ -312,7 +314,7 @@ fn subtle_faults_do_not_pass() {
                 let products = [("kbp", json!({"probe": probe})), ("wmh", json!({}))];
                 let settings = folder.settings(&products, "");
                 // `prep` から後は、数え方と関わらない。
-                let made = if index < 7 { capture_reply_lost } else { short };
+                let made = if index < 9 { capture_reply_lost } else { short };
                 let mut scenario = made();
                 scenario.plan.uses.push("wmh");
                 if probe == "good" {

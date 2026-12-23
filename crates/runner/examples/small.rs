@@ -73,7 +73,7 @@ fn main() {
         "capture" => capture(&args, &mode),
         "links" => links(&args[1], &mode),
         "export" => export(&args, probe),
-        "resolve" | "show" => items(&args[1..]),
+        "resolve" | "show" => items(&args[1..], probe, op == "resolve"),
         _ => exit(2),
     };
     let mut reply = json!({
@@ -201,9 +201,11 @@ fn export(args: &[String], probe: &str) -> Value {
 }
 
 /// `resolve` と `show`。知らない参照は `not_found`。
-fn items(args: &[String]) -> Value {
+fn items(args: &[String], probe: &str, resolving: bool) -> Value {
     let asked = args.iter().take_while(|arg| !arg.starts_with("--"));
-    let saved = saved();
+    let mut saved = saved();
+    // 発端の欠けた投入を、`show` では開けるのに、`resolve` では「ない」と答える。
+    saved.retain(|entry| !(resolving && probe == "unindexed" && entry["source"].is_null()));
     let item = |asked: &String| {
         let Some(entry) = saved.iter().find(|entry| entry["ref"] == **asked) else {
             return json!({"ref": asked, "status": "not_found"});
@@ -220,7 +222,12 @@ fn items(args: &[String]) -> Value {
             },
         })
     };
-    json!({"items": asked.map(item).collect::<Vec<_>>()})
+    let mut items: Vec<Value> = asked.map(item).collect();
+    // 返す順番は、約束で決まっていない。
+    if probe == "good" {
+        items.reverse();
+    }
+    json!({ "items": items })
 }
 
 fn new_ref() -> Value {
@@ -255,11 +262,15 @@ fn capture(args: &[String], mode: &Value) -> Value {
     let lock = File::create(root().join("small.lock")).unwrap();
     lock.lock().unwrap();
     let known = saved().into_iter().find(|entry| entry["op"] == op);
-    if mode["probe"] == "orphan"
-        && let Some(entry) = &known
-    {
-        // 返事は初めと同じだが、2件目を残す。
-        save_orphan(entry);
+    // 返事は初めと同じだが、2件目を残す。`orphan` は、その本文も壊す。
+    match (mode["probe"].as_str(), &known) {
+        (Some("unindexed"), Some(entry)) => save_orphan(entry),
+        (Some("orphan"), Some(entry)) => {
+            let mut broken = entry.clone();
+            broken["body"] = json!("壊れた本文");
+            save_orphan(&broken);
+        }
+        _ => {}
     }
     // 送り直しで本文を書き換えるか、別の操作IDの投入で、初めの投入の参照を替える。
     let mut all = saved();
@@ -273,8 +284,12 @@ fn capture(args: &[String], mode: &Value) -> Value {
     fs::write(root().join("small.jsonl"), lines(&all)).unwrap();
     let entry = known.filter(|_| mode["again"] != true).unwrap_or_else(|| {
         let id = runner::ulid::new();
-        let entry = json!({"ref": format!("kbp:entry/{id}"), "op": op,
-                           "body": input["body"], "source": source()});
+        let mut entry = json!({"ref": format!("kbp:entry/{id}"), "op": op,
+                               "body": input["body"], "source": source()});
+        // 別の操作IDで増えた投入だけ、本文が違う。
+        if mode["probe"] == "bad_b" && !all.is_empty() {
+            entry["body"] = json!(format!("{} 改変", input["body"]));
+        }
         save(&entry);
         if mode["probe"] == "double" {
             save_orphan(&entry);

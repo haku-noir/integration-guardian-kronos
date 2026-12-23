@@ -77,7 +77,7 @@ impl<'t> Trial<'t> {
         self.order
     }
 
-    /// 新しいID。操作IDや、本文に入れる目印に使う。毎回変わっても、違いとみなさない。
+    /// 新しいID。操作IDなどに使う。毎回変わっても、違いとみなさない。
     pub fn id(&self) -> String {
         let id = ulid::new();
         self.learn(&id);

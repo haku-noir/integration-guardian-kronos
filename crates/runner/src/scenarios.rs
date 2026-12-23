@@ -32,7 +32,9 @@ pub fn capture_reply_lost() -> Scenario {
         "最初と同じ返事",
         "送り直しの後の投入",
         "1回目の投入の中身が変わらない",
+        "送り直しの投入の中身",
         "送り直しの後の一覧",
+        "resolve と show の答えの違い",
     ])
     .unguarded(
         Unguarded::new("送り直しの操作IDを新しくする")
@@ -48,8 +50,8 @@ pub fn capture_reply_lost() -> Scenario {
     )
     .steps(|t| {
         let (agent, person) = (t.agent("claude", LEAD)?, t.person(PERSON));
-        let (op, mark, source) = (t.id(), t.id(), agent.source());
-        let body = format!("架空の気づき {mark}");
+        let (op, source) = (t.id(), agent.source());
+        let body = "架空の気づき";
         let send = |label| {
             let ask = agent.ask("kbp", label, &["capture"]).op(&op);
             ask.input(json!({ "body": body })).run()
@@ -63,27 +65,36 @@ pub fn capture_reply_lost() -> Scenario {
         // 返事は届かない。製品が出した返事を、中継役の記録から読む。
         let first = send("1回目")?.real_reply()?;
         let a = made(&first);
-        let before = person.entries("1回目の後", &mark, &source)?;
+        let before = person.entries("1回目の後", &source)?;
         let names = named(before.saved.keys(), &[("A", &a)]);
         t.check("1回目の後の投入", &before.links, names, json!(["A"]));
         let kept = content(&before, &a);
-        let sent = kept == Some((body.clone(), json!(source)));
-        t.check("1回目の投入の中身", &before.links, sent, true);
+        let sent = Some((body.to_owned(), json!(source)));
+        t.check("1回目の投入の中身", &before.links, kept == sent, true);
 
         let again = send("送り直し")?;
         let reply = again.reply()?;
         t.check("送り直しが成功した", &again, reply["ok"].clone(), true);
         t.check("最初と同じ返事", &again, reply == first, true);
 
-        let after = person.entries("送り直しの後", &mark, &source)?;
+        let after = person.entries("送り直しの後", &source)?;
         let b = made(&reply);
         let names = [("A", &a), ("B", &b)];
         let saved = named(after.saved.keys(), &names);
         t.check("送り直しの後の投入", &after.links, saved, json!(["A"]));
         let same = content(&after, &a) == kept;
         t.check("1回目の投入の中身が変わらない", &after.links, same, true);
+        let same = content(&after, &b) == sent;
+        t.check("送り直しの投入の中身", &after.links, same, true);
         let listed = named(&after.listed, &names);
         t.check("送り直しの後の一覧", &after.links, listed, json!(["A"]));
+        let split = named(before.split.iter().chain(&after.split), &names);
+        t.check(
+            "resolve と show の答えの違い",
+            &after.links,
+            split,
+            json!([]),
+        );
         Ok(())
     })
 }
