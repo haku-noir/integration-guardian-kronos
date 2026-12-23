@@ -7,8 +7,11 @@ mod common;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::sync::Mutex;
+use std::thread;
 
 use common::*;
+use runner::plan::{Allowed, Varies};
 use runner::report::Report;
 use runner::scenario::Scenario;
 use runner::scenarios::capture_reply_lost;
@@ -102,7 +105,7 @@ fn the_example_passes_as_a_stand_in() {
     assert_eq!(body["igk"]["commit"].as_str().unwrap().len(), 40);
     assert!(body["igk"]["changed"].is_boolean());
     let flows = body["scenarios"][0]["flows"].as_array().unwrap();
-    let counts: Vec<&Value> = flows.iter().map(|f| &f["checks"][1]["observed"]).collect();
+    let counts: Vec<&Value> = flows.iter().map(|f| &f["checks"][4]["observed"]).collect();
     assert_eq!(counts, [1, 1, 2, 2]);
     // 通った場所は消す。
     assert_eq!(fs::read_dir(folder.0.join("places")).unwrap().count(), 0);
@@ -137,7 +140,7 @@ fn a_failure_shows_what_differed_and_leaks_nothing() {
     let table = String::from_utf8(output.stdout).unwrap();
     assert_eq!(output.status.code(), Some(1), "{table}");
     // 何が違い、どの呼び出しで、どこに残したか。
-    let what = "守りあり: 確かめ「残った投入の数」（呼び出し3）: 期待は 1、実際は 2";
+    let what = "守りあり: 確かめ「一覧にある投入の数」（呼び出し5「一覧」）: 期待は 1、実際は 2";
     assert!(table.contains(what), "{table}");
     let id = "S7-capture-reply-with-1-2`";
     let shown = |line: &str| line.contains("守りあり") && line.ends_with(id);
@@ -201,37 +204,101 @@ fn a_script_that_never_happens_is_invalid() {
 
 #[test]
 fn bad_products_fail_even_when_the_checks_hold() {
-    // 約束にない形で返す。確かめは値を読めないが、違反の方を先に見る。
-    let folder = Folder::new("shape");
-    says(
-        &after(&folder, json!({"break": "links"}), |_| {}),
-        Fail,
-        "製品の違反（呼び出し3、kbp links、shape）",
-    );
+    let count = Folder::new("count");
+    let shape = "製品の違反（呼び出し5「一覧」、kbp links、shape）";
+    let cases = [
+        // 約束にない形で返す。確かめは値を読めないが、違反の方を先に見る。
+        ("shape", json!({"break": "links"}), Fail, shape),
+        (
+            "leftover",
+            json!({"leave": "links"}),
+            Fail,
+            "残ったプロセス: 「一覧」（呼び出し5）",
+        ),
+        // 確かめはすべて通るが、流すたびに返事が違う。
+        (
+            "unstable",
+            json!({"count": count.0.join("n")}),
+            Fail,
+            "毎回同じ結果にならない",
+        ),
+        // 一覧に続きがあれば、二重の投入が隠れるので、数えない。
+        ("more", json!({"more": true}), Invalid, "全部を示していない"),
+    ];
+    thread::scope(|scope| {
+        for (name, mode, outcome, why) in cases {
+            scope.spawn(move || {
+                let folder = Folder::new(name);
+                says(&after(&folder, mode, |_| {}), outcome, why);
+            });
+        }
+    });
+}
 
-    let folder = Folder::new("leftover");
+/// 初めの1件を許しても、送り直しで出た同じ種類の違反は許さない。
+#[test]
+fn an_allowed_violation_does_not_cover_another_call() {
+    let folder = Folder::new("allowed");
+    let report = after(&folder, json!({"break": "capture"}), |scenario| {
+        scenario.plan.allows.push(Allowed {
+            at: "1回目",
+            count: 1,
+            product: "kbp",
+            op: "capture",
+            kind: "shape",
+            reason: "前の版の形",
+        });
+    });
     says(
-        &after(&folder, json!({"leave": "links"}), |_| {}),
+        &report,
         Fail,
-        "残ったプロセス: 「数える」（呼び出し3）",
+        "製品の違反（呼び出し3「送り直し」、kbp capture、shape）",
     );
+}
 
-    // 確かめはすべて通るが、流すたびに返事が違う。
-    let folder = Folder::new("unstable");
-    let count = folder.0.join("count");
-    says(
-        &after(&folder, json!({"count": count}), |_| {}),
-        Fail,
-        "毎回同じ結果にならない",
-    );
-
-    // 一覧に続きがあれば、二重の投入が隠れるので、数えない。
-    let folder = Folder::new("more");
-    says(
-        &after(&folder, json!({"more": true}), |_| {}),
-        Invalid,
-        "全部を示していない",
-    );
+/// 確かめがすべて期待どおりに見えて、実は悪い製品。同じ動きの製品は、合格のままにする。
+#[test]
+fn subtle_faults_do_not_pass() {
+    let cases = [
+        ("orphan", Fail, "送り直しの後に残った投入の数"),
+        ("wrongref", Fail, "返事の参照が一覧にある"),
+        ("busy", Fail, "送り直しが成功した"),
+        ("prep", Invalid, "守りを外す前から"),
+        ("ai", Fail, "毎回同じ結果にならない"),
+        ("nested", Fail, "毎回同じ結果にならない"),
+        ("titlejson", Fail, "毎回同じ結果にならない"),
+        ("time", Fail, "毎回同じ結果にならない"),
+        ("varies", Outcome::Pass, ""),
+        ("moving", Outcome::Pass, ""),
+    ];
+    let wrong: Mutex<Vec<String>> = Mutex::default();
+    thread::scope(|scope| {
+        for (probe, outcome, why) in cases {
+            let wrong = &wrong;
+            scope.spawn(move || {
+                let folder = Folder::new(probe);
+                let products = [("kbp", json!({"probe": probe})), ("wmh", json!({}))];
+                let settings = folder.settings(&products, "");
+                let mut scenario = capture_reply_lost();
+                scenario.plan.uses.push("wmh");
+                if probe == "varies" {
+                    scenario.plan.varies.push(Varies {
+                        product: "wmh",
+                        op: "version",
+                        reason: "定期の問い合わせ",
+                    });
+                }
+                let report = suite::run(&settings, &[scenario], 2);
+                let reasons = &report.body["scenarios"][0]["reasons"];
+                if report.outcome != outcome || !reasons.to_string().contains(why) {
+                    let mut wrong = wrong.lock().unwrap();
+                    wrong.push(format!("{probe}: {:?} {reasons:#}", report.outcome));
+                }
+            });
+        }
+    });
+    let wrong = wrong.into_inner().unwrap();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 #[test]
@@ -269,6 +336,13 @@ fn nothing_run_is_not_a_pass() {
     let settings = folder.settings(&[("wmh", json!({}))], "");
     let report = suite::run(&settings, &[capture_reply_lost()], 4);
     assert_eq!(report.outcome, Invalid);
+    // 試験用の製品を、本物として指定した。
+    let folder = Folder::new("mistaken");
+    let mut settings = folder.settings(&[("kbp", json!({}))], "");
+    settings.products.get_mut("kbp").unwrap().stand_in = false;
+    let report = suite::run(&settings, &[capture_reply_lost()], 1);
+    assert_eq!(report.outcome, Invalid);
+    assert!(report.body["reasons"].to_string().contains("試験用の製品"));
     // 版を尋ねただけで違反があれば、シナリオを流さない。
     let folder = Folder::new("version");
     let report = after(&folder, json!({"break": "version"}), |_| {});

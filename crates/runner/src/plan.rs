@@ -19,8 +19,14 @@ impl Fault {
     }
 }
 
-/// 出ると分かっている製品の違反。
+/// 製品が自分から行った呼び出しを指すときの名前。
+pub const BY_PRODUCT: &str = "製品からの呼び出し";
+
+/// 出ると分かっている製品の違反。ちょうどこの件数だけを許す。
 pub struct Allowed {
+    /// 出る呼び出しの名前か、[`BY_PRODUCT`]。
+    pub at: &'static str,
+    pub count: usize,
     pub product: &'static str,
     pub op: &'static str,
     /// 中継役の記録の `kind`。
@@ -135,6 +141,10 @@ impl Plan {
         wrong(
             falls.iter().any(|(name, _)| !self.checks.contains(name)),
             "落ちるはずの確かめが、確かめることの中にない",
+        );
+        wrong(
+            self.allows.iter().any(|a| a.count == 0),
+            "許す違反の件数が0",
         );
         let reasons = self.allows.iter().map(|a| a.reason);
         wrong(

@@ -1,60 +1,89 @@
 //! 2回流した結果を比べる前に、毎回変わるものをそろえる。
 //!
-//! そろえるのは、ID、時刻、場所のフォルダだけ。件数、版、状態は、そのまま比べる。
+//! そろえるのは、ID、時刻、場所のフォルダと、進行役が確かめた値（[`Leveler::learn`]）だけ。
+//! 文の中の日時や、JSONに見える文、件数、版、状態は、そのまま比べる。
 
-use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
-use regex::{Captures, Regex};
+use regex::{NoExpand, Regex};
 use serde_json::Value;
 
-static MOVING: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(concat!(
-        r"\b(?P<id>[0-7][0-9A-HJKMNP-TV-Z]{25})\b",
-        r"|\b\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z",
-    ))
-    .expect("決まった正規表現")
+/// 値の全体が、IDか参照のもの。
+static ID: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^(?:[a-z]+:[a-z_]+/)?([0-7][0-9A-HJKMNP-TV-Z]{25})(?:@\d+)?(?:#.*)?$")
+        .expect("決まった正規表現")
+});
+/// 値の全体が、時刻のもの。
+static TIME: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$").expect("決まった正規表現")
 });
 
 /// 1回の流れに、1つ使う。同じIDは同じ番号になるので、取り違えは残る。
+#[derive(Clone)]
 pub struct Leveler {
-    place: Vec<String>,
-    ids: BTreeMap<String, usize>,
+    place: Option<Regex>,
+    /// 毎回変わってよいと、進行役が知っている値。
+    moving: Vec<String>,
+    /// 値として出たIDと、出てきた `moving`。番号は、初めて出た順。文の中では、ここにあるもの
+    /// だけをそろえる。
+    ids: Vec<String>,
 }
 
 impl Leveler {
     pub fn new(place: &str) -> Leveler {
-        let place = vec![place.to_owned(), place.replace('\\', "/")];
+        // 区切りは、`/` と `\` が混ざることがある。
+        let parts: Vec<String> = place.split(['/', '\\']).map(regex::escape).collect();
+        let place = (!place.is_empty()).then(|| Regex::new(&parts.join(r"[\\/]+")));
         Leveler {
-            place: place.into_iter().filter(|p| !p.is_empty()).collect(),
-            ids: BTreeMap::new(),
+            place: place.and_then(Result::ok),
+            moving: Vec::new(),
+            ids: Vec::new(),
         }
     }
 
-    pub fn text(&mut self, text: &str) -> String {
-        let mut text = text.to_owned();
-        for place in &self.place {
-            text = text.replace(place, "<場所>");
-        }
-        let ids = &mut self.ids;
-        let level = |found: &Captures| match found.name("id") {
-            Some(id) => {
-                let next = ids.len() + 1;
-                let number = ids.entry(id.as_str().to_owned()).or_insert(next);
-                format!("<ID{number}>")
-            }
-            None => "<時刻>".to_owned(),
-        };
-        MOVING.replace_all(&text, level).into_owned()
+    pub fn learn(&mut self, value: &str) {
+        self.moving.push(value.to_owned());
     }
 
-    pub fn value(&mut self, value: &Value) -> Value {
+    /// 値として出たIDを覚える。そろえる前に、比べるもの全部に使う。
+    pub fn find(&mut self, value: &Value) {
         match value {
-            // 返事は、JSONの文字列として記録に入っている。
-            Value::String(text) => match serde_json::from_str::<Value>(text) {
-                Ok(inner @ (Value::Object(_) | Value::Array(_))) => self.value(&inner),
-                _ => Value::String(self.text(text)),
-            },
+            Value::String(text) => {
+                let id = ID.captures(text).and_then(|found| found.get(1));
+                let moving = self.moving.iter().filter(|value| text.contains(*value));
+                for value in id
+                    .map(|id| id.as_str())
+                    .into_iter()
+                    .chain(moving.map(String::as_str))
+                {
+                    if !self.ids.iter().any(|known| known == value) {
+                        self.ids.push(value.to_owned());
+                    }
+                }
+            }
+            Value::Array(items) => items.iter().for_each(|item| self.find(item)),
+            Value::Object(map) => map.values().for_each(|item| self.find(item)),
+            _ => {}
+        }
+    }
+
+    pub fn text(&self, text: &str) -> String {
+        if TIME.is_match(text) {
+            return "<時刻>".to_owned();
+        }
+        let mut text = match &self.place {
+            Some(place) => place.replace_all(text, NoExpand("<場所>")).into_owned(),
+            None => text.to_owned(),
+        };
+        for (index, id) in self.ids.iter().enumerate() {
+            text = text.replace(id, &format!("<ID{}>", index + 1));
+        }
+        text
+    }
+
+    pub fn value(&self, value: &Value) -> Value {
+        match value {
+            Value::String(text) => Value::String(self.text(text)),
             Value::Array(items) => items.iter().map(|item| self.value(item)).collect(),
             Value::Object(map) => map
                 .iter()
@@ -62,6 +91,15 @@ impl Leveler {
                 .collect(),
             other => other.clone(),
         }
+    }
+}
+
+/// 記録では文字列になっている、返事と入力を読み解く。JSONでなければ、そのまま。
+pub fn decoded(value: &Value) -> Value {
+    let parsed = value.as_str().map(serde_json::from_str::<Value>);
+    match parsed {
+        Some(Ok(inner)) => inner,
+        _ => value.clone(),
     }
 }
 
@@ -93,20 +131,25 @@ mod tests {
     const B: &str = "01QAP8QZ005JY9NP39HYAA8SAH";
 
     fn level(value: &Value) -> Value {
-        Leveler::new(r"C:\t\one").value(value)
+        let mut leveler = Leveler::new(r"C:\t\one");
+        leveler.find(value);
+        leveler.value(value)
     }
 
     #[test]
     fn only_ids_times_and_the_place_are_leveled() {
         let row = json!({
-            "stdout": format!(r#"{{"ref":"kbp:entry/{A}@2","op":"{B}","rev":17,"at":"2030-04-01T10:34:00.000Z"}}"#),
-            "args": [r"C:\t\one\turn\a.json", "C:/t/one/turn/a.json", A],
+            "a": {"ref": format!("kbp:entry/{A}@2"), "rev": 17, "at": "2030-04-01T10:34:00.000Z"},
+            "paths": [r"C:\t\one\turn\a.json", "C:/t/one/turn", r"C:/t\one", format!("投入{A}です")],
+            // 毎回変わってよいと分からないもの。
+            "text": ["[1, 2]", "期限 2030-04-01T10:34:00.000Z", format!("投入{B}です")],
         });
         assert_eq!(
             level(&row),
             json!({
-                "args": [r"<場所>\turn\a.json", "<場所>/turn/a.json", "<ID1>"],
-                "stdout": {"at": "<時刻>", "op": "<ID2>", "ref": "kbp:entry/<ID1>@2", "rev": 17},
+                "a": {"ref": "kbp:entry/<ID1>@2", "rev": 17, "at": "<時刻>"},
+                "paths": [r"<場所>\turn\a.json", "<場所>/turn", "<場所>", "投入<ID1>です"],
+                "text": ["[1, 2]", "期限 2030-04-01T10:34:00.000Z", format!("投入{B}です")],
             })
         );
     }

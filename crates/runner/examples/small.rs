@@ -13,6 +13,7 @@
 //! | `more` | 真なら、`links` に続きがあると返す |
 //! | `count` | 呼ばれた回数を数えるファイル。`links` の題に回数を入れる |
 //! | `call` | 投入の前に呼ぶ、ほかの製品と引数 |
+//! | `probe` | 間違って合格になりやすい、込み入った悪さ（`probe` を見る所に、1つずつ説明がある） |
 
 use std::env;
 use std::fs::{self, File, OpenOptions};
@@ -23,6 +24,7 @@ use std::thread;
 use std::time::Duration;
 
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
@@ -36,6 +38,27 @@ fn main() {
     if mode["leave"] == op {
         child();
     }
+    let probe = mode["probe"].as_str().unwrap_or_default();
+    // 場所の名前は `<シナリオ>-<with か without>-<順番>-<何回目>`。
+    let place = root().to_string_lossy().into_owned();
+    let (second, without) = (place.contains("-1-2"), place.contains("-without-"));
+    if op == "capture" && saved().is_empty() {
+        match probe {
+            // 守りを外した流れだけ、初めの投入の中で、ほかの製品を呼ぶ。
+            "prep" if without => inner("main"),
+            // 2回目だけ、余分に呼ぶ。
+            "varies" if second => inner("main"),
+            // 2回目だけ、違う領域を尋ねる。
+            "nested" => inner(if second { "other" } else { "main" }),
+            _ => {}
+        }
+    }
+    // 2回目だけ、会話の値を厳しくする。
+    if op == "capture" && second && probe == "ai" {
+        let path = env::var("KBP_AI").unwrap();
+        let mut file = OpenOptions::new().append(true).open(&path[1..]).unwrap();
+        writeln!(file, r#"{{"ai":{{"all":"deny","except":{{}}}}}}"#).unwrap();
+    }
     let data = match op {
         "exit" => exit(args[1].parse().unwrap()),
         "serve" => {
@@ -44,10 +67,13 @@ fn main() {
             sleep()
         }
         "version" => {
-            json!({"product": "0.0.1", "contract": mode["contract"], "schema": 1})
+            json!({"product": "0.0.1", "contract": mode["contract"], "schema": 1,
+                   // 本物と取り違えて使われないための印。
+                   "test_product": true})
         }
         "capture" => capture(&args, &mode),
         "links" => links(&args[1], &mode),
+        "export" => export(&args),
         _ => exit(2),
     };
     let mut reply = json!({
@@ -65,7 +91,48 @@ fn main() {
     if mode["break"] == op {
         reply["data"] = json!({});
     }
+    // 2件目を保存した後に、断る。
+    if op == "capture" && probe == "busy" && saved().len() == 2 {
+        reply = json!({"contract": mode["contract"], "ok": false, "space": reply["space"],
+                       "op": reply["op"], "error": {"code": "busy", "message": "混雑",
+                       "rule": null, "refs": [], "missing": [], "next": []}});
+        println!("{reply}");
+        exit(3);
+    }
+    let mut more = Vec::new();
+    let items = reply.pointer_mut("/data/results/0/items");
+    for item in items.and_then(Value::as_array_mut).into_iter().flatten() {
+        let day = if second { 2 } else { 1 };
+        let id = item["ref"].as_str().unwrap()["kbp:entry/".len()..].to_owned();
+        let title = match probe {
+            // 一覧が、ない参照を示す。
+            "wrongref" => {
+                item["ref"] = json!(format!("kbp:entry/{}", runner::ulid::new()));
+                continue;
+            }
+            // 2回目だけ、題の空白か期限が違う。
+            "titlejson" => if second { "[1, 2]" } else { "[1,2]" }.to_owned(),
+            "time" => format!("期限 2030-01-0{day}T00:00:00.000Z"),
+            // 毎回変わってよいもの：IDを挟んだ題と、作業フォルダ。
+            "moving" => {
+                let folder = env::current_dir().unwrap();
+                more.push(json!({"code": "x", "message": folder, "ref": item["ref"]}));
+                format!("投入{id}です")
+            }
+            _ => continue,
+        };
+        item["title"] = json!(title);
+    }
+    if !more.is_empty() {
+        reply["warnings"] = json!(more);
+    }
     println!("{reply}");
+}
+
+fn inner(space: &str) {
+    let mut command = Command::new("wmh");
+    command.args(["version", "--space", space, "--json"]);
+    assert!(command.output().unwrap().status.success());
 }
 
 fn sleep() -> ! {
@@ -108,6 +175,26 @@ fn saved() -> Vec<Value> {
         .collect()
 }
 
+fn save(entry: &Value) {
+    let mut options = OpenOptions::new();
+    let file = options.create(true).append(true);
+    let mut file = file.open(root().join("small.jsonl")).unwrap();
+    writeln!(file, "{entry}").unwrap();
+}
+
+/// 保存したもの全部を、書き出す。
+fn export(args: &[String]) -> Value {
+    eprintln!("op: {}", option(args, "--op").unwrap());
+    let input = fs::read_to_string(option(args, "--input").unwrap()).unwrap();
+    let to = serde_json::from_str::<Value>(&input).unwrap()["to"].clone();
+    let text: String = saved().iter().map(|entry| format!("{entry}\n")).collect();
+    fs::write(to.as_str().unwrap(), &text).unwrap();
+    let sum = Sha256::digest(&text);
+    let sum: String = sum.iter().map(|byte| format!("{byte:02x}")).collect();
+    json!({"place": to, "at": "2030-04-01T10:40:00.000Z", "schema": 1,
+           "objects": saved().len(), "bytes": text.len(), "sha256": sum})
+}
+
 fn capture(args: &[String], mode: &Value) -> Value {
     if let Some(call) = mode["call"].as_array() {
         let words: Vec<&str> = call.iter().filter_map(Value::as_str).collect();
@@ -124,14 +211,20 @@ fn capture(args: &[String], mode: &Value) -> Value {
     let lock = File::create(root().join("small.lock")).unwrap();
     lock.lock().unwrap();
     let known = saved().into_iter().find(|entry| entry["op"] == op);
+    if mode["probe"] == "orphan"
+        && let Some(entry) = &known
+    {
+        // 返事は初めと同じだが、発端の欠けた2件目を残す。
+        let mut extra = entry.clone();
+        extra["ref"] = json!(format!("kbp:entry/{}", runner::ulid::new()));
+        extra["source"] = Value::Null;
+        save(&extra);
+    }
     let entry = known.filter(|_| mode["again"] != true).unwrap_or_else(|| {
         let id = runner::ulid::new();
         let entry = json!({"ref": format!("kbp:entry/{id}"), "op": op,
                            "body": input["body"], "source": source()});
-        let mut options = OpenOptions::new();
-        let file = options.create(true).append(true);
-        let mut file = file.open(root().join("small.jsonl")).unwrap();
-        writeln!(file, "{entry}").unwrap();
+        save(&entry);
         entry
     });
     json!({"items": [{"ref": entry["ref"], "state": "unhandled", "version": null, "rev": 1,

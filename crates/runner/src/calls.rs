@@ -7,8 +7,8 @@ use std::path::Path;
 
 use serde_json::{Map, Value, json};
 
-use crate::plan::Plan;
-use crate::same::Leveler;
+use crate::plan::{BY_PRODUCT, Plan, Varies};
+use crate::same::{Leveler, decoded};
 use crate::verdict::Violation;
 
 /// 代役の誤りの終了コードと、標準エラーの始まり。
@@ -23,6 +23,8 @@ pub struct Left {
     pub counts: Map<String, Value>,
     /// `relay-errors.jsonl` の行。
     pub errors: Vec<Value>,
+    /// 読めなかったもの。
+    pub broken: Vec<String>,
 }
 
 /// 進行役がしたこと。
@@ -34,42 +36,58 @@ pub struct Did {
     pub killed: BTreeSet<u64>,
 }
 
+impl Did {
+    fn label(&self, call: u64) -> &str {
+        self.labels.get(&call).map_or(BY_PRODUCT, |label| label)
+    }
+}
+
 /// 流れの途中で読む、記録の行。今書いている途中の行は、除く。
 pub fn rows(records: &Path) -> Result<Vec<Value>, String> {
-    let text = read(&records.join("calls.jsonl"))?.unwrap_or_default();
-    parse(text.rfind('\n').map_or("", |end| &text[..end]))
+    let text = read(&records.join("calls.jsonl"))?;
+    let ended = text.iter().rposition(|&b| b == b'\n').unwrap_or(0);
+    let mut broken = Vec::new();
+    let rows = parse(&text[..ended], &mut broken);
+    broken.pop().map_or(Ok(rows), Err)
 }
 
-fn parse(text: &str) -> Result<Vec<Value>, String> {
-    let parsed = text.lines().map(serde_json::from_str);
+/// 読めない行は `broken` に残し、読めた行だけを返す。
+fn parse(text: &[u8], broken: &mut Vec<String>) -> Vec<Value> {
+    let lines = text.split(|&b| b == b'\n').filter(|line| !line.is_empty());
+    let parsed = lines.map(serde_json::from_slice);
+    let mut failed = |e| broken.push(format!("中継役の記録に、読めない行がある: {e}"));
     parsed
-        .collect::<Result<_, _>>()
-        .map_err(|e| format!("中継役の記録に、読めない行がある: {e}"))
+        .filter_map(|row: Result<Value, _>| row.map_err(&mut failed).ok())
+        .collect()
 }
 
-fn read(path: &Path) -> Result<Option<String>, String> {
-    match fs::read_to_string(path) {
-        Ok(text) => Ok(Some(text)),
-        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(format!("中継役の記録を読めない: {e}")),
+/// なければ空。
+fn read(path: &Path) -> Result<Vec<u8>, String> {
+    match fs::read(path) {
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(Vec::new()),
+        read => read.map_err(|e| format!("中継役の記録を読めない: {e}")),
     }
 }
 
 impl Left {
-    /// すべてのプロセスが止まってから読む。
-    pub fn read(place: &Path) -> Result<Left, String> {
-        let records = place.join("records");
-        let counts = match read(&records.join("faults-state.json"))? {
-            Some(text) => serde_json::from_str(&text)
-                .map_err(|e| format!("台本の回数の控えの形が違う: {e}"))?,
-            None => Map::new(),
+    /// すべてのプロセスが止まってから読む。一部が読めなくても、読めた分は使う。
+    pub fn read(place: &Path) -> Left {
+        let mut broken = Vec::new();
+        let mut get = |name: &str| {
+            let failed = |message| broken.push(message);
+            read(&place.join(name)).map_err(failed).unwrap_or_default()
         };
-        let rows = read(&records.join("calls.jsonl"))?.unwrap_or_default();
-        Ok(Left {
-            rows: parse(&rows)?,
-            counts,
-            errors: errors(place)?,
-        })
+        let rows = get("records/calls.jsonl");
+        let counts = get("records/faults-state.json");
+        let errors = get("relay/relay-errors.jsonl");
+        let rows = parse(&rows, &mut broken);
+        let counts = parse(&counts, &mut broken).pop().unwrap_or_default();
+        Left {
+            rows,
+            counts: counts.as_object().cloned().unwrap_or_default(),
+            errors: parse(&errors, &mut broken),
+            broken,
+        }
     }
 
     fn with_event(&self, event: &str) -> impl Iterator<Item = (u64, &Value)> {
@@ -79,7 +97,7 @@ impl Left {
 
     /// 製品の違反と、試験の側の誤り。
     pub fn examine(&self, plan: &Plan, guarded: bool, did: &Did) -> (Vec<Violation>, Vec<String>) {
-        let (mut violations, mut problems) = (Vec::new(), Vec::new());
+        let (mut violations, mut problems) = (Vec::new(), self.broken.clone());
         let ends: BTreeMap<u64, &Value> = self.with_event("end").collect();
         let starts: BTreeMap<u64, &Value> = self.with_event("start").collect();
         for (call, start) in &starts {
@@ -117,6 +135,7 @@ impl Left {
                 }
                 violations.push(Violation {
                     call: *call,
+                    label: did.label(*call).to_owned(),
                     product: product.to_owned(),
                     op: text(&end["check"]["op"]).to_owned(),
                     kind: kind.to_owned(),
@@ -147,14 +166,19 @@ impl Left {
             let Some(name) = start["fault"].as_str() else {
                 continue;
             };
-            let label = did.labels.get(&call).map_or("製品からの呼び出し", |l| l);
+            let label = did.label(call);
             let expected = faults.iter().find(|f| f.name() == name);
             if !expected.is_some_and(|f| f.at.contains(&label)) {
                 problems.push(format!(
                     "台本の行「{name}」が、書いていない呼び出し{call}（{label}）で起きた"
                 ));
             }
-            hits.insert((name, label));
+        }
+        // 始まりの行の `fault` は、選んだ印。起きたかは、終わりの行で分かる。
+        for (call, end) in ends {
+            if let Some(name) = end["fault"].as_str() {
+                hits.insert((name, did.label(*call)));
+            }
         }
         for fault in &faults {
             let name = fault.name();
@@ -184,43 +208,79 @@ impl Left {
         problems
     }
 
-    /// 2回流した結果を比べるための記録。
+    /// 2回流した結果を比べるための記録。`calls` は進行役の呼び出し、`others` は製品が自分から
+    /// 行った呼び出し。`others` は、順番が変わり得るので、中身の順に並べる。
     pub fn trace(&self, plan: &Plan, did: &Did, leveler: &mut Leveler) -> Value {
         let ends: BTreeMap<u64, &Value> = self.with_event("end").collect();
-        let mut calls = Vec::new();
-        let mut others: BTreeMap<String, u64> = BTreeMap::new();
+        let (mut calls, mut others) = (Vec::new(), Vec::new());
         for (call, start) in self.with_event("start") {
             let end = ends.get(&call).copied().unwrap_or(&Value::Null);
-            if let Some(label) = did.labels.get(&call) {
-                let mut row = json!({"label": label});
-                for key in ["product", "args", "env", "input", "fault"] {
-                    row[key] = leveler.value(&start[key]);
-                }
-                for key in ["exit", "stdout", "stderr", "sent", "called"] {
-                    row[key] = leveler.value(&end[key]);
-                }
+            let mut row = json!({"label": did.label(call)});
+            for key in ["product", "args", "env", "input", "fault"] {
+                row[key] = decoded_at(key, &start[key]);
+            }
+            for key in [
+                "exit",
+                "stdout",
+                "stderr",
+                "stdin",
+                "sent",
+                "called",
+                "ai_added",
+                "ai_recreated",
+            ] {
+                row[key] = decoded_at(key, &end[key]);
+            }
+            if did.labels.contains_key(&call) {
                 calls.push(row);
                 continue;
             }
-            // 製品が自分から行う呼び出しは、順番が変わり得るので、数だけを比べる。
-            let product = text(&start["product"]);
             let op = end["check"]["op"]
                 .as_str()
                 .unwrap_or(text(&start["args"][0]));
-            let varies = |v: &crate::plan::Varies| v.product == product && v.op == op;
+            let varies = |v: &Varies| start["product"] == v.product && v.op == op;
             if !plan.varies.iter().any(varies) {
-                *others
-                    .entry(format!("{product} {op} {}", end["exit"]))
-                    .or_default() += 1;
+                others.push(row);
             }
         }
+        calls.iter().for_each(|row| leveler.find(row));
+        let calls: Vec<Value> = calls.iter().map(|row| leveler.value(row)).collect();
+        // 順番が決まらないので、ここで初めて出るIDの番号は、呼び出しごとに付ける。
+        let level = |row: &Value| {
+            let mut own = leveler.clone();
+            own.find(row);
+            own.value(row)
+        };
+        let mut others: Vec<Value> = others.iter().map(level).collect();
+        others.sort_by_cached_key(Value::to_string);
         json!({"calls": calls, "others": others})
+    }
+
+    /// 守りを外す呼び出しが始まるまでの記録。
+    pub fn start(&self, plan: &Plan, did: &Did, mut leveler: Leveler) -> Option<Value> {
+        let faults = &plan.unguarded.faults;
+        let guard = |label: &String| faults.iter().any(|f| f.at.contains(&label.as_str()));
+        let first = did.labels.iter().find(|(_, label)| guard(label))?.0;
+        let at = |row: &Value| row["event"] == "start" && row["call"] == *first;
+        let before = Left {
+            rows: self.rows[..self.rows.iter().position(at)?].to_vec(),
+            ..Left::default()
+        };
+        Some(before.trace(plan, did, &mut leveler))
     }
 }
 
-/// `relay-errors.jsonl` の行。
-pub fn errors(place: &Path) -> Result<Vec<Value>, String> {
-    parse(&read(&place.join("relay/relay-errors.jsonl"))?.unwrap_or_default())
+/// 記録の欄のうち、JSONが文字列で入っている所だけを読み解く。題や本文は、文のまま比べる。
+fn decoded_at(key: &str, value: &Value) -> Value {
+    match (key, value) {
+        ("stdout" | "input" | "stdin", _) => decoded(value),
+        ("ai_added", Value::Array(lines)) => lines.iter().map(decoded).collect(),
+        ("sent" | "called", Value::Object(map)) => map
+            .iter()
+            .map(|(key, item)| (key.clone(), decoded_at(key, item)))
+            .collect(),
+        _ => value.clone(),
+    }
 }
 
 fn text(value: &Value) -> &str {
@@ -265,7 +325,7 @@ mod tests {
         let left = Left {
             rows,
             counts: counts.as_object().unwrap().clone(),
-            errors: Vec::new(),
+            ..Left::default()
         };
         let did = Did {
             labels: [(1, "1回目".to_owned())].into(),
@@ -320,8 +380,10 @@ mod tests {
                 left.rows[1]["fault"] = json!("捨てる");
             },
         );
+        // 選ばれたが、その呼び出しでは空振りした。
         is_problem("「1回目」で起きていない", |left, _| {
-            left.rows[0].as_object_mut().unwrap().remove("fault");
+            left.rows[3]["fault"] = Value::Null;
+            left.rows[3]["missed"] = json!("捨てる");
         });
         // 何回でも使える行は、空振りがあってもよいが、1回は起きること。
         let all = |applied: u64| {
@@ -401,22 +463,36 @@ mod tests {
     }
 
     #[test]
-    fn calls_of_the_products_are_compared_by_number() {
+    fn calls_of_the_products_are_compared_by_content() {
         let trace = |plan: &Plan| {
             let (left, did) = left();
             left.trace(plan, &did, &mut Leveler::new(""))
         };
         let mut plan = plan();
         let first = trace(&plan);
-        assert_eq!(first["others"], json!({"kbp capture 0": 1}));
-        assert_eq!(first["calls"][0]["label"], "1回目");
         assert_eq!(first["calls"].as_array().unwrap().len(), 1);
+        assert_eq!(first["calls"][0]["label"], "1回目");
+        assert_eq!(first["others"][0]["args"], json!(["capture"]));
         plan.varies.push(Varies {
             product: "kbp",
             op: "capture",
             reason: "定期の問い合わせ",
         });
-        assert_eq!(trace(&plan)["others"], json!({}));
+        assert_eq!(trace(&plan)["others"], json!([]));
+    }
+
+    /// 守りを外す前に、製品が自分から行った呼び出しも、比べるものに入る。
+    #[test]
+    fn the_start_ends_where_the_guard_is_removed() {
+        let start = |change: fn(&mut Did)| {
+            let (left, mut did) = left();
+            change(&mut did);
+            left.start(&plan(), &did, Leveler::new(""))
+        };
+        assert_eq!(start(|_| {}), None);
+        let found = start(|did| did.labels = [(2, "2回目".to_owned())].into()).unwrap();
+        assert_eq!(found["others"][0]["fault"], "捨てる");
+        assert_eq!(found["calls"], json!([]));
     }
 
     /// 流れの途中では書きかけを読まず、終わった後の書きかけは誤りにする。
@@ -429,7 +505,10 @@ mod tests {
         assert!(rows(&records).unwrap().is_empty());
         fs::write(records.join("calls.jsonl"), "{\"call\":1}\n{\"ca").unwrap();
         assert_eq!(rows(&records).unwrap(), [json!({"call": 1})]);
-        assert!(Left::read(&place).is_err());
+        // 回数の控えも壊れているが、読めた行は残す。
+        fs::write(records.join("faults-state.json"), "{").unwrap();
+        let left = Left::read(&place);
+        assert_eq!((left.rows.len(), left.broken.len()), (1, 2));
         fs::remove_dir_all(&place).unwrap();
     }
 }

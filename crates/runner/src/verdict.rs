@@ -24,6 +24,8 @@ pub enum Outcome {
 #[derive(Debug, Clone, Serialize)]
 pub struct Violation {
     pub call: u64,
+    /// 呼び出しの名前。
+    pub label: String,
     pub product: String,
     pub op: String,
     pub kind: String,
@@ -35,8 +37,9 @@ pub struct Check {
     pub name: String,
     pub observed: Value,
     pub expected: Value,
-    /// もとにした呼び出しの、中継役の記録の番号。
+    /// もとにした呼び出しの、中継役の記録の番号と名前。
     pub call: u64,
+    pub label: String,
 }
 
 /// 1回の流れで見えたもの。
@@ -48,8 +51,10 @@ pub struct Seen {
     /// 止まらなかったプロセス。
     pub leftovers: Vec<String>,
     pub checks: Vec<Check>,
-    /// 毎回変わるものをそろえた記録。`calls` は進行役の呼び出しで、`label` を持つ。
+    /// 毎回変わるものをそろえた記録。
     pub trace: Value,
+    /// 守りを外す呼び出しが始まるまでの記録。そこまで進んでいなければ `None`。
+    pub start: Option<Value>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -76,14 +81,21 @@ pub struct Run {
 /// 1回の流れの合否。守りを外した流れでは、「守りが効いている」ことを合格とする。
 pub fn judge(plan: &Plan, guarded: bool, seen: &Seen) -> Judged {
     let matches = |allowed: &Allowed, v: &Violation| {
-        (allowed.product, allowed.op, allowed.kind) == (&v.product, &v.op, &v.kind)
+        (allowed.at, allowed.product, allowed.op, allowed.kind)
+            == (&v.label, &v.product, &v.op, &v.kind)
+    };
+    let found = |allowed: &Allowed| {
+        let same = seen.violations.iter().filter(|v| matches(allowed, v));
+        same.count()
     };
     // 製品の違反は、中継役が実際に見た証拠で、ほかの所が壊れていても消えない。だから、試験の側の
     // 誤り（無効）より先に見る。守りを外した流れでも同じで、「守りが効いている」とは扱わない。
-    let unexpected = seen
-        .violations
-        .iter()
-        .filter(|v| !plan.allows.iter().any(|allowed| matches(allowed, v)));
+    let unexpected = seen.violations.iter().filter(|v| {
+        !plan
+            .allows
+            .iter()
+            .any(|a| matches(a, v) && found(a) <= a.count)
+    });
     let violations: Vec<String> = unexpected
         .map(|v| {
             let Violation {
@@ -92,8 +104,9 @@ pub fn judge(plan: &Plan, guarded: bool, seen: &Seen) -> Judged {
                 op,
                 kind,
                 message,
+                label,
             } = v;
-            format!("製品の違反（呼び出し{call}、{product} {op}、{kind}）: {message}")
+            format!("製品の違反（呼び出し{call}「{label}」、{product} {op}、{kind}）: {message}")
         })
         .collect();
     if !violations.is_empty() {
@@ -106,12 +119,15 @@ pub fn judge(plan: &Plan, guarded: bool, seen: &Seen) -> Judged {
 
     let mut problems = seen.problems.clone();
     for allowed in &plan.allows {
-        if !seen.violations.iter().any(|v| matches(allowed, v)) {
-            let Allowed {
-                product, op, kind, ..
-            } = allowed;
+        let (
+            found,
+            Allowed {
+                at, count, kind, ..
+            },
+        ) = (found(allowed), allowed);
+        if found < *count {
             problems.push(format!(
-                "出ると書いた違反が出ない（{product} {op}、{kind}）"
+                "出ると書いた違反が足りない（「{at}」、{kind}）: {count}件のうち{found}件"
             ));
         }
     }
@@ -146,6 +162,7 @@ pub fn judge(plan: &Plan, guarded: bool, seen: &Seen) -> Judged {
             observed,
             expected,
             call,
+            label,
         } = check;
         let fell = observed != expected;
         let fault = match falls.get(name.as_str()) {
@@ -156,7 +173,9 @@ pub fn judge(plan: &Plan, guarded: bool, seen: &Seen) -> Judged {
             }
             _ => continue,
         };
-        failures.push(format!("確かめ「{name}」（呼び出し{call}）: {fault}"));
+        failures.push(format!(
+            "確かめ「{name}」（呼び出し{call}「{label}」）: {fault}"
+        ));
     }
     if failures.is_empty() {
         Judged::new(Outcome::Pass, failures)
@@ -209,7 +228,7 @@ pub fn conclude(plan: &Plan, orders: usize, runs: &[Run]) -> Judged {
             }
         }
         if let (Some(with), Some(without)) = (with.first(), without.first())
-            && let Some(at) = start_differs(plan, with, without)
+            && let Some(at) = start_differs(with, without)
         {
             add(Outcome::Invalid, side(false), at);
         }
@@ -226,21 +245,11 @@ fn side(guarded: bool) -> &'static str {
 }
 
 /// 守りを外す所までは、守りありの流れと同じでなければ、落ちた訳が守りだと言えない。
-fn start_differs(plan: &Plan, with: &Seen, without: &Seen) -> Option<String> {
-    let labels: Vec<&str> = plan
-        .unguarded
-        .faults
-        .iter()
-        .flat_map(|fault| fault.at.iter().copied())
-        .collect();
-    let start = |seen: &Seen| -> Option<Value> {
-        let calls = seen.trace["calls"].as_array()?;
-        let hit = |call: &Value| call["label"].as_str().is_some_and(|l| labels.contains(&l));
-        Some(Value::from(calls[..calls.iter().position(hit)?].to_vec()))
-    };
-    match (start(with), start(without)) {
-        (Some(a), Some(b)) => same::difference(&a, &b)
-            .map(|at| format!("守りを外す前から、守りありの流れと違う: {at}")),
+fn start_differs(with: &Seen, without: &Seen) -> Option<String> {
+    match (&with.start, &without.start) {
+        (Some(a), Some(b)) => {
+            same::difference(a, b).map(|at| format!("守りを外す前から、守りありの流れと違う: {at}"))
+        }
         _ => Some("守りを外す呼び出しまで、進んでいない流れがある".to_owned()),
     }
 }
@@ -279,15 +288,15 @@ mod tests {
             observed: json!(observed),
             expected: json!(1),
             call: 3,
+            label: "数える".into(),
         }
     }
 
     fn seen(count: i64) -> Seen {
         Seen {
             checks: vec![check("数", count), check("返事", 1)],
-            trace: json!({"calls": [
-                {"label": "用意", "exit": 0}, {"label": "1回目"}, {"label": "2回目"}
-            ], "count": count}),
+            trace: json!({ "count": count }),
+            start: Some(json!({"calls": [{"exit": 0}], "others": []})),
             ..Seen::default()
         }
     }
@@ -295,6 +304,7 @@ mod tests {
     fn violation() -> Violation {
         Violation {
             call: 2,
+            label: "1回目".into(),
             product: "kbp".into(),
             op: "capture".into(),
             kind: "shape".into(),
@@ -416,6 +426,8 @@ mod tests {
                 product: "kbp",
                 op: "capture",
                 kind: "shape",
+                at: "1回目",
+                count: 1,
                 reason: "前の版の形",
             });
         };
@@ -438,6 +450,19 @@ mod tests {
             });
         };
         assert_eq!(after(another), Fail);
+        // 同じ種類でも、別の呼び出しのものと、書いた件数を超えたものは許さない。
+        for label in ["送り直し", "1回目"] {
+            let extra = |plan: &mut Plan, runs: &mut Vec<Run>| {
+                expected(plan, runs);
+                let label = label.to_owned();
+                let extra = Violation {
+                    label,
+                    ..violation()
+                };
+                runs[2].seen.violations.push(extra);
+            };
+            assert_eq!(after(extra), Fail, "{label}");
+        }
     }
 
     #[test]
@@ -472,13 +497,13 @@ mod tests {
     fn the_unguarded_run_must_start_like_the_guarded_one() {
         let prepared_differently = |_: &mut Plan, runs: &mut Vec<Run>| {
             for run in &mut runs[2..] {
-                run.seen.trace["calls"][0]["exit"] = json!(3);
+                run.seen.start = Some(json!({"calls": [{"exit": 0}], "others": ["wmh"]}));
             }
         };
         assert_eq!(after(prepared_differently), Invalid);
         let never_reached = |_: &mut Plan, runs: &mut Vec<Run>| {
             for run in &mut runs[2..] {
-                run.seen.trace["calls"].as_array_mut().unwrap().pop();
+                run.seen.start = None;
             }
         };
         assert_eq!(after(never_reached), Invalid);
@@ -486,7 +511,7 @@ mod tests {
 
     #[test]
     fn a_badly_written_scenario_is_invalid() {
-        let changes: [fn(&mut Plan); 12] = [
+        let changes: [fn(&mut Plan); 13] = [
             |p| p.id = "a/b",
             |p| p.rules.clear(),
             |p| p.rules.push("IGK-13"),
@@ -498,6 +523,16 @@ mod tests {
             |p| p.unguarded.falls.clear(),
             |p| p.unguarded.falls.push(("ない", json!(1))),
             |p| p.faults[0].at.clear(),
+            |p| {
+                p.allows.push(Allowed {
+                    at: "1回目",
+                    count: 0,
+                    product: "kbp",
+                    op: "capture",
+                    kind: "shape",
+                    reason: "前の版の形",
+                })
+            },
             |p| p.faults[0].row["name"] = json!("外す"),
         ];
         for (index, change) in changes.into_iter().enumerate() {

@@ -156,6 +156,10 @@ fn hex(hash: Sha256) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
+pub fn digest_of(bytes: &[u8]) -> String {
+    hex(Sha256::new_with_prefix(bytes))
+}
+
 fn file_digest(path: &Path) -> Result<String, String> {
     let failed = |e| format!("照合値を取れない（{}）: {e}", path.display());
     let mut hash = Sha256::new();

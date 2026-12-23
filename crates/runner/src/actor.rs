@@ -10,8 +10,8 @@ use std::path::PathBuf;
 
 use serde_json::{Map, Value, json};
 
+use crate::settings::digest_of;
 use crate::trial::{Call, Request, Started, Step, Trial};
-use crate::ulid;
 
 /// 領域の名前。
 pub const SPACE: &str = "main";
@@ -88,6 +88,22 @@ impl<'t> Person<'t> {
         let who = if without { &[] } else { &who[..] };
         Ask::new(self.trial, (product, label, words), who, env.into())
     }
+
+    /// 全部を書き出し、その中身を返す。一覧に出ないものも見える。
+    pub fn export(&self, product: &'static str, label: &str) -> Step<(Call, String)> {
+        let trial = self.trial;
+        let to = trial.place.dir.join(format!("turn/{label}.jsonl"));
+        let ask = self.ask(product, label, &["export"]).op(&trial.id());
+        let call = ask.input(json!({"to": to})).run()?.succeeded()?;
+        let text = fs::read_to_string(&to).map_err(|e| format!("書き出したものを読めない: {e}"))?;
+        let sum = digest_of(text.as_bytes());
+        if call.reply()?["data"]["sha256"] != sum {
+            return Err(format!("「{label}」の照合値が、書き出したものと違う"));
+        }
+        // 中にIDと時刻があるので、照合値は毎回変わる。
+        trial.learn(&sum);
+        Ok((call, text))
+    }
 }
 
 /// 1つの会話で動くエージェント。
@@ -141,7 +157,7 @@ impl<'t> Trial<'t> {
 
     /// 新しい会話で、エージェントを1つ始める。`provider` は `claude` など。
     pub fn agent(&'t self, provider: &str, actor: &str) -> Step<Agent<'t>> {
-        let thread = ulid::new();
+        let thread = self.id();
         let file = |kind: &str| self.place.dir.join(format!("turn/{thread}.{kind}"));
         let (values, source) = (file("ai.jsonl"), file("source"));
         let at = |path: &PathBuf| format!("@{}", path.to_string_lossy());

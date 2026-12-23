@@ -183,6 +183,9 @@ fn versions(
                 input: None,
             };
             let reply = t.run(request)?.succeeded()?.reply()?;
+            if reply["data"]["test_product"] == true && !settings.products[product].stand_in {
+                return Err(format!("{product} は試験用の製品なのに、stand_in が false"));
+            }
             found
                 .borrow_mut()
                 .insert((*product).to_owned(), reply["data"].clone());

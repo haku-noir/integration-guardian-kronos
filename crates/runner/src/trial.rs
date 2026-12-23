@@ -17,6 +17,7 @@ use crate::plan::Plan;
 use crate::process::Process;
 use crate::same::Leveler;
 use crate::settings::Settings;
+use crate::ulid;
 use crate::verdict::{Check, Seen};
 
 /// 手順の結果。`Err` は、製品の誤りではなく、「試験を続けられず、何も言えない」こと。
@@ -50,6 +51,8 @@ struct State {
     did: Did,
     active: Vec<Active>,
     checks: Vec<Check>,
+    /// 毎回変わってよいと分かっている値。
+    moving: Vec<String>,
 }
 
 pub struct Trial<'t> {
@@ -74,6 +77,17 @@ impl<'t> Trial<'t> {
         self.order
     }
 
+    /// 新しいID。操作IDや、本文に入れる目印に使う。毎回変わっても、違いとみなさない。
+    pub fn id(&self) -> String {
+        let id = ulid::new();
+        self.learn(&id);
+        id
+    }
+
+    pub(crate) fn learn(&self, value: &str) {
+        self.state.borrow_mut().moving.push(value.to_owned());
+    }
+
     /// 確かめたことを残す。`call` は、もとにした呼び出し。
     pub fn check(
         &self,
@@ -87,6 +101,7 @@ impl<'t> Trial<'t> {
             observed: observed.into(),
             expected: expected.into(),
             call: call.number,
+            label: call.label.clone(),
         });
     }
 
@@ -215,7 +230,12 @@ impl<'t> Trial<'t> {
         let stopping = self.settings.limits.stop();
         let place = self.place;
         let mut state = self.state.into_inner();
-        let State { did, active, .. } = &mut state;
+        let State {
+            did,
+            active,
+            moving,
+            ..
+        } = &mut state;
         for one in active.iter_mut().filter(|one| !one.ended) {
             let label = &one.label;
             match (one.process.exit(), one.server) {
@@ -250,21 +270,27 @@ impl<'t> Trial<'t> {
         // 残りも止めてから読む。後から書かれた行を、見落とさないため。
         active.clear();
 
-        let left = Left::read(&place.dir).unwrap_or_else(|message| {
-            problems.push(message);
-            Left::default()
-        });
+        let left = Left::read(&place.dir);
         let (violations, found) = left.examine(plan, guarded, did);
         problems.extend(found);
         let mut leveler = Leveler::new(&place.dir.to_string_lossy());
+        moving.iter().for_each(|value| leveler.learn(value));
+        let start = left.start(plan, did, leveler.clone());
         let mut trace = left.trace(plan, did, &mut leveler);
-        trace["checks"] = leveler.value(&json!(state.checks));
+        let mut checks = json!(state.checks);
+        for check in checks.as_array_mut().into_iter().flatten() {
+            // 番号は、製品が自分から行う呼び出しの数で変わる。
+            check["call"] = Value::Null;
+        }
+        leveler.find(&checks);
+        trace["checks"] = leveler.value(&checks);
         Seen {
             violations,
             problems,
             leftovers,
             checks: state.checks,
             trace,
+            start,
         }
     }
 }
@@ -304,6 +330,7 @@ impl Started<'_> {
         let end = rows[place].clone();
         let call = Call {
             number: self.call,
+            label: active.label.clone(),
             name,
             end,
             ended_at: place,
@@ -356,6 +383,7 @@ impl Started<'_> {
 /// 終わった呼び出し。中身は、中継役の記録から読む。
 pub struct Call {
     pub number: u64,
+    label: String,
     name: String,
     end: Value,
     /// 終わりの行の、記録の中の位置。
@@ -388,10 +416,10 @@ impl Call {
             .map_err(|_| format!("{}の返事を読めない: {text}", self.name))
     }
 
-    /// `links` の返事にある、`prefix` で始まる参照の種類の数。
+    /// `links` の返事にある、`prefix` で始まる参照。
     ///
     /// 省かれた分や続きがあれば、数えずに誤りにする。二重になったものが、そこに隠れるため。
-    pub fn distinct_refs(&self, prefix: &str) -> Step<usize> {
+    pub fn refs(&self, prefix: &str) -> Step<BTreeSet<String>> {
         let reply = self.reply()?;
         let more = &reply["more"];
         let whole = more["limited"] == 0 && more["withheld"] == 0 && more["next"].is_null();
@@ -403,8 +431,8 @@ impl Call {
             .ok_or_else(|| format!("{}の一覧が、全部を示していない: {reply}", self.name))?;
         let items = results.iter().flat_map(|r| r["items"].as_array());
         let refs = items.flatten().filter_map(|item| item["ref"].as_str());
-        let refs: BTreeSet<&str> = refs.filter(|r| r.starts_with(prefix)).collect();
-        Ok(refs.len())
+        let refs = refs.filter(|r| r.starts_with(prefix));
+        Ok(refs.map(str::to_owned).collect())
     }
 
     /// 成功していることを求める。用意の呼び出しに使う。
