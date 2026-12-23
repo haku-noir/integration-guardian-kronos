@@ -11,7 +11,6 @@
 //! | `leave` | 子を残して終わる操作 |
 //! | `title` | `links` の題 |
 //! | `more` | 真なら、`links` に続きがあると返す |
-//! | `count` | 呼ばれた回数を数えるファイル。`links` の題に回数を入れる |
 //! | `call` | 投入の前に呼ぶ、ほかの製品と引数 |
 //! | `probe` | 間違って合格になりやすい、込み入った悪さ（`probe` を見る所に、1つずつ説明がある） |
 
@@ -47,7 +46,7 @@ fn main() {
             // 守りを外した流れだけ、初めの投入の中で、ほかの製品を呼ぶ。
             "prep" if without => inner("main"),
             // 2回目だけ、余分に呼ぶ。
-            "varies" if second => inner("main"),
+            "good" if second => inner("main"),
             // 2回目だけ、違う領域を尋ねる。
             "nested" => inner(if second { "other" } else { "main" }),
             _ => {}
@@ -73,7 +72,8 @@ fn main() {
         }
         "capture" => capture(&args, &mode),
         "links" => links(&args[1], &mode),
-        "export" => export(&args),
+        "export" => export(&args, probe),
+        "resolve" | "show" => items(&args[1..]),
         _ => exit(2),
     };
     let mut reply = json!({
@@ -107,14 +107,13 @@ fn main() {
         let title = match probe {
             // 一覧が、ない参照を示す。
             "wrongref" => {
-                item["ref"] = json!(format!("kbp:entry/{}", runner::ulid::new()));
+                item["ref"] = new_ref();
                 continue;
             }
-            // 2回目だけ、題の空白か期限が違う。
-            "titlejson" => if second { "[1, 2]" } else { "[1,2]" }.to_owned(),
-            "time" => format!("期限 2030-01-0{day}T00:00:00.000Z"),
+            // 2回目だけ、題の空白と期限が違う。
+            "title" => format!("[1,{}2] 期限 2030-01-0{day}T00:00:00.000Z", " ".repeat(day)),
             // 毎回変わってよいもの：IDを挟んだ題と、作業フォルダ。
-            "moving" => {
+            "good" => {
                 let folder = env::current_dir().unwrap();
                 more.push(json!({"code": "x", "message": folder, "ref": item["ref"]}));
                 format!("投入{id}です")
@@ -183,16 +182,61 @@ fn save(entry: &Value) {
 }
 
 /// 保存したもの全部を、書き出す。
-fn export(args: &[String]) -> Value {
+fn export(args: &[String], probe: &str) -> Value {
     eprintln!("op: {}", option(args, "--op").unwrap());
     let input = fs::read_to_string(option(args, "--input").unwrap()).unwrap();
     let to = serde_json::from_str::<Value>(&input).unwrap()["to"].clone();
-    let text: String = saved().iter().map(|entry| format!("{entry}\n")).collect();
+    let mut text = lines(&saved());
+    // 正しいJSONだが、本文をすべて `\uXXXX` で書く。
+    for entry in saved().iter().filter(|_| probe == "good") {
+        let body = entry["body"].as_str().unwrap();
+        let escaped = body.chars().map(|c| format!("\\u{:04x}", c as u32));
+        text = text.replace(body, &escaped.collect::<String>());
+    }
     fs::write(to.as_str().unwrap(), &text).unwrap();
     let sum = Sha256::digest(&text);
     let sum: String = sum.iter().map(|byte| format!("{byte:02x}")).collect();
     json!({"place": to, "at": "2030-04-01T10:40:00.000Z", "schema": 1,
            "objects": saved().len(), "bytes": text.len(), "sha256": sum})
+}
+
+/// `resolve` と `show`。知らない参照は `not_found`。
+fn items(args: &[String]) -> Value {
+    let asked = args.iter().take_while(|arg| !arg.starts_with("--"));
+    let saved = saved();
+    let item = |asked: &String| {
+        let Some(entry) = saved.iter().find(|entry| entry["ref"] == **asked) else {
+            return json!({"ref": asked, "status": "not_found"});
+        };
+        let at = "2030-04-01T10:31:00.000Z";
+        json!({
+            "ref": asked, "status": "ok", "title": "架空", "summary": null, "state": "unhandled",
+            "version": null, "current_version": null, "changed": false, "rev": 1,
+            "replaced_by": null, "updated_at": at, "external": "none",
+            "ai": {"all": "allow", "except": {}},
+            "detail": {
+                "body": entry["body"], "refs": [], "created_at": at, "used_in": null,
+                "created_by": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16", "dropped_reason": null,
+            },
+        })
+    };
+    json!({"items": asked.map(item).collect::<Vec<_>>()})
+}
+
+fn new_ref() -> Value {
+    json!(format!("kbp:entry/{}", runner::ulid::new()))
+}
+
+fn lines(entries: &[Value]) -> String {
+    entries.iter().map(|entry| format!("{entry}\n")).collect()
+}
+
+/// 発端の欠けた、同じ中身の投入を足す。
+fn save_orphan(entry: &Value) {
+    let mut extra = entry.clone();
+    extra["ref"] = new_ref();
+    extra["source"] = Value::Null;
+    save(&extra);
 }
 
 fn capture(args: &[String], mode: &Value) -> Value {
@@ -214,17 +258,27 @@ fn capture(args: &[String], mode: &Value) -> Value {
     if mode["probe"] == "orphan"
         && let Some(entry) = &known
     {
-        // 返事は初めと同じだが、発端の欠けた2件目を残す。
-        let mut extra = entry.clone();
-        extra["ref"] = json!(format!("kbp:entry/{}", runner::ulid::new()));
-        extra["source"] = Value::Null;
-        save(&extra);
+        // 返事は初めと同じだが、2件目を残す。
+        save_orphan(entry);
     }
+    // 送り直しで本文を書き換えるか、別の操作IDの投入で、初めの投入の参照を替える。
+    let mut all = saved();
+    match mode["probe"].as_str() {
+        Some("body") if known.is_some() => {
+            all[0]["body"] = json!(format!("{} 改変", all[0]["body"]))
+        }
+        Some("lost") if known.is_none() && !all.is_empty() => all[0]["ref"] = new_ref(),
+        _ => {}
+    }
+    fs::write(root().join("small.jsonl"), lines(&all)).unwrap();
     let entry = known.filter(|_| mode["again"] != true).unwrap_or_else(|| {
         let id = runner::ulid::new();
         let entry = json!({"ref": format!("kbp:entry/{id}"), "op": op,
                            "body": input["body"], "source": source()});
         save(&entry);
+        if mode["probe"] == "double" {
+            save_orphan(&entry);
+        }
         entry
     });
     json!({"items": [{"ref": entry["ref"], "state": "unhandled", "version": null, "rev": 1,
@@ -232,16 +286,7 @@ fn capture(args: &[String], mode: &Value) -> Value {
 }
 
 fn links(asked: &str, mode: &Value) -> Value {
-    let mut title = mode["title"].as_str().unwrap_or("架空の気づき").to_owned();
-    if let Some(path) = mode["count"].as_str() {
-        let mut file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path)
-            .unwrap();
-        file.write_all(b".").unwrap();
-        title = format!("{}回目", file.metadata().unwrap().len());
-    }
+    let title = mode["title"].as_str().unwrap_or("架空の気づき");
     let mine = saved().into_iter().filter(|entry| entry["source"] == asked);
     let items: Vec<Value> = mine
         .map(|entry| {

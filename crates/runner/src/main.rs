@@ -69,7 +69,10 @@ fn run(args: &[OsString]) -> Result<i32, String> {
 
     // 同時に始めた実行が、互いの結果を上書きしないように、終わるまで押さえる。
     fs::create_dir_all(&out).map_err(|e| format!("結果のフォルダを作れない: {e}"))?;
-    let lock = File::create(out.join("runner.lock"));
+    // 前からあるファイルなら、中身は変えない。
+    let mut options = File::options();
+    let options = options.create(true).truncate(false).write(true);
+    let lock = options.open(out.join("runner.lock"));
     let lock = lock.map_err(|e| format!("結果のフォルダを使えない: {e}"))?;
     lock.try_lock()
         .map_err(|_| "結果のフォルダを、ほかの実行が使っている")?;

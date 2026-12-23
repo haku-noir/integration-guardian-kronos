@@ -3,7 +3,7 @@
 //! エージェントの値は、ふつうはACZが子プロセスに渡す。ここでは、進行役が代わりに用意する。
 
 use std::cell::Cell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fmt::{self, Formatter};
 use std::fs;
@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 
 use crate::settings::digest_of;
 use crate::trial::{Call, Request, Started, Step, Trial};
+use crate::ulid;
 
 /// 領域の名前。
 pub const SPACE: &str = "main";
@@ -92,21 +93,117 @@ impl<'t> Person<'t> {
         Ask::new(self.trial, (product, label, words), who, env.into())
     }
 
-    /// 全部を書き出し、その中身を返す。一覧に出ないものも見える。
-    pub fn export(&self, product: &'static str, label: &str) -> Step<(Call, String)> {
+    /// 本文に `mark` がある、KBPの投入の全部。`source` は、送った時の発端。
+    ///
+    /// 書き出しの形は約束にないので、そこからはIDだけを集め、中身は公開操作で読む。約束の `show`
+    /// には発端がないので、`links` で読む。
+    pub fn entries(&self, label: &str, mark: &str, source: &str) -> Step<Entries> {
+        let exported = self.export(&format!("{label}（書き出し）"))?;
+        let ask = |what: &str, words: &[&str]| {
+            let label = format!("{label}（{what}）");
+            self.ask("kbp", &label, words).run()?.succeeded()
+        };
+        let links = ask("一覧", &["links", source])?;
+        let listed = links.refs("kbp:entry/")?;
+        let rows = links.reply()?["data"]["results"][0]["items"].clone();
+        let source_of = |entry: &str| {
+            let mut mine = list(&rows).filter(|row| row["role"] == "source");
+            mine.find(|row| row["ref"] == entry)
+                .map_or(Value::Null, |row| row["to"].clone())
+        };
+        let extra = listed.iter().filter(|entry| !exported.contains(entry));
+        let asked: Vec<&String> = exported.iter().chain(extra).collect();
+        // `op` の返事の中の、聞いた参照ごとの項目。50件ずつ聞く。
+        let read = |op: &str, asked: &[&String]| -> Step<Vec<Value>> {
+            let mut items = Vec::new();
+            for (index, part) in asked.chunks(50).enumerate() {
+                let refs = part.iter().map(|entry| entry.as_str());
+                let words: Vec<&str> = [op].into_iter().chain(refs).collect();
+                let call = ask(&format!("{op}{}", index + 1), &words)?;
+                let found = call.whole()?["data"]["items"].clone();
+                let told = list(&found).map(|item| &item["ref"]);
+                if !told.eq(part.iter().copied()) {
+                    return Err(format!("{op} が、聞いた参照のとおりに答えない: {found}"));
+                }
+                items.extend(list(&found).cloned());
+            }
+            Ok(items)
+        };
+        let mut known = Vec::new();
+        for (entry, item) in asked.iter().zip(read("resolve", &asked)?) {
+            match item["status"].as_str() {
+                Some("ok") if exported.contains(entry) => known.push(*entry),
+                Some("ok") => return Err(format!("書き出しに、一覧の投入がない: {entry}")),
+                Some("not_found") => {}
+                _ => return Err(format!("投入か確かめられない: {item}")),
+            }
+        }
+        let mut saved = BTreeMap::new();
+        for (entry, item) in known.iter().zip(read("show", &known)?) {
+            let body = item["detail"]["body"].as_str();
+            let body = body.ok_or_else(|| format!("投入の本文を読めない: {item}"))?;
+            if body.contains(mark) {
+                saved.insert((*entry).clone(), (body.to_owned(), source_of(entry)));
+            }
+        }
+        Ok(Entries {
+            links,
+            listed,
+            saved,
+        })
+    }
+
+    /// 全部を書き出し、その中のIDを、投入の参照の形にする。
+    fn export(&self, label: &str) -> Step<Vec<String>> {
         let trial = self.trial;
-        let to = trial.place.dir.join(format!("turn/{label}.jsonl"));
-        let ask = self.ask(product, label, &["export"]).op(&trial.id());
+        let to = trial.place.dir.join(format!("turn/{label}.json"));
+        let ask = self.ask("kbp", label, &["export"]).op(&trial.id());
         let call = ask.input(json!({"to": to})).run()?.succeeded()?;
-        let text = fs::read_to_string(&to).map_err(|e| format!("書き出したものを読めない: {e}"))?;
-        let sum = digest_of(text.as_bytes());
+        let text = trial.place.read_file(&to)?;
+        let sum = digest_of(&text);
         if call.reply()?["data"]["sha256"] != sum {
             return Err(format!("「{label}」の照合値が、書き出したものと違う"));
         }
         // 中にIDと時刻があるので、照合値は毎回変わる。
         trial.learn(&sum);
-        Ok((call, text))
+        // 全体で1つのJSONでも、1行に1つでもよい。
+        let values = serde_json::Deserializer::from_slice(&text).into_iter::<Value>();
+        let values: Result<Vec<Value>, _> = values.collect();
+        let values = values.map_err(|e| format!("書き出したものを読み解けない: {e}"))?;
+        // 読み解いてから書き直すので、文字列とキーのIDは、元の書き方によらず、そのまま出る。
+        let text = json!(values).to_string();
+        let mut found: Vec<String> = Vec::new();
+        for id in text.as_bytes().windows(26).filter(|part| ulid::is(part)) {
+            let entry = format!("kbp:entry/{}", String::from_utf8_lossy(id));
+            if !found.contains(&entry) {
+                found.push(entry);
+            }
+        }
+        Ok(found)
     }
+}
+
+/// 保存された投入と、発端から引いた一覧。
+pub struct Entries {
+    pub links: Call,
+    /// 一覧に出た投入の参照。
+    pub listed: BTreeSet<String>,
+    /// 参照ごとの、本文と発端。発端がなければ `null`。
+    pub saved: BTreeMap<String, (String, Value)>,
+}
+
+/// 毎回変わる参照を、名前に替えた集まり。名前のないものは、参照のまま残す。
+pub fn named<'r>(refs: impl IntoIterator<Item = &'r String>, names: &[(&str, &Value)]) -> Value {
+    let name = |entry: &String| {
+        let known = names.iter().find(|(_, known)| *known == entry);
+        known.map_or(entry.clone(), |(name, _)| (*name).to_owned())
+    };
+    let names: BTreeSet<String> = refs.into_iter().map(name).collect();
+    json!(names)
+}
+
+fn list(value: &Value) -> impl Iterator<Item = &Value> {
+    value.as_array().into_iter().flatten()
 }
 
 /// 1つの会話で動くエージェント。
@@ -237,8 +334,17 @@ fn values(text: &str) -> Step<Vec<Ai>> {
     struct Line {
         ai: Ai,
     }
-    let lines = text.lines().map(serde_json::from_str::<Line>);
-    let values: Result<Vec<Ai>, _> = lines.map(|line| line.map(|line| line.ai)).collect();
+    let read = |line| {
+        // 型を先に見る。そのまま読むと、`["allow"]` や `{"allow":null}` も受け取ってしまう。
+        let ai = &serde_json::from_str::<Value>(line)?["ai"];
+        let except = ai["except"].as_object();
+        let words = except.is_none_or(|map| map.values().all(Value::is_string));
+        if !ai["all"].is_string() || !words {
+            return Err(serde_json::Error::custom("値の型が違う"));
+        }
+        serde_json::from_str::<Line>(line).map(|line| line.ai)
+    };
+    let values: Result<Vec<Ai>, _> = text.lines().map(read).collect();
     values.map_err(|e| format!("会話の値のファイルに、読めない行がある: {e}"))
 }
 
@@ -276,10 +382,9 @@ fn values_are_read_and_combined_like_the_products_do() {
     }
     let mistake = r#"{"ai":{"all":"deny","except":{"claude":"mistake"}}}"#;
     let twice = r#"{"ai":{"all":"deny"},"ai":{"all":"allow"}}"#;
-    assert!(
-        [mistake, twice, "{}"]
-            .iter()
-            .all(|line| values(line).is_err())
-    );
+    let typed = r#"{"ai":{"all":"deny","except":{"claude":{"allow":null}}}}"#;
+    let array = r#"{"ai":["allow"]}"#;
+    let wrong = [mistake, twice, typed, array, "{}"];
+    assert!(wrong.iter().all(|line| values(line).is_err()));
     assert!(strictest(&[]).is_err());
 }

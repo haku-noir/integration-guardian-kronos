@@ -13,7 +13,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use crate::PRODUCTS;
-use crate::settings::{Settings, files, reason};
+use crate::settings::{Settings, files, line};
 
 /// 受け継いでよい環境変数。外す名前を並べると漏れるので、要るものだけを渡す。
 const KEPT: [&str; 11] = [
@@ -209,8 +209,9 @@ impl Place {
     fn check_config(&self, folder: &Path) -> Result<(), String> {
         match fs::read_to_string(self.work().join(folder).join("cosmos.toml")) {
             Ok(text) => {
-                let table: toml::Table = toml::from_str(&text)
-                    .map_err(|e| format!("cosmos.toml の形が違う: {}", reason(&text, &e)))?;
+                let table: toml::Table = toml::from_str(&text).map_err(|e| {
+                    format!("cosmos.toml の{}行目: TOMLとして読めない", line(&text, &e))
+                })?;
                 match table.get("data_root").map(|root| root.as_str()) {
                     Some(Some(root)) => self.inside("data_root", Path::new(root)),
                     Some(None) => Err("cosmos.toml の data_root が文字列でない".into()),
@@ -220,6 +221,16 @@ impl Place {
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
             Err(e) => Err(format!("cosmos.toml を読めない: {e}")),
         }
+    }
+
+    /// 製品が作ったファイルを読む。リンクに替えられていれば、場所の外を読まないように断る。
+    pub fn read_file(&self, path: &Path) -> Result<Vec<u8>, String> {
+        let failed = |e: io::Error| format!("ファイルを読めない（{}）: {e}", path.display());
+        if !path.symlink_metadata().map_err(failed)?.is_file() {
+            return Err(format!("ふつうのファイルでない: {}", path.display()));
+        }
+        self.inside("読むファイル", path)?;
+        fs::read(path).map_err(failed)
     }
 
     /// リンクをたどった先が、場所の中か。

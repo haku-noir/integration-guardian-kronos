@@ -5,6 +5,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 const LETTERS: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
+/// IDの形か。
+pub fn is(text: &[u8]) -> bool {
+    text.len() == 26 && text[0] <= b'7' && text.iter().all(|letter| LETTERS.contains(letter))
+}
+
 pub fn new() -> String {
     let now = SystemTime::now().duration_since(UNIX_EPOCH);
     let time = now.map_or(0, |d| d.as_millis()) & ((1 << 48) - 1);
@@ -21,7 +26,7 @@ pub fn new() -> String {
 fn ulids_have_the_contract_form() {
     let (a, b) = (new(), new());
     assert_ne!(a, b);
-    assert_eq!(a.len(), 26);
+    assert!(is(a.as_bytes()) && !is(b"81QAP8QZ005JY9NP39HYAA8SAG"));
     assert_eq!(a[..6], b[..6], "先頭は時刻");
-    assert!(a.starts_with("01") && a.bytes().all(|c| LETTERS.contains(&c)));
+    assert!(a.starts_with("01"));
 }

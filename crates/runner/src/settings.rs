@@ -88,8 +88,10 @@ impl Settings {
     /// 相対パスは、設定ファイルのフォルダから数える。
     pub fn load(path: &Path) -> Result<Settings, String> {
         let text = fs::read_to_string(path).map_err(|e| format!("設定を読めない: {e}"))?;
-        let file: File =
-            toml::from_str(&text).map_err(|e| format!("設定の形が違う: {}", reason(&text, &e)))?;
+        let wrong = |what: &str, e| format!("設定の{}行目: {what}", line(&text, &e));
+        toml::from_str::<toml::Table>(&text).map_err(|e| wrong("TOMLとして読めない", e))?;
+        let file: File = toml::from_str(&text)
+            .map_err(|e| wrong("知らない項目か、足りない項目があるか、値の形が違う", e))?;
         let base = absolute(path).map_err(|e| format!("設定の場所が分からない: {e}"))?;
         let from_base = |path: PathBuf| base.with_file_name("").join(path);
 
@@ -160,12 +162,10 @@ impl Settings {
     }
 }
 
-/// TOMLの誤りの文。元の行や値には鍵があり得るので、行の番号と、値を除いた理由だけにする。
-pub fn reason(text: &str, error: &toml::de::Error) -> String {
+/// 誤りのある行の番号。解析の部品が出す文には、値（鍵のこともある）が入るので、使わない。
+pub fn line(text: &str, error: &toml::de::Error) -> usize {
     let start = error.span().map_or(0, |span| span.start);
-    let line = text.bytes().take(start).filter(|&b| b == b'\n').count() + 1;
-    let kept = error.message().split('"').step_by(2);
-    format!("{line}行目: {}", kept.collect::<Vec<_>>().join("…"))
+    text.bytes().take(start).filter(|&b| b == b'\n').count() + 1
 }
 
 fn hex(hash: Sha256) -> String {

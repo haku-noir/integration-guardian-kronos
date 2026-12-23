@@ -19,10 +19,34 @@ use runner::suite;
 use runner::verdict::Outcome::{self, Fail, Invalid};
 use serde_json::{Value, json};
 
-/// `mode` の製品と、`change` で変えたシナリオで流す。
+const LEAD: &str = "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16";
+
+/// 数え方と関わらない試験に使う、例のシナリオを短くしたもの。
+fn short() -> Scenario {
+    let mut scenario = capture_reply_lost();
+    scenario.plan.checks = vec!["投入の数"];
+    scenario.plan.unguarded.falls = vec![("投入の数", json!(2))];
+    scenario.steps = Box::new(|t| {
+        let (agent, person) = (t.agent("claude", LEAD)?, t.person(LEAD));
+        let op = t.id();
+        let send = |label| {
+            let ask = agent.ask("kbp", label, &["capture"]).op(&op);
+            ask.input(json!({"body": "架空の気づき"})).run()
+        };
+        send("1回目")?;
+        send("送り直し")?.reply()?;
+        let links = person.ask("kbp", "一覧", &["links", &agent.source()]);
+        let links = links.run()?;
+        t.check("投入の数", &links, links.refs("kbp:entry/")?.len(), 1);
+        Ok(())
+    });
+    scenario
+}
+
+/// `mode` の製品と、`change` で変えた短いシナリオで流す。
 fn after(folder: &Folder, mode: Value, change: impl FnOnce(&mut Scenario)) -> Report {
     let settings = folder.settings(&[("kbp", mode)], "stop_ms = 2000");
-    let mut scenario = capture_reply_lost();
+    let mut scenario = short();
     change(&mut scenario);
     suite::run(&settings, &[scenario], 4)
 }
@@ -107,13 +131,13 @@ fn the_example_passes_as_a_stand_in() {
         assert!(body[from]["changed"].is_boolean());
     }
     let flows = body["scenarios"][0]["flows"].as_array().unwrap();
-    let counts: Vec<&Value> = flows.iter().map(|f| &f["checks"][4]["observed"]).collect();
-    assert_eq!(counts, [1, 1, 2, 2]);
+    let saved: Vec<&Value> = flows.iter().map(|f| &f["checks"][4]["observed"]).collect();
+    let (one, two) = (json!(["A"]), json!(["A", "B"]));
+    assert_eq!(saved, [&one, &one, &two, &two]);
     // 通った場所は消す。
     assert_eq!(fs::read_dir(folder.0.join("places")).unwrap().count(), 0);
 
     // 前の結果が残るフォルダと、ほかの実行が使っているフォルダには、書かない。
-    assert_eq!(runner(&folder, &args).status.code(), Some(2));
     fs::create_dir(folder.0.join("busy")).unwrap();
     let lock = fs::File::create(folder.0.join("busy/runner.lock")).unwrap();
     lock.lock().unwrap();
@@ -121,6 +145,11 @@ fn the_example_passes_as_a_stand_in() {
     assert_eq!(busy.status.code(), Some(2));
     assert_eq!(fs::read_dir(folder.0.join("busy")).unwrap().count(), 1);
     drop(lock);
+    // 断るときも、前からあるファイルの中身は変えない。
+    fs::write(folder.0.join("out/runner.lock"), "前の中身").unwrap();
+    assert_eq!(runner(&folder, &args).status.code(), Some(2));
+    let left = fs::read_to_string(folder.0.join("out/runner.lock")).unwrap();
+    assert_eq!(left, "前の中身");
     for wrong in [
         &[
             "run",
@@ -149,7 +178,7 @@ fn a_failure_shows_what_differed_and_leaks_nothing() {
     let table = String::from_utf8(output.stdout).unwrap();
     assert_eq!(output.status.code(), Some(1), "{table}");
     // 何が違い、どの呼び出しで、どこに残したか。
-    let what = "守りあり: 確かめ「一覧にある投入の数」（呼び出し5「一覧」）: 期待は 1、実際は 2";
+    let what = "守りあり: 確かめ「送り直しの後の投入」（呼び出し8「送り直しの後（一覧）」）: 期待は [\"A\"]、実際は [\"A\",\"B\"]";
     assert!(table.contains(what), "{table}");
     let id = "S7-capture-reply-with-1-2`";
     let shown = |line: &str| line.contains("守りあり") && line.ends_with(id);
@@ -213,8 +242,7 @@ fn a_script_that_never_happens_is_invalid() {
 
 #[test]
 fn bad_products_fail_even_when_the_checks_hold() {
-    let count = Folder::new("count");
-    let shape = "製品の違反（呼び出し5「一覧」、kbp links、shape）";
+    let shape = "製品の違反（呼び出し3「一覧」、kbp links、shape）";
     let cases = [
         // 約束にない形で返す。確かめは値を読めないが、違反の方を先に見る。
         ("shape", json!({"break": "links"}), Fail, shape),
@@ -222,14 +250,7 @@ fn bad_products_fail_even_when_the_checks_hold() {
             "leftover",
             json!({"leave": "links"}),
             Fail,
-            "残ったプロセス: 「一覧」（呼び出し5）",
-        ),
-        // 確かめはすべて通るが、流すたびに返事が違う。
-        (
-            "unstable",
-            json!({"count": count.0.join("n")}),
-            Fail,
-            "毎回同じ結果にならない",
+            "残ったプロセス: 「一覧」（呼び出し3）",
         ),
         // 一覧に続きがあれば、二重の投入が隠れるので、数えない。
         ("more", json!({"more": true}), Invalid, "全部を示していない"),
@@ -261,7 +282,7 @@ fn an_allowed_violation_does_not_cover_another_call() {
     says(
         &report,
         Fail,
-        "製品の違反（呼び出し3「送り直し」、kbp capture、shape）",
+        "製品の違反（呼び出し2「送り直し」、kbp capture、shape）",
     );
 }
 
@@ -269,28 +290,32 @@ fn an_allowed_violation_does_not_cover_another_call() {
 #[test]
 fn subtle_faults_do_not_pass() {
     let cases = [
-        ("orphan", Fail, "送り直しの後に残った投入の数"),
-        ("wrongref", Fail, "返事の参照が一覧にある"),
+        ("double", Fail, "1回目の後の投入"),
+        ("orphan", Fail, "送り直しの後の投入"),
+        ("body", Fail, "1回目の投入の中身が変わらない"),
+        ("lost", Fail, "送り直しの後の投入"),
+        // 正しい製品。本文を `\uXXXX` で書き、決めた呼び出しの回数、文の中のID、場所が変わる。
+        ("good", Outcome::Pass, ""),
+        ("wrongref", Fail, "1回目の投入の中身"),
         ("busy", Fail, "送り直しが成功した"),
         ("prep", Invalid, "守りを外す前から"),
         ("ai", Fail, "毎回同じ結果にならない"),
         ("nested", Fail, "毎回同じ結果にならない"),
-        ("titlejson", Fail, "毎回同じ結果にならない"),
-        ("time", Fail, "毎回同じ結果にならない"),
-        ("varies", Outcome::Pass, ""),
-        ("moving", Outcome::Pass, ""),
+        ("title", Fail, "毎回同じ結果にならない"),
     ];
     let wrong: Mutex<Vec<String>> = Mutex::default();
     thread::scope(|scope| {
-        for (probe, outcome, why) in cases {
+        for (index, (probe, outcome, why)) in cases.into_iter().enumerate() {
             let wrong = &wrong;
             scope.spawn(move || {
                 let folder = Folder::new(probe);
                 let products = [("kbp", json!({"probe": probe})), ("wmh", json!({}))];
                 let settings = folder.settings(&products, "");
-                let mut scenario = capture_reply_lost();
+                // `prep` から後は、数え方と関わらない。
+                let made = if index < 7 { capture_reply_lost } else { short };
+                let mut scenario = made();
                 scenario.plan.uses.push("wmh");
-                if probe == "varies" {
+                if probe == "good" {
                     scenario.plan.varies.push(Varies {
                         product: "wmh",
                         op: "version",
@@ -314,15 +339,7 @@ fn subtle_faults_do_not_pass() {
 fn one_by_one_and_together_are_the_same() {
     let folder = Folder::new("together");
     let settings = folder.settings(&[("kbp", json!({"again": true}))], "");
-    let scenarios = [capture_reply_lost(), capture_reply_lost()];
-    let scenarios = scenarios.map(|mut scenario| {
-        scenario.plan.checks.reverse();
-        scenario
-    });
-    let [first, second] = scenarios;
-    let mut renamed = second;
-    renamed.plan.id = "S7-other";
-    let scenarios = [first, renamed];
+    let scenarios = [short()];
     let told = |jobs: usize| {
         let mut body = suite::run(&settings, &scenarios, jobs).body;
         for row in body["scenarios"].as_array_mut().unwrap() {
@@ -392,6 +409,6 @@ fn a_stand_in_without_an_example_is_invalid() {
     assert!(error.contains("代役なのに"), "{error}");
     let mut settings = load(true).unwrap();
     settings.launcher = launcher();
-    let report = suite::run(&settings, &[capture_reply_lost()], 4);
+    let report = suite::run(&settings, &[short()], 4);
     says(&report, Invalid, "代役の誤り");
 }

@@ -419,15 +419,26 @@ impl Call {
             .map_err(|_| format!("{}の返事を読めない: {text}", self.name))
     }
 
+    /// 成功し、省かれた分も続きもない返事。
+    pub fn whole(&self) -> Step<Value> {
+        let reply = self.reply()?;
+        let more = &reply["more"];
+        let whole = more["limited"] == 0 && more["withheld"] == 0 && more["next"].is_null();
+        if reply["ok"] != true || !whole {
+            return Err(format!(
+                "{}の返事が、全部を示していない: {reply}",
+                self.name
+            ));
+        }
+        Ok(reply)
+    }
+
     /// `links` の返事にある、`prefix` で始まる参照。
     ///
     /// 省かれた分や続きがあれば、数えずに誤りにする。二重になったものが、そこに隠れるため。
     pub fn refs(&self, prefix: &str) -> Step<BTreeSet<String>> {
-        let reply = self.reply()?;
-        let more = &reply["more"];
-        let whole = more["limited"] == 0 && more["withheld"] == 0 && more["next"].is_null();
+        let reply = self.whole()?;
         let results = reply["data"]["results"].as_array();
-        let results = results.filter(|_| reply["ok"] == true && whole);
         let shown = |result: &Value| result["restricted"].as_array().is_some_and(Vec::is_empty);
         let results = results
             .filter(|results| !results.is_empty() && results.iter().all(shown))

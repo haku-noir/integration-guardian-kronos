@@ -119,10 +119,16 @@ fn a_data_root_outside_the_place_stops_the_call() {
     fs::remove_file(&config).unwrap();
 
     // フォルダを、外へのリンクに替えたもの。リンクを作れない環境では、この部分だけ試さない。
+    let file = place.dir.join("turn/a.json");
+    fs::write(&file, "中身").unwrap();
+    assert_eq!(place.read_file(&file).unwrap(), "中身".as_bytes());
     let data = place.dir.join("data/cosmos");
     fs::remove_dir(&data).unwrap();
     if link(&stage.0, &data) {
         assert!(check(&["version"]).is_err());
+        // 製品が、書き出し先をリンクに替えても、外のファイルは読まない。
+        assert!(place.read_file(&data.join("kbp.bin")).is_err());
+        assert!(place.read_file(&data).is_err());
     }
 }
 
@@ -167,21 +173,27 @@ fn settings_know_what_they_run() {
 
     let head = "relay = \"relay.bin\"\ncontracts = \"c\"\n";
     for (text, why) in [
-        ("", "relay"),
-        (&format!("{head}[kbp]\nexe = \"kbp.bin\"\n"), "stand_in"),
+        ("", "1行目: 知らない項目か"),
+        (
+            &format!("{head}[kbp]\nexe = \"kbp.bin\"\n"),
+            "3行目: 知らない項目か",
+        ),
         (
             &format!("{head}[kbp]\nexe = \"no\"\nstand_in = true\n"),
             "照合値",
         ),
         (
             &format!("{head}[abc]\nexe = \"no\"\nstand_in = true\n"),
-            "abc",
+            "3行目: 知らない項目か",
         ),
         (
             &format!("{head}[acz]\nexe = \"../kbp.bin\"\nfolder = \"acz\"\nstand_in = true\n"),
             "中にない",
         ),
-        (&format!("{head}[limits]\ncall = 1\n"), "call"),
+        (
+            &format!("{head}[limits]\ncall = 1\n"),
+            "4行目: 知らない項目か",
+        ),
     ] {
         let error = stage.load(text).err().unwrap();
         assert!(error.contains(why), "{why}: {error}");
@@ -191,6 +203,8 @@ fn settings_know_what_they_run() {
         "ACZ_TOKEN = \"leaked\"",
         "limits = \"leaked\"",
         "x = \"leaked",
+        r#"relay = "a\"leaked" 5"#,
+        r#"limits = "a\"leaked""#,
     ] {
         let error = stage.load(&format!("{line}\n{head}")).err().unwrap();
         assert!(
