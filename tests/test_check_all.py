@@ -167,7 +167,7 @@ class CheckAllTest(unittest.TestCase):
         self.build("wmh")
         self.failing(3, "操作 wmh task edit")
 
-    def test_item4_references(self):  # IK-1：参照は、どの製品でも同じ対象の同じ版
+    def test_item4_references(self):  # IGK-1：参照は、どの製品でも同じ対象の同じ版
         wrong = ["wmh:task/%s@9" % TASK, "wmh:doc/%s@4" % ONLY_IN_WORLD, "wmh:doc/%s@2" % TASK, "wmh:task/%s@1" % ONLY_IN_WORLD]
         self.example("kbp")["refs"] += wrong  # C2：種類とIDの組で照合する
         self.build("kbp")
@@ -260,7 +260,7 @@ class CheckAllTest(unittest.TestCase):
         self.build("kbp")
         self.failing(6, "combine がないか、空", "tighten がないか、空", "readable 0: 答えが真偽値でない", "session 読んだ後: 値は")
 
-    def test_item6_every_kind_of_case(self):  # IK-4：送れない内容は届かない
+    def test_item6_every_kind_of_case(self):  # IGK-4：送れない内容は届かない
         wrong = {"combine": ("out", ALLOW), "readable": ("out", True), "tighten": ("out", ALLOW),
                  "propagate": ("after", [{"R": DENY, "K": ALLOW}]), "session": ("out", ALLOW), "resync": ("keep", ALLOW)}
         for kind, (field, value) in wrong.items():
