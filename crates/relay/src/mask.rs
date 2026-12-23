@@ -14,6 +14,13 @@ pub struct Mask {
     tokens: Vec<Vec<u8>>,
 }
 
+/// 値そのものと、JSONの文字列の中に書かれた形。
+fn forms(text: &str, raw: &[u8]) -> [Vec<u8>; 2] {
+    let quoted = json!(text).to_string();
+    let inside = quoted.as_bytes()[1..quoted.len() - 1].to_vec();
+    [inside, raw.to_vec()]
+}
+
 impl Mask {
     pub fn from_env() -> Mask {
         let mut tokens = Vec::new();
@@ -21,12 +28,23 @@ impl Mask {
             if !key.eq_ignore_ascii_case("ACZ_TOKEN") || value.is_empty() {
                 continue;
             }
-            let quoted = json!(value.to_string_lossy()).to_string();
-            tokens.push(quoted.as_bytes()[1..quoted.len() - 1].to_vec());
-            tokens.push(value.as_encoded_bytes().to_vec());
+            tokens.extend(forms(&value.to_string_lossy(), value.as_encoded_bytes()));
         }
-        tokens.sort_by_key(|t| std::cmp::Reverse(t.len()));
-        Mask { tokens }
+        let mut mask = Mask { tokens };
+        mask.sort();
+        mask
+    }
+
+    /// 伏せる値を足す。台本が、呼び出しの途中で秘密を替えるときに使う。
+    pub fn add(&mut self, token: &str) {
+        if !token.is_empty() {
+            self.tokens.extend(forms(token, token.as_bytes()));
+            self.sort();
+        }
+    }
+
+    fn sort(&mut self) {
+        self.tokens.sort_by_key(|t| std::cmp::Reverse(t.len()));
     }
 
     fn hide(&self, bytes: &[u8]) -> Vec<u8> {

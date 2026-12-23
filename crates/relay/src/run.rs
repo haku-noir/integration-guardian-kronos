@@ -40,29 +40,51 @@ fn hold(stream: &Shared) -> std::sync::MutexGuard<'_, Stream> {
     stream.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// `read_stdin` なら、中継役の標準入力を本物へ流しながら取っておく。違えば、そのまま引き継ぐ。
+/// 本物の標準入力。
+pub enum Input {
+    /// 中継役のものを、そのまま引き継ぐ。
+    Inherit,
+    /// 中継役のものを、本物へ流しながら取っておく。
+    Stream,
+    /// 中継役が用意した中身。
+    Given(Vec<u8>),
+}
+
+/// `env` は、引き継ぐ環境変数から替える分。`None` は、消す。
 pub fn run(
     real: &Path,
     args: &[OsString],
-    read_stdin: bool,
+    env: &[(String, Option<String>)],
+    input: Input,
     (out, err): (impl Write + Send + 'static, impl Write + Send + 'static),
 ) -> Result<Done, String> {
-    let mut child = Command::new(real)
+    let mut command = Command::new(real);
+    for (name, value) in env {
+        match value {
+            Some(value) => command.env(name, value),
+            None => command.env_remove(name),
+        };
+    }
+    let mut child = command
         .args(args)
-        .stdin(if read_stdin {
-            Stdio::piped()
-        } else {
-            Stdio::inherit()
+        .stdin(match input {
+            Input::Inherit => Stdio::inherit(),
+            _ => Stdio::piped(),
         })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("本物を起動できない: {e}"))?;
     // 本物が読むのをやめても、呼ぶ側が書いた分は、記録のために読み続ける。
-    let input = child
-        .stdin
-        .take()
-        .map(|pipe| copy(std::io::stdin(), pipe, true));
+    let input = match (input, child.stdin.take()) {
+        (Input::Stream, Some(pipe)) => Some(copy(std::io::stdin(), pipe, true)),
+        (Input::Given(bytes), Some(mut pipe)) => {
+            // 本物が読まずに終わってもよいので、書けたかは見ない。
+            thread::spawn(move || pipe.write_all(&bytes));
+            None
+        }
+        _ => None,
+    };
     let streams = match (child.stdout.take(), child.stderr.take()) {
         (Some(stdout), Some(stderr)) => [copy(stdout, out, false), copy(stderr, err, false)],
         _ => return Err("本物の出力を受け取れない".into()),

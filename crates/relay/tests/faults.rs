@@ -100,10 +100,10 @@ fn rows_are_chosen_by_condition_and_count() {
     assert_eq!(
         state(&stage),
         json!({
-            "二回目": {"matched": 6, "used": 1, "times": 1},
-            "語": {"matched": 2, "used": 2, "times": "all"},
-            "二回分": {"matched": 6, "used": 2, "times": 2},
-            "使わない": {"matched": 0, "used": 0, "times": 1},
+            "二回目": {"matched": 6, "used": 1, "missed": 0, "times": 1},
+            "語": {"matched": 2, "used": 2, "missed": 0, "times": "all"},
+            "二回分": {"matched": 6, "used": 2, "missed": 0, "times": 2},
+            "使わない": {"matched": 0, "used": 0, "missed": 0, "times": 1},
         })
     );
 }
@@ -135,6 +135,13 @@ fn script_errors_stop_before_the_real_one() {
         refuse("wmh", "ok", Value::Null),
         refuse("wmh", "blocked", Value::Null),
         refuse("kbp", "busy", json!("WMH-1")),
+        json!([{"name": "a", "product": "wmh", "do": "rewrite_reply"}]),
+        json!([{"name": "a", "product": "wmh", "do": "rewrite_reply", "remove": ["data"]}]),
+        json!([{"name": "a", "product": "wmh", "do": "rewrite_reply", "sets": {"$.a": 1}}]),
+        json!([{"name": "a", "product": "wmh", "do": "rewrite_call"}]),
+        json!([{"name": "a", "product": "wmh", "do": "rewrite_call", "args": {"remove": ["for"]}}]),
+        json!([{"name": "a", "product": "wmh", "do": "rewrite_call", "env": {"set": {"A": 1}}}]),
+        json!([{"name": "a", "product": "wmh", "do": "rewrite_call", "envs": {}}]),
     ];
     let check = |what: &str| {
         let output = run(stage.wmh(&["echo"]), None);
@@ -392,6 +399,221 @@ fn a_row_is_used_once_by_calls_at_the_same_time() {
     assert_eq!(exits, [0, 0, 0, 0, 0, 0, 0, 98]);
     assert_eq!(
         state(&stage)["一回"],
-        json!({"matched": 8, "used": 1, "times": 1})
+        json!({"matched": 8, "used": 1, "missed": 0, "times": 1})
     );
+}
+
+fn json_of(stage: &Stage, name: &str) -> Value {
+    serde_json::from_str(&file(stage, name)).unwrap()
+}
+
+fn kinds(end: &Value) -> Vec<&str> {
+    let violations = end["check"]["violations"].as_array().unwrap().iter();
+    violations.map(|v| v["kind"].as_str().unwrap()).collect()
+}
+
+#[test]
+fn version_changes_only_the_versions_in_the_reply() {
+    let stage = Stage::new("version");
+    script(
+        &stage,
+        json!([{"name": "古い版", "product": "kbp", "times": "all", "do": "version", "value": "0.8"}]),
+    );
+    let reply = r#"{"contract":"0.9","data":{"contract":"0.9"},"ok":true}"#;
+    fs::write(stage.dir.join("reply.json"), format!("{reply}\n")).unwrap();
+    for (op, data) in [("version", "0.8"), ("show", "0.9")] {
+        let output = run(kbp(&stage, &[op, "--json"]), None);
+        let got: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(
+            (&got["contract"], &got["data"]["contract"]),
+            (&json!("0.8"), &json!(data))
+        );
+        assert!(output.stdout.ends_with(b"\n"));
+        // 照合するのは、本物の返事。
+        let end = ends(&stage).pop().unwrap();
+        assert!(!kinds(&end).contains(&"version"));
+        assert_eq!(end["stdout"], json!(format!("{reply}\n")));
+        assert_eq!(end["sent"]["stdout"], json!(text(&output.stdout)));
+    }
+    // 版のない返事は、そのまま渡して、空振りにする。
+    fs::write(stage.dir.join("reply.json"), "plain").unwrap();
+    let output = run(kbp(&stage, &["show"]), None);
+    assert_eq!(text(&output.stdout), "plain");
+    let end = ends(&stage).pop().unwrap();
+    assert_eq!((&end["missed"], end.get("fault")), (&json!("古い版"), None));
+    let count = json!({"matched": 3, "used": 2, "missed": 1, "times": "all"});
+    assert_eq!(state(&stage)["古い版"], count);
+}
+
+#[test]
+fn rewrite_reply_replaces_and_removes_places_in_the_reply() {
+    let stage = Stage::new("reply");
+    let row = |name: &str, set: Value, remove: Value| json!({"name": name, "product": "kbp", "do": "rewrite_reply", "set": set, "remove": remove});
+    script(
+        &stage,
+        json!([
+            {"name": "ない場所", "product": "kbp", "contains": "--one", "do": "rewrite_reply",
+             "set": {"$.data.items[*].ai": "x", "$.data.none": 1}},
+            row(
+                "替える",
+                json!({"$.data.items[*].ai": "allow"}),
+                json!(["$.data.items[0].x"])
+            ),
+        ]),
+    );
+    let reply = r#"{"data":{"items":[{"ai":"a","x":1},{"ai":"b"}]},"ok":true}"#;
+    fs::write(stage.dir.join("reply.json"), reply).unwrap();
+    // 替える所が一つでもなければ、何も替えない。
+    let missed = run(kbp(&stage, &["show", "--one"]), None);
+    assert_eq!(text(&missed.stdout), reply);
+    let output = run(kbp(&stage, &["show"]), None);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&output.stdout).unwrap(),
+        json!({"data": {"items": [{"ai": "allow"}, {"ai": "allow"}]}, "ok": true})
+    );
+    let rows = ends(&stage);
+    assert_eq!(rows[0]["missed"], "ない場所");
+    assert_eq!(
+        (&rows[1]["fault"], &rows[1]["stdout"]),
+        (&json!("替える"), &json!(reply))
+    );
+    assert_eq!(state(&stage)["ない場所"]["used"], 0);
+}
+
+#[test]
+fn a_new_operation_id_makes_the_real_one_accept_twice() {
+    let rows = json!([{"name": "新しいID", "product": "kbp", "op": "capture", "nth": 2,
+                       "do": "rewrite_call", "args": {"set": {"--op": "new"}}}]);
+    for (name, lines) in [("same", 1), ("fresh", 2)] {
+        let stage = Stage::new(name);
+        if name == "fresh" {
+            script(&stage, rows.clone());
+        }
+        for _ in 0..2 {
+            let output = run(kbp(&stage, &["capture", "--json", "--op", A]), None);
+            assert_eq!(exit(&output), 0);
+        }
+        let accepted = file(&stage, "accepted.log");
+        assert_eq!(accepted.lines().count(), lines, "{name}");
+        if name == "same" {
+            continue;
+        }
+        let new = accepted.lines().nth(1).unwrap();
+        assert_eq!(new.len(), 26);
+        let end = ends(&stage).pop().unwrap();
+        assert_eq!(
+            end["called"],
+            json!({"args": ["capture", "--json", "--op", new]})
+        );
+        assert_eq!(stage.rows()[2]["args"][3], A);
+        // 返事と標準エラーは、本物に渡したIDで照らす。
+        assert!(!kinds(&end).contains(&"stderr_op"));
+    }
+}
+
+#[test]
+fn rewrite_call_changes_the_environment_and_arguments() {
+    let stage = Stage::new("env");
+    let row = |name: &str, edit: Value| {
+        let mut row = json!({"name": name, "product": "kbp", "do": "rewrite_call"});
+        row.as_object_mut()
+            .unwrap()
+            .extend(edit.as_object().unwrap().clone());
+        row
+    };
+    script(
+        &stage,
+        json!([
+            row(
+                "ない",
+                json!({"contains": "--one", "env": {"remove": ["KBP_NONE"]}})
+            ),
+            row(
+                "替える",
+                json!({"env": {"set": {"KBP_FOR": "ai", "ACZ_TOKEN": "new-secret"}}})
+            ),
+            row(
+                "消す",
+                json!({"env": {"remove": ["KBP_FOR"]}, "args": {"remove": ["--for"]}})
+            ),
+        ]),
+    );
+    let call = |extra: &[&str]| {
+        let args = [&["capture", "--for", "human", "--op", A], extra].concat();
+        let mut command = kbp(&stage, &args);
+        command
+            .env("KBP_FOR", "human")
+            .env("ACZ_TOKEN", "old-secret");
+        assert_eq!(exit(&run(command, None)), 0);
+        (json_of(&stage, "seen.json"), ends(&stage).pop().unwrap())
+    };
+    let (seen, end) = call(&["--one"]);
+    assert_eq!(
+        (&seen["for"], &end["missed"]),
+        (&json!("human"), &json!("ない"))
+    );
+    assert_eq!(end.get("called"), None);
+    let (seen, end) = call(&[]);
+    assert_eq!(
+        (&seen["for"], &seen["token"]),
+        (&json!("ai"), &json!("new-secret"))
+    );
+    let env = json!({"KBP_FOR": "ai", "ACZ_TOKEN": "[伏せた値]"});
+    assert_eq!(end["called"], json!({"env": env}));
+    let (seen, end) = call(&[]);
+    assert_eq!(seen["for"], Value::Null);
+    assert_eq!(seen["args"], json!(["capture", "--op", A]));
+    assert_eq!(end["called"]["env"], json!({"KBP_FOR": null}));
+    let record = file(&stage, "records/calls.jsonl");
+    assert!(!record.contains("new-secret") && !record.contains("old-secret"));
+    // 始まりの行は、呼ぶ側が渡したもの。
+    assert!(
+        stage
+            .rows()
+            .iter()
+            .step_by(2)
+            .all(|r| r["env"]["KBP_FOR"] == "human")
+    );
+}
+
+#[test]
+fn rewrite_call_changes_the_input_and_keeps_the_callers_violations() {
+    let stage = Stage::new("input");
+    let row = |name: &str, set: Value| json!({"name": name, "product": "kbp", "do": "rewrite_call", "input": {"set": set}});
+    script(
+        &stage,
+        json!([
+            row("壊す", json!({"$.body": 5})),
+            row("直す", json!({"$.body": "直した"})),
+            row("ファイル", json!({"$.body": "別"})),
+            row("ない", json!({"$.none": 1})),
+        ]),
+    );
+    let stdin = ["capture", "--json", "--input", "-"];
+    // 台本が壊した入力は、呼ぶ側の誤りにしない。呼ぶ側の誤りは、直して渡しても残る。
+    for (before, after, callers) in [
+        (r#"{"body":"元"}"#, r#"{"body":5}"#, false),
+        (r#"{"body":1}"#, r#"{"body":"直した"}"#, true),
+    ] {
+        let output = run(kbp(&stage, &stdin), Some(before.as_bytes()));
+        assert_eq!(exit(&output), 0);
+        assert_eq!(json_of(&stage, "seen.json")["input"], after);
+        let end = ends(&stage).pop().unwrap();
+        assert_eq!(end["stdin"], before);
+        assert_eq!(end["called"], json!({"input": after}));
+        assert_eq!(kinds(&end).contains(&"caller_input"), callers, "{before}");
+    }
+
+    let original = r#"{"body":"元"}"#;
+    fs::write(stage.dir.join("in.json"), original).unwrap();
+    run(kbp(&stage, &["capture", "--input", "in.json"]), None);
+    let seen = json_of(&stage, "seen.json");
+    assert_eq!(seen["input"], r#"{"body":"別"}"#);
+    assert!(seen["args"][2].as_str().unwrap().contains("inputs"));
+    assert_eq!(file(&stage, "in.json"), original);
+
+    // 替える所がなければ、読み切った入力を、そのまま渡す。
+    run(kbp(&stage, &stdin), Some(original.as_bytes()));
+    assert_eq!(json_of(&stage, "seen.json")["input"], original);
+    assert_eq!(ends(&stage).pop().unwrap()["missed"], "ない");
 }

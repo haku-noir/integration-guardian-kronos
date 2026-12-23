@@ -13,6 +13,7 @@ use serde_json::{Map, Value, json};
 
 use crate::config::{PRODUCTS, Setup};
 use crate::record;
+use crate::rewrite::{CallEdit, Edit};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -51,6 +52,9 @@ pub enum Action {
     StopBefore {},
     DropReply {},
     Gate { when: When, limit_ms: Option<u64> },
+    Version { value: String },
+    RewriteReply(Edit),
+    RewriteCall(Box<CallEdit>),
 }
 
 /// 呼び出しに当てはまった行。
@@ -68,6 +72,10 @@ pub enum Act {
     DropReply,
     /// 待つ時と、上限（ミリ秒）。
     Gate(When, u64),
+    /// 返事の約束の版。
+    Version(String),
+    RewriteReply(Edit),
+    RewriteCall(Box<CallEdit>),
 }
 
 /// 呼ぶ側に渡すもの。
@@ -133,6 +141,8 @@ struct Count {
     /// 条件に当てはまった呼び出しの数。
     matched: u64,
     used: u64,
+    /// 当てはまったが、替える所がなかった数。`used` には数えない。
+    missed: u64,
     /// 使える回数（数か `"all"`）。
     times: Value,
 }
@@ -180,6 +190,9 @@ pub fn claim(setup: &Setup, args: &[String]) -> Result<Option<Fired>, String> {
         Action::StopBefore {} => Act::StopBefore,
         Action::DropReply {} => Act::DropReply,
         Action::Gate { when, limit_ms } => Act::Gate(*when, limit_ms.unwrap_or(60_000)),
+        Action::Version { value } => Act::Version(value.clone()),
+        Action::RewriteReply(edit) => Act::RewriteReply(edit.clone()),
+        Action::RewriteCall(edit) => Act::RewriteCall(edit.clone()),
     };
     Ok(Some(Fired {
         name: row.head.name.clone(),
@@ -252,11 +265,41 @@ fn row(map: Map<String, Value>, catalogs: &BTreeMap<&str, Catalog>) -> Result<Ro
             return Err(format!("{product} の rule は {prefix}<番号>"));
         }
     }
+    match &action {
+        Action::RewriteReply(edit) => {
+            if edit.is_empty() {
+                return Err("替える所がない".into());
+            }
+            edit.check_paths()?;
+        }
+        Action::RewriteCall(edit) => check_call(edit)?,
+        _ => {}
+    }
     Ok(Row {
         head,
         times,
         action,
     })
+}
+
+fn check_call(edit: &CallEdit) -> Result<(), String> {
+    let CallEdit { args, env, input } = edit;
+    if args.is_empty() && env.is_empty() && input.is_empty() {
+        return Err("替える所がない".into());
+    }
+    let mut names = args.set.keys().chain(&args.remove);
+    if names.any(|name| !name.starts_with("--") || name.contains('=')) {
+        return Err("args には、`--` で始まる名前を書く".into());
+    }
+    let mut vars = env.set.keys().chain(&env.remove);
+    if vars.any(|name| name.is_empty() || name.contains(['=', '\0'])) {
+        return Err("env の名前が違う".into());
+    }
+    let text = |v: &Value| v.as_str().is_some_and(|v| !v.contains('\0'));
+    if !args.set.values().chain(env.set.values()).all(text) {
+        return Err("args と env の値は文字列".into());
+    }
+    input.check_paths()
 }
 
 /// 当てはまる行のそれぞれで回数を数え、上から見て、最初に使える行を使う。
@@ -265,6 +308,42 @@ fn count<'a>(
     rows: &'a [Row],
     applies: impl Fn(&Head) -> bool,
 ) -> Result<Option<&'a Row>, String> {
+    update(setup, |state| {
+        let mut fired = None;
+        for row in rows {
+            let count = state.entry(row.head.name.clone()).or_default();
+            count.times = row.times.map_or_else(|| json!("all"), Value::from);
+            if !applies(&row.head) {
+                continue;
+            }
+            count.matched += 1;
+            if fired.is_none()
+                && count.matched >= row.head.nth.unwrap_or(1)
+                && row.times.is_none_or(|times| count.used < times)
+            {
+                count.used += 1;
+                fired = Some(row);
+            }
+        }
+        fired
+    })
+}
+
+/// 使った回を、空振りに数え直す。
+pub fn missed(setup: &Setup, name: &str) -> Result<(), String> {
+    update(setup, |state| {
+        if let Some(count) = state.get_mut(name) {
+            count.used = count.used.saturating_sub(1);
+            count.missed += 1;
+        }
+    })
+}
+
+/// 記録の鍵を持って、回数の控えを読み、書き換える。
+fn update<T>(
+    setup: &Setup,
+    change: impl FnOnce(&mut BTreeMap<String, Count>) -> T,
+) -> Result<T, String> {
     let failed = |e: std::io::Error| format!("台本の回数を書けない: {e}");
     let _lock = record::lock(&setup.records).map_err(failed)?;
     let path = setup.records.join("faults-state.json");
@@ -274,27 +353,12 @@ fn count<'a>(
         Err(e) if e.kind() == ErrorKind::NotFound => BTreeMap::new(),
         Err(e) => return Err(failed(e)),
     };
-    let mut fired = None;
-    for row in rows {
-        let count = state.entry(row.head.name.clone()).or_default();
-        count.times = row.times.map_or_else(|| json!("all"), Value::from);
-        if !applies(&row.head) {
-            continue;
-        }
-        count.matched += 1;
-        if fired.is_none()
-            && count.matched >= row.head.nth.unwrap_or(1)
-            && row.times.is_none_or(|times| count.used < times)
-        {
-            count.used += 1;
-            fired = Some(row);
-        }
-    }
+    let result = change(&mut state);
     let next = setup.records.join("faults-state.tmp");
     fs::write(&next, format!("{}\n", json!(state)))
         .and_then(|()| fs::rename(&next, &path))
         .map_err(failed)?;
-    Ok(fired)
+    Ok(result)
 }
 
 /// 約束の形の、断る返事。`--json` がなければ、標準エラーの1行と終了コードだけ。
