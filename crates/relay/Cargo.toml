@@ -1,0 +1,22 @@
+[package]
+name = "relay"
+description = "本物の製品の前に置き、やり取りを記録して約束に照らす中継役"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+rust-version = "1.89"
+
+[dependencies]
+contract-check = { path = "../contract-check" }
+humantime = "2"
+same-file = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(windows)'.dependencies]
+win32job = "2"
+
+[lints]
+workspace = true
