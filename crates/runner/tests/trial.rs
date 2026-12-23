@@ -165,7 +165,7 @@ fn a_server_is_killed_and_started_again() {
 fn mistakes_of_the_steps_are_problems() {
     let op = ulid::new();
     let ready = Cell::new(false);
-    let cases: [(&str, Steps); 8] = [
+    let cases: [(&str, Steps); 10] = [
         ("異常終了", &|_| panic!("手順の誤り")),
         ("重なる", &|t| {
             t.run(call("版", &["version"]))?;
@@ -176,6 +176,18 @@ fn mistakes_of_the_steps_are_problems() {
         }),
         ("場所の外", &|t| {
             t.run(call("外", &["init", "--data", "../../.."])).map(drop)
+        }),
+        // 足した環境変数で、場所の外や、ほかの実行ファイルに向ける。
+        ("場所の外を指す: KBP_CONFIG", &|t| {
+            let mut request = call("設定", &["version"]);
+            let outside = std::env::temp_dir().into_os_string();
+            request.env.insert("KBP_CONFIG".into(), outside);
+            t.run(request).map(drop)
+        }),
+        ("足せない環境変数", &|t| {
+            let mut request = call("道", &["version"]);
+            request.env.insert("PATH".into(), "".into());
+            t.run(request).map(drop)
         }),
         ("終わりを確かめていない", &|t| {
             t.start(capture("投げたまま", &op)).map(drop)

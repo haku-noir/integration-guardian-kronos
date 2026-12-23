@@ -88,7 +88,8 @@ impl Settings {
     /// 相対パスは、設定ファイルのフォルダから数える。
     pub fn load(path: &Path) -> Result<Settings, String> {
         let text = fs::read_to_string(path).map_err(|e| format!("設定を読めない: {e}"))?;
-        let file: File = toml::from_str(&text).map_err(|e| format!("設定の形が違う: {e}"))?;
+        let file: File =
+            toml::from_str(&text).map_err(|e| format!("設定の形が違う: {}", reason(&text, &e)))?;
         let base = absolute(path).map_err(|e| format!("設定の場所が分からない: {e}"))?;
         let from_base = |path: PathBuf| base.with_file_name("").join(path);
 
@@ -104,7 +105,15 @@ impl Settings {
             };
             let folder = folder.map(from_base);
             let exe = match &folder {
-                Some(folder) => folder.join(exe),
+                Some(folder) => {
+                    let real = |path: &Path| {
+                        let failed = |e| format!("{name} の場所を確かめられない: {e}");
+                        path.canonicalize().map_err(failed)
+                    };
+                    let (exe, whole) = (real(&folder.join(exe))?, real(folder)?);
+                    let inside = exe.strip_prefix(whole);
+                    folder.join(inside.map_err(|_| format!("{name} の exe が、folder の中にない"))?)
+                }
                 None => from_base(exe),
             };
             // 代役は、隣の `stand-in.toml` がないと動かない。
@@ -149,6 +158,14 @@ impl Settings {
         }
         Ok(())
     }
+}
+
+/// TOMLの誤りの文。元の行や値には鍵があり得るので、行の番号と、値を除いた理由だけにする。
+pub fn reason(text: &str, error: &toml::de::Error) -> String {
+    let start = error.span().map_or(0, |span| span.start);
+    let line = text.bytes().take(start).filter(|&b| b == b'\n').count() + 1;
+    let kept = error.message().split('"').step_by(2);
+    format!("{line}行目: {}", kept.collect::<Vec<_>>().join("…"))
 }
 
 fn hex(hash: Sha256) -> String {

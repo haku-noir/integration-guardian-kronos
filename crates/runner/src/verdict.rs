@@ -3,6 +3,7 @@
 //! 「合格」と言う条件を狭く決め、当てはまらないものは、すべて不合格か無効にする。
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::{self, Display, Formatter};
 
 use serde::Serialize;
 use serde_json::Value;
@@ -30,6 +31,23 @@ pub struct Violation {
     pub op: String,
     pub kind: String,
     pub message: String,
+}
+
+impl Display for Violation {
+    fn fmt(&self, f: &mut Formatter) -> fmt::Result {
+        let Violation {
+            call,
+            label,
+            product,
+            op,
+            kind,
+            message,
+        } = self;
+        write!(
+            f,
+            "製品の違反（呼び出し{call}「{label}」、{product} {op}、{kind}）: {message}"
+        )
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -84,31 +102,15 @@ pub fn judge(plan: &Plan, guarded: bool, seen: &Seen) -> Judged {
         (allowed.at, allowed.product, allowed.op, allowed.kind)
             == (&v.label, &v.product, &v.op, &v.kind)
     };
-    let found = |allowed: &Allowed| {
-        let same = seen.violations.iter().filter(|v| matches(allowed, v));
-        same.count()
-    };
+    let all = &seen.violations;
+    let found = |allowed: &Allowed| all.iter().filter(|v| matches(allowed, v)).count();
+    let permits = |a: &Allowed, v: &Violation| matches(a, v) && found(a) <= a.count;
     // 製品の違反は、中継役が実際に見た証拠で、ほかの所が壊れていても消えない。だから、試験の側の
     // 誤り（無効）より先に見る。守りを外した流れでも同じで、「守りが効いている」とは扱わない。
-    let unexpected = seen.violations.iter().filter(|v| {
-        !plan
-            .allows
-            .iter()
-            .any(|a| matches(a, v) && found(a) <= a.count)
-    });
-    let violations: Vec<String> = unexpected
-        .map(|v| {
-            let Violation {
-                call,
-                product,
-                op,
-                kind,
-                message,
-                label,
-            } = v;
-            format!("製品の違反（呼び出し{call}「{label}」、{product} {op}、{kind}）: {message}")
-        })
-        .collect();
+    let unexpected = all
+        .iter()
+        .filter(|v| !plan.allows.iter().any(|a| permits(a, v)));
+    let violations: Vec<String> = unexpected.map(Violation::to_string).collect();
     if !violations.is_empty() {
         let problems = seen.problems.iter().cloned();
         return Judged::new(
@@ -119,13 +121,9 @@ pub fn judge(plan: &Plan, guarded: bool, seen: &Seen) -> Judged {
 
     let mut problems = seen.problems.clone();
     for allowed in &plan.allows {
-        let (
-            found,
-            Allowed {
-                at, count, kind, ..
-            },
-        ) = (found(allowed), allowed);
-        if found < *count {
+        let (found, count) = (found(allowed), allowed.count);
+        let (at, kind) = (allowed.at, allowed.kind);
+        if found < count {
             problems.push(format!(
                 "出ると書いた違反が足りない（「{at}」、{kind}）: {count}件のうち{found}件"
             ));
@@ -511,7 +509,7 @@ mod tests {
 
     #[test]
     fn a_badly_written_scenario_is_invalid() {
-        let changes: [fn(&mut Plan); 13] = [
+        let changes: [fn(&mut Plan); 16] = [
             |p| p.id = "a/b",
             |p| p.rules.clear(),
             |p| p.rules.push("IGK-13"),
@@ -523,6 +521,9 @@ mod tests {
             |p| p.unguarded.falls.clear(),
             |p| p.unguarded.falls.push(("ない", json!(1))),
             |p| p.faults[0].at.clear(),
+            |p| p.faults[0].row["args"] = json!({"set": {"--data": "x"}}),
+            |p| p.faults[0].row["env"] = json!({"set": {"kbp_config": "x"}}),
+            |p| p.unguarded.faults[0].row["env"] = json!({"remove": ["WMH_DATA"]}),
             |p| {
                 p.allows.push(Allowed {
                     at: "1回目",

@@ -93,7 +93,7 @@ fn a_data_root_outside_the_place_stops_the_call() {
     let place = Place::create(&stage.settings(), "one", &["kbp"], &[]).unwrap();
     let check = |args: &[&str]| {
         let args: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
-        place.check_roots(&args)
+        place.check_roots(&place.env().unwrap(), &args)
     };
     let outside = stage.0.to_string_lossy().into_owned();
     let inside = place.dir.join("data/new").to_string_lossy().into_owned();
@@ -177,9 +177,25 @@ fn settings_know_what_they_run() {
             &format!("{head}[abc]\nexe = \"no\"\nstand_in = true\n"),
             "abc",
         ),
+        (
+            &format!("{head}[acz]\nexe = \"../kbp.bin\"\nfolder = \"acz\"\nstand_in = true\n"),
+            "中にない",
+        ),
         (&format!("{head}[limits]\ncall = 1\n"), "call"),
     ] {
         let error = stage.load(text).err().unwrap();
         assert!(error.contains(why), "{why}: {error}");
+    }
+    // 書き間違えた行に鍵があっても、誤りの文に出さない。
+    for line in [
+        "ACZ_TOKEN = \"leaked\"",
+        "limits = \"leaked\"",
+        "x = \"leaked",
+    ] {
+        let error = stage.load(&format!("{line}\n{head}")).err().unwrap();
+        assert!(
+            error.contains("1行目") && !error.contains("leaked"),
+            "{error}"
+        );
     }
 }

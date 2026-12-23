@@ -2,7 +2,7 @@
 
 use std::env;
 use std::ffi::OsString;
-use std::fs;
+use std::fs::{self, File};
 use std::path::PathBuf;
 use std::process::exit;
 use std::thread;
@@ -67,11 +67,16 @@ fn run(args: &[OsString]) -> Result<i32, String> {
     let whole = only.is_empty();
     chosen.retain(|s| whole || only.iter().any(|id| s.plan.id == id));
 
+    // 同時に始めた実行が、互いの結果を上書きしないように、終わるまで押さえる。
+    fs::create_dir_all(&out).map_err(|e| format!("結果のフォルダを作れない: {e}"))?;
+    let lock = File::create(out.join("runner.lock"));
+    let lock = lock.map_err(|e| format!("結果のフォルダを使えない: {e}"))?;
+    lock.try_lock()
+        .map_err(|_| "結果のフォルダを、ほかの実行が使っている")?;
     // 前の結果を、今回のものと取り違えないようにする。
     if out.join("result.json").exists() || out.join("passed.json").exists() {
         return Err("結果のフォルダに、前の結果がある".into());
     }
-    fs::create_dir_all(&out).map_err(|e| format!("結果のフォルダを作れない: {e}"))?;
     let report = suite::run(&Settings::load(&settings)?, &chosen, jobs);
     print!("{}", report.table(whole));
     report.write(&out, whole)?;

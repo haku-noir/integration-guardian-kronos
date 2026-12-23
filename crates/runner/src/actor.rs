@@ -3,12 +3,15 @@
 //! エージェントの値は、ふつうはACZが子プロセスに渡す。ここでは、進行役が代わりに用意する。
 
 use std::cell::Cell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::ffi::OsString;
+use std::fmt::{self, Formatter};
 use std::fs;
 use std::path::PathBuf;
 
-use serde_json::{Map, Value, json};
+use serde::de::{Error, MapAccess, Visitor};
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::{Value, json};
 
 use crate::settings::digest_of;
 use crate::trial::{Call, Request, Started, Step, Trial};
@@ -131,16 +134,11 @@ impl<'t> Agent<'t> {
     pub fn next_turn(&self) -> Step<()> {
         let text = fs::read_to_string(&self.values)
             .map_err(|e| format!("会話の値のファイルを読めない: {e}"))?;
-        let values: Vec<Value> = text
-            .lines()
-            .map(|line| serde_json::from_str::<Value>(line).map(|row| row["ai"].clone()))
-            .collect::<Result<_, _>>()
-            .map_err(|e| format!("会話の値のファイルに、読めない行がある: {e}"))?;
         self.turn.set(self.turn.get() + 1);
-        self.begin(&strictest(&values)?)
+        self.begin(&strictest(&values(&text)?)?)
     }
 
-    fn begin(&self, value: &Value) -> Step<()> {
+    fn begin(&self, value: &Ai) -> Step<()> {
         let failed = |e| format!("Turnの用意ができない: {e}");
         fs::write(&self.values, format!("{}\n", json!({ "ai": value }))).map_err(failed)?;
         fs::write(&self.source, self.source()).map_err(failed)
@@ -184,51 +182,104 @@ impl<'t> Trial<'t> {
             values,
             source,
         };
-        agent.begin(&json!({"all": "allow", "except": {}}))?;
+        agent.begin(&Ai {
+            all: Word::Allow,
+            except: BTreeMap::new(),
+        })?;
         Ok(agent)
     }
 }
 
-/// プロバイダごとに、最も厳しい値（約束の4章）。
-fn strictest(values: &[Value]) -> Step<Value> {
-    let denies = |value: &Value, provider: &str| match &value["except"][provider] {
-        Value::Null => value["all"] == "deny",
-        own => own == "deny",
-    };
-    let known = |value: &&Value| value["all"] == "allow" || value["all"] == "deny";
-    if values.is_empty() || !values.iter().all(|value| known(&value)) {
-        return Err("会話の値の形が違う".into());
-    }
-    let word = |deny: bool| Value::from(if deny { "deny" } else { "allow" });
-    let all = values.iter().any(|value| value["all"] == "deny");
-    let named = values
-        .iter()
-        .filter_map(|value| value["except"].as_object());
-    let names: BTreeSet<&String> = named.flat_map(Map::keys).collect();
-    let except: Map<String, Value> = names
-        .into_iter()
-        .map(|name| (name, values.iter().any(|value| denies(value, name))))
-        .filter(|(_, deny)| *deny != all)
-        .map(|(name, deny)| (name.clone(), word(deny)))
-        .collect();
-    Ok(json!({"all": word(all), "except": except}))
+/// AIに送ってよいかの値（約束の4章）。書き方が違えば読まない。読み違えて、許可を広げないため。
+#[derive(Debug, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Ai {
+    all: Word,
+    #[serde(default, deserialize_with = "providers")]
+    except: BTreeMap<String, Word>,
 }
 
-/// 3製品と同じ試験データで確かめる。
-#[test]
-fn values_are_combined_like_the_products_do() {
-    let path = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../contracts/kbp-io/visibility-cases.json"
-    );
-    let cases: Value = serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
-    let cases = cases["combine"].as_array().unwrap();
-    assert!(cases.len() > 100);
-    for case in cases {
-        let combined = strictest(case["in"].as_array().unwrap()).unwrap();
-        // `except` に、`all` と同じ値があってもよい。
-        let expected = strictest(std::slice::from_ref(&case["out"])).unwrap();
-        assert_eq!(combined, expected, "{case}");
+/// 厳しい方を、大きくする。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Word {
+    Allow,
+    Deny,
+}
+
+fn providers<'de, D: Deserializer<'de>>(from: D) -> Result<BTreeMap<String, Word>, D::Error> {
+    struct Providers;
+    impl<'de> Visitor<'de> for Providers {
+        type Value = BTreeMap<String, Word>;
+
+        fn expecting(&self, f: &mut Formatter) -> fmt::Result {
+            f.write_str("プロバイダごとの値")
+        }
+
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+            let mut found = BTreeMap::new();
+            let letter = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b"-_".contains(&b);
+            while let Some((name, word)) = map.next_entry::<String, Word>()? {
+                let good = (1..=32).contains(&name.len()) && name.bytes().all(letter);
+                if !good || found.insert(name, word).is_some() {
+                    return Err(A::Error::custom("プロバイダの名前が違うか、二度ある"));
+                }
+            }
+            Ok(found)
+        }
     }
-    assert!(strictest(&[]).is_err() && strictest(&[json!({})]).is_err());
+    from.deserialize_map(Providers)
+}
+
+/// 会話の値のファイルの、全部の行の値。
+fn values(text: &str) -> Step<Vec<Ai>> {
+    #[derive(Deserialize)]
+    struct Line {
+        ai: Ai,
+    }
+    let lines = text.lines().map(serde_json::from_str::<Line>);
+    let values: Result<Vec<Ai>, _> = lines.map(|line| line.map(|line| line.ai)).collect();
+    values.map_err(|e| format!("会話の値のファイルに、読めない行がある: {e}"))
+}
+
+/// プロバイダごとに、最も厳しい値。
+fn strictest(values: &[Ai]) -> Step<Ai> {
+    let all = values.iter().map(|value| value.all).max();
+    let all = all.ok_or("会話の値がない")?;
+    let mut except = BTreeMap::new();
+    for name in values.iter().flat_map(|value| value.except.keys()) {
+        let words = values.iter().map(|v| *v.except.get(name).unwrap_or(&v.all));
+        let word = words.max().unwrap_or(all);
+        if word != all {
+            except.insert(name.clone(), word);
+        }
+    }
+    Ok(Ai { all, except })
+}
+
+/// 3製品と同じ試験データで確かめる。約束の書き方でない値は、許可とみなさない。
+#[test]
+fn values_are_read_and_combined_like_the_products_do() {
+    let path = "../../contracts/kbp-io/visibility-cases.json";
+    let cases: Value = serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
+    let read = |values: &Value| serde_json::from_value::<Vec<Ai>>(values.clone()).unwrap();
+    let combine = cases["combine"].as_array().unwrap();
+    assert!(combine.len() > 100);
+    for case in combine {
+        // `except` に、`all` と同じ値があってもよい。
+        let expected = strictest(&read(&json!([case["out"]])));
+        assert_eq!(strictest(&read(&case["in"])), expected, "{case}");
+    }
+    for case in cases["parse"].as_array().unwrap() {
+        let line = format!("{{\"ai\":{}}}", case["text"].as_str().unwrap());
+        assert_eq!(values(&line).is_ok(), case["ok"] == true, "{case}");
+    }
+    let mistake = r#"{"ai":{"all":"deny","except":{"claude":"mistake"}}}"#;
+    let twice = r#"{"ai":{"all":"deny"},"ai":{"all":"allow"}}"#;
+    assert!(
+        [mistake, twice, "{}"]
+            .iter()
+            .all(|line| values(line).is_err())
+    );
+    assert!(strictest(&[]).is_err());
 }

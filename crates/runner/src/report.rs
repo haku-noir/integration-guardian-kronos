@@ -49,13 +49,20 @@ fn now() -> String {
 impl Report {
     pub fn new(settings: &Settings, id: &str) -> Report {
         let bundle = fs::read(settings.contracts.join("bundle.json")).ok();
-        let bundle = bundle.and_then(|text| serde_json::from_slice::<Value>(&text).ok());
+        let mut bundle = bundle.and_then(|text| serde_json::from_slice::<Value>(&text).ok());
         let git = |args: &[&str]| -> Option<String> {
             let mut command = Command::new("git");
             command.arg("-C").arg(&settings.contracts).args(args);
             let output = command.output().ok().filter(|o| o.status.success())?;
             Some(String::from_utf8_lossy(&output.stdout).trim().to_owned())
         };
+        // 約束は、進行役とは別の所から渡されることがある。
+        if let Some(bundle) = &mut bundle {
+            bundle["commit"] = json!(git(&["rev-parse", "HEAD"]));
+            let changes = git(&["status", "--porcelain", "--", "."]);
+            bundle["changed"] = json!(changes.map(|text| !text.is_empty()));
+        }
+        let built = |text: &'static str| Some(text).filter(|text| !text.is_empty());
         let products: BTreeMap<&str, Value> = settings
             .products
             .iter()
@@ -82,9 +89,9 @@ impl Report {
                 "os": format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH),
                 "contracts": bundle,
                 "igk": {
-                    "commit": git(&["rev-parse", "HEAD"]),
-                    // 作業フォルダに、コミットしていない変更がある。
-                    "changed": git(&["status", "--porcelain"]).map(|text| !text.is_empty()),
+                    "commit": built(env!("IGK_COMMIT")),
+                    // 進行役のソースに、コミットしていない変更がある。
+                    "changed": built(env!("IGK_CHANGED")).map(|text| text == "true"),
                 },
                 "relay_sha256": settings.relay_sha256,
                 "products": products,
@@ -244,9 +251,13 @@ impl Report {
         for reason in texts(&body["reasons"]) {
             line(format!("- {reason}"));
         }
-        let changed = match body["igk"]["changed"].as_bool() {
-            Some(false) => "",
-            _ => "（コミットしていない変更がある）",
+        let clean = ["igk", "contracts"]
+            .iter()
+            .all(|from| body[from]["changed"] == false);
+        let changed = if clean {
+            ""
+        } else {
+            "（コミットしていない変更がある）"
         };
         line(format!(
             "- 約束の束 {}、IGK {}{changed}",

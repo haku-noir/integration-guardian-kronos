@@ -197,12 +197,7 @@ fn versions(
         reasons.push(at.clone());
         reasons
     };
-    let violations = seen.violations.iter().map(|v| {
-        format!(
-            "製品の違反（{} version、{}）: {}",
-            v.product, v.kind, v.message
-        )
-    });
+    let violations = seen.violations.iter().map(|v| v.to_string());
     let failed: Vec<String> = violations.chain(seen.leftovers).collect();
     if !failed.is_empty() {
         return Err((Outcome::Fail, told(failed)));

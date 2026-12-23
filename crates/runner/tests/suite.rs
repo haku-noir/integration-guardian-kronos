@@ -102,16 +102,25 @@ fn the_example_passes_as_a_stand_in() {
         64
     );
     assert!(body["contracts"]["bundle"].is_string());
-    assert_eq!(body["igk"]["commit"].as_str().unwrap().len(), 40);
-    assert!(body["igk"]["changed"].is_boolean());
+    for from in ["igk", "contracts"] {
+        assert_eq!(body[from]["commit"].as_str().unwrap().len(), 40);
+        assert!(body[from]["changed"].is_boolean());
+    }
     let flows = body["scenarios"][0]["flows"].as_array().unwrap();
     let counts: Vec<&Value> = flows.iter().map(|f| &f["checks"][4]["observed"]).collect();
     assert_eq!(counts, [1, 1, 2, 2]);
     // 通った場所は消す。
     assert_eq!(fs::read_dir(folder.0.join("places")).unwrap().count(), 0);
 
-    // 前の結果が残るフォルダには、書かない。
+    // 前の結果が残るフォルダと、ほかの実行が使っているフォルダには、書かない。
     assert_eq!(runner(&folder, &args).status.code(), Some(2));
+    fs::create_dir(folder.0.join("busy")).unwrap();
+    let lock = fs::File::create(folder.0.join("busy/runner.lock")).unwrap();
+    lock.lock().unwrap();
+    let busy = runner(&folder, &["run", "--settings", "igk.toml", "--out", "busy"]);
+    assert_eq!(busy.status.code(), Some(2));
+    assert_eq!(fs::read_dir(folder.0.join("busy")).unwrap().count(), 1);
+    drop(lock);
     for wrong in [
         &[
             "run",
@@ -348,6 +357,11 @@ fn nothing_run_is_not_a_pass() {
     let report = after(&folder, json!({"break": "version"}), |_| {});
     assert_eq!(report.outcome, Fail);
     assert!(report.body["scenarios"].as_array().unwrap().is_empty());
+    let reasons = report.body["reasons"].to_string();
+    assert!(
+        reasons.contains("製品の違反（呼び出し1「kbp」、kbp version、shape）"),
+        "{reasons}"
+    );
 }
 
 /// 本物の代役（`crates/stand-in`）。例を返せる分だけでは、シナリオは通らない。

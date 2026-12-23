@@ -138,15 +138,18 @@ impl<'t> Trial<'t> {
         if state.active.iter().any(|a| a.label == label) {
             return Err(format!("呼び出しの名前が重なる: {label}"));
         }
-        self.place.check_roots(&args)?;
         if let Some(input) = input {
             let path = self.place.dir.join("turn").join(format!("{label}.json"));
             fs::write(&path, input.to_string()).map_err(|e| format!("入力を書けない: {e}"))?;
             args.extend(["--input".to_owned(), path.to_string_lossy().into_owned()]);
         }
+        let ours = |name: &str| ["WMH_", "KBP_", "ACZ_"].iter().any(|p| name.starts_with(p));
+        if let Some(name) = added.keys().find(|name| !ours(name)) {
+            return Err(format!("足せない環境変数: {name}"));
+        }
         let mut env = self.place.env()?;
         env.extend(added);
-        let ours = |name: &str| ["WMH_", "KBP_", "ACZ_"].iter().any(|p| name.starts_with(p));
+        self.place.check_roots(&env, &args)?;
         let recorded: Map<String, Value> = env
             .iter()
             .filter(|(name, _)| ours(name))

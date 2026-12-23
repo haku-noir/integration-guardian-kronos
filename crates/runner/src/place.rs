@@ -13,7 +13,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use crate::PRODUCTS;
-use crate::settings::{Settings, files};
+use crate::settings::{Settings, files, reason};
 
 /// 受け継いでよい環境変数。外す名前を並べると漏れるので、要るものだけを渡す。
 const KEPT: [&str; 11] = [
@@ -48,6 +48,12 @@ const FOLDERS: [(&str, &str); 14] = [
     ("TEMP", "temp"),
     ("TMP", "temp"),
 ];
+
+/// 場所が決める環境変数。シナリオからは替えられない。
+pub fn is_fixed(name: &str) -> bool {
+    let mut names = FOLDERS.iter().map(|(name, _)| *name).chain(["PATH"]);
+    names.any(|fixed| fixed.eq_ignore_ascii_case(name))
+}
 
 pub struct Place {
     pub dir: PathBuf,
@@ -85,7 +91,8 @@ impl Place {
             let folder = place.dir.join("real").join(product);
             let exe = match &given.folder {
                 Some(source) => {
-                    let of_exe = given.exe.strip_prefix(source).unwrap_or(&given.exe);
+                    let of_exe = given.exe.strip_prefix(source);
+                    let of_exe = of_exe.map_err(|_| format!("{product} の exe が、folder の外"))?;
                     for name in files(source)?
                         .iter()
                         .filter(|name| Path::new(name) != of_exe)
@@ -174,11 +181,17 @@ impl Place {
         Ok(env)
     }
 
-    /// 呼び出しの前に、データの根元が場所の外を指していないかを見る。
-    pub fn check_roots(&self, args: &[String]) -> Result<(), String> {
-        let folders = FOLDERS.iter().map(|(_, folder)| self.dir.join(folder));
-        for folder in folders {
-            self.inside(&folder)?;
+    /// 呼び出しに渡す最後の値で、データの根元と設定が、場所の外を指していないかを見る。
+    pub fn check_roots(
+        &self,
+        env: &BTreeMap<String, OsString>,
+        args: &[String],
+    ) -> Result<(), String> {
+        for (name, folder) in env.iter().filter(|(n, _)| is_fixed(n) && *n != "PATH") {
+            self.inside(name, Path::new(folder))?;
+            if name.to_ascii_uppercase().ends_with("_CONFIG") {
+                self.check_config(Path::new(folder))?;
+            }
         }
         for (index, arg) in args.iter().enumerate() {
             let given = match arg.strip_prefix("--data") {
@@ -187,15 +200,19 @@ impl Place {
                 None => None,
             };
             if let Some(given) = given {
-                self.inside(&self.work().join(given))?;
+                self.inside("--data", Path::new(given))?;
             }
         }
-        match fs::read_to_string(self.dir.join("config/cosmos.toml")) {
+        Ok(())
+    }
+
+    fn check_config(&self, folder: &Path) -> Result<(), String> {
+        match fs::read_to_string(self.work().join(folder).join("cosmos.toml")) {
             Ok(text) => {
                 let table: toml::Table = toml::from_str(&text)
-                    .map_err(|e| format!("cosmos.toml の形が違う: {}", e.message()))?;
+                    .map_err(|e| format!("cosmos.toml の形が違う: {}", reason(&text, &e)))?;
                 match table.get("data_root").map(|root| root.as_str()) {
-                    Some(Some(root)) => self.inside(Path::new(root)),
+                    Some(Some(root)) => self.inside("data_root", Path::new(root)),
                     Some(None) => Err("cosmos.toml の data_root が文字列でない".into()),
                     None => Ok(()),
                 }
@@ -206,14 +223,11 @@ impl Place {
     }
 
     /// リンクをたどった先が、場所の中か。
-    fn inside(&self, path: &Path) -> Result<(), String> {
-        if under(path, &self.dir)? {
+    fn inside(&self, name: &str, path: &Path) -> Result<(), String> {
+        if under(&self.work().join(path), &self.dir)? {
             Ok(())
         } else {
-            Err(format!(
-                "データの根元が、場所の外を指す: {}",
-                path.display()
-            ))
+            Err(format!("場所の外を指す: {name}（{}）", path.display()))
         }
     }
 
@@ -269,6 +283,9 @@ fn not_real_data(places: &Path, parent: impl Fn(&str) -> Option<OsString>) -> Re
         from("WMH_DATA", ""),
         from("KBP_DATA", ""),
         from("ACZ_DATA", ""),
+        from("WMH_CONFIG", ""),
+        from("KBP_CONFIG", ""),
+        from("ACZ_CONFIG", ""),
     ];
     for real in real.into_iter().flatten().filter(|real| real.exists()) {
         if under(places, &real)? {
@@ -325,7 +342,7 @@ mod tests {
         let user = folder("user");
         let data = user.join("cosmos/igk");
         fs::create_dir_all(&data).unwrap();
-        for name in ["LOCALAPPDATA", "XDG_DATA_HOME", "KBP_DATA"] {
+        for name in ["LOCALAPPDATA", "XDG_DATA_HOME", "KBP_DATA", "KBP_CONFIG"] {
             let parent = |asked: &str| (asked == name).then(|| user.clone().into_os_string());
             assert!(not_real_data(&data, parent).is_err(), "{name}");
         }

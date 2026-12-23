@@ -219,16 +219,11 @@ impl Left {
             for key in ["product", "args", "env", "input", "fault"] {
                 row[key] = decoded_at(key, &start[key]);
             }
-            for key in [
-                "exit",
-                "stdout",
-                "stderr",
-                "stdin",
-                "sent",
-                "called",
-                "ai_added",
-                "ai_recreated",
-            ] {
+            let outcome = ["exit", "stdout", "stderr", "sent", "called"];
+            for key in outcome
+                .into_iter()
+                .chain(["stdin", "ai_added", "ai_recreated"])
+            {
                 row[key] = decoded_at(key, &end[key]);
             }
             if did.labels.contains_key(&call) {

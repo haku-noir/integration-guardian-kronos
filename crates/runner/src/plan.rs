@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 use serde_json::Value;
 
 use crate::PRODUCTS;
+use crate::place::is_fixed;
 
 /// 中継役の台本の1行と、それが起きるはずの呼び出し。
 pub struct Fault {
@@ -131,6 +132,20 @@ impl Plan {
         wrong(
             repeats(faults.iter().map(|f| f.name())),
             "台本の行の名前が重なる",
+        );
+        let moves = |fault: &&Fault| {
+            let named = |key: &str, test: fn(&str) -> bool| {
+                let edit = &fault.row[key];
+                let set = edit["set"].as_object();
+                let removed = edit["remove"].as_array().into_iter().flatten();
+                set.is_some_and(|set| set.keys().any(|name| test(name)))
+                    || removed.filter_map(Value::as_str).any(test)
+            };
+            named("args", |name| name == "--data") || named("env", is_fixed)
+        };
+        wrong(
+            faults.iter().any(moves),
+            "台本で、データの根元、設定、場所の環境変数を替えている",
         );
         let falls = &self.unguarded.falls;
         wrong(falls.is_empty(), "守りを外すと落ちる確かめがない");
