@@ -557,7 +557,8 @@ example("backup-restore.ok", "控えから戻す。今のDBが読めたので、
     "previous_place": "backups/wmh-20300401-1040.sqlite3"}, given={"backup": BK["id"]}, actor="U", env=H)
 example("backup-restore.database-broken", "今のDBが読めない。番号は飛ばし、控えの後の記録から当て直した。壊れたファイルは移して残した", [], {
     "backup": BK, "position": ulid("generation3", NOW) + ":125", "numbers": "skipped", "reapplied": {"visibility": 4, "redacted": 1},
-    "previous_place": "backups/broken-20300401-1040"}, given={"backup": BK["id"]}, actor="U", env=H)
+    "previous_place": "backups/broken-20300401-1040"}, given={"backup": BK["id"]}, actor="U", env=H,
+    warnings=[{"code": "restore_may_miss", "message": "今のDBが読めないまま戻した。控えの場所の記録に書けなかったことがあれば、当て直せていない"}])
 example("export.ok", "すべての版と公開範囲の値を、1行に1件のJSONで書き出す。人が行う", [], {
     "place": "外付けの保存場所/wmh-20300401.jsonl", "at": at(NOW), "schema": 1, "objects": 68, "bytes": 91824, "sha256": "ab" * 32},
         given={"to": "外付けの保存場所/wmh-20300401.jsonl"}, actor="U", env=H)
