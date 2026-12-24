@@ -517,9 +517,9 @@ ex("capture.actor-unknown", "capture", "操作する人が、WMHにいない", [
 ex("capture.actor-retired", "capture", "操作する人が、WMHで活動を終えている（actor-edit.retire の後）", [], error=err("not_permitted", "活動を終えた担当は、変更できない"), who="K", given=memo)
 ex("capture.actor-unverified", "capture", "WMHに尋ねられない間の、KBPがまだ確かめていない担当。WMHが戻れば、同じ操作IDで通る", [], error=err("unavailable",
    "担当の種別を、WMHで確かめられない。WMHに届かない。同じ操作IDで、後から送り直せる", next=["capture --op " + ulid("op-capture.actor-unverified", NOW)]), who=newcomer, given=memo)
-older = "wmh の約束は0.8で、この kbp（0.9）とつながらない。wmh を更新してください"
+older = "WMHと約束の版が合わないので、担当を確かめられない。WMH を更新する"
 ex("capture.wmh-mismatch", "capture", "WMHの約束の版が合わない間の、KBPがまだ確かめていない担当。送り直しても通らないので、unavailable とは分ける", [], error=err("unsupported",
-   "担当の種別を、WMHで確かめられない。" + older), who=newcomer, given=memo)
+   older), who=newcomer, given=memo)
 ex("capture.actor-remembered", "capture", "WMHに尋ねられない間の、前に確かめた担当。覚えている状態で決めて、受け付ける", [], {"items": [changed(new("e"), "unhandled", None, 1, True, ALLOW)]},
    who="K", session=START, given=memo, warnings=[("stale_source", "WMHに届かない。操作する人は、%s に確かめた状態で決めた" % at(80))])
 ex("capture.busy", "capture", "混み合っている。ほかの変更、控え、控えから戻す操作のどれかが行われている", [], error=err("busy", "ほかの操作が書き込んでいる。同じ操作IDでやり直してください"), who="K", session=START, given=memo)
@@ -612,7 +612,7 @@ ex("init.other-place", "init", "cosmos.toml に、別の場所が書いてある
 ex("init.admin-unknown", "init", "渡された管理者が、WMHにいない", root, error=err("not_found", "その担当はいない"), reader="human", given={"admin": nobody, "automation": wmh("X")})
 ex("init.automation-is-agent", "init", "WMHを読む担当に、エージェントを渡した", root, error=err("invalid_input", "渡された自動処理の担当では、WMHを読めない。活動中の、自動処理の担当を渡す"), reader="human",
    given={"admin": wmh("U"), "automation": wmh("K")})
-ex("init.wmh-mismatch", "init", "WMHの約束の版が合わないので、渡された担当を確かめられない。何も作らない", root, error=err("unsupported", "渡された担当を、WMHで確かめられない。" + older), reader="human",
+ex("init.wmh-mismatch", "init", "WMHの約束の版が合わないので、渡された担当を確かめられない。何も作らない", root, error=err("unsupported", older), reader="human",
    given={"admin": wmh("U"), "automation": wmh("X")})
 kept = {"id": BACKUP["id"], "at": BACKUP["at"], "by": None, "place": BACKUP["place"], "schema": 1, "position": GENERATION + ":31", "objects": BACKUP["objects"]}
 made = {"id": ulid("kbp-backup-2", NOW), "at": at(NOW), "by": wmh("X"), "place": "backups/kbp-20300401-1040.sqlite3", "schema": 1, "position": GENERATION + ":112", "objects": len(K) + len(P) + len(E) + len(S)}

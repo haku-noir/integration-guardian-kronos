@@ -34,7 +34,7 @@
    "missing": [],
    "next": [],
    "code": "unsupported",
-   "message": "渡された担当を、WMHで確かめられない。wmh の約束は0.8で、この kbp（0.9）とつながらない。wmh を更新してください"
+   "message": "WMHと約束の版が合わないので、担当を確かめられない。WMH を更新する"
   }
  }
 }
