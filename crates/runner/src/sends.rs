@@ -7,11 +7,11 @@ use std::fs;
 
 use serde_json::{Value, json};
 
-use crate::actor::list;
-use crate::adoption::{DRAFT, drafted};
+use crate::actor::{Agent, list};
+use crate::adoption::{DRAFT, drafted, revised};
 use crate::plan::{Allowed, Unguarded};
 use crate::scenario::Scenario;
-use crate::scenarios::Stage;
+use crate::scenarios::{Stage, made};
 use crate::trial::{Call, Step, Trial};
 use crate::wmh::{bare, counted, kind};
 
@@ -24,16 +24,32 @@ pub enum Sent {
     TaskAccept,
     /// エージェントの変更案を、利用者が採用する。
     ProposalAccept,
+    /// 同じ採用を、ほかのエージェントが、利用者の判断として代わりに記録する。
+    ProxyAccept,
+    /// 代理で採用した改訂を、利用者が取り消す。知識は、前の内容の新しい版になる。
+    ReviewCancel,
 }
 
 /// 変更案を出す呼び出しの名前。
-const PROPOSE: &str = "変更案を出す";
+const PROPOSE: [&str; 2] = ["変更案を出す", "改訂を出す"];
+
+/// 代わりに記録するエージェント、その参照、示した発端。
+type Proxy<'t> = (Agent<'t>, String, String);
+
+/// 用意した変更案と、それに対して送るもの。
+struct Proposed<'t> {
+    on: String,
+    rev: String,
+    words: Vec<String>,
+    input: Value,
+    proxy: Option<Proxy<'t>>,
+}
 
 /// 用意ができて、いつでも送れるもの。
 struct Ready<'t> {
     sent: Sent,
     stage: Stage<'t>,
-    /// 報告と受入の、対象の作業か、採用する変更案。
+    /// 報告と受入の、対象の作業か、採用か取り消しの、対象の変更案。
     on: String,
     /// 受入と採用の前に見た、`on` の更新番号。
     rev: String,
@@ -42,6 +58,7 @@ struct Ready<'t> {
     op: String,
     /// 用意したものの参照。
     prepared: Vec<String>,
+    proxy: Option<Proxy<'t>>,
 }
 
 /// 残ったもの。
@@ -61,24 +78,55 @@ impl Sent {
             Sent::TaskAdd => ("wmh", "task add"),
             Sent::RunReport => ("wmh", "run report"),
             Sent::TaskAccept => ("wmh", "task accept"),
-            Sent::ProposalAccept => ("kbp", "proposal accept"),
+            Sent::ProposalAccept | Sent::ProxyAccept => ("kbp", "proposal accept"),
+            Sent::ReviewCancel => ("kbp", "review"),
         }
     }
 
-    /// 1回の操作で残るものの名前。
+    /// KBPの変更案を使うか。使うなら、出すときの呼び出しの名前。
+    fn proposes(self) -> &'static [&'static str] {
+        match self {
+            Sent::ProposalAccept | Sent::ProxyAccept => &PROPOSE[..1],
+            Sent::ReviewCancel => &PROPOSE,
+            _ => &[],
+        }
+    }
+
+    /// 1回の操作で残るものの名前。取り消しでは、用意したものも入る。
     fn leaves(self, letter: &str) -> Vec<String> {
         let names: &[&str] = match self {
             Sent::Capture => &["entry"],
             Sent::TaskAdd => &["task"],
             Sent::RunReport => &["report", "run", "run（run）"],
             Sent::TaskAccept => &["report（acceptance）"],
-            Sent::ProposalAccept => &["knowledge", "proposal（accepted）"],
+            Sent::ProposalAccept | Sent::ProxyAccept => &["knowledge", "proposal（accepted）"],
+            // 初めの版、代理で採用した改訂、戻した版。
+            Sent::ReviewCancel => &[
+                "knowledge",
+                "knowledge",
+                "knowledge",
+                "proposal（accepted、取り消し済み）",
+            ],
         };
         names.iter().map(|n| format!("{letter}:{n}")).collect()
     }
 
     fn prepare<'t>(self, t: &'t Trial) -> Step<Ready<'t>> {
         let stage = Stage::new(t, self.names().0 == "kbp")?;
+        if !self.proposes().is_empty() {
+            let made = self.propose(&stage)?;
+            return Ok(Ready {
+                sent: self,
+                stage,
+                on: made.on,
+                rev: made.rev,
+                words: made.words,
+                input: made.input,
+                op: t.id(),
+                prepared: Vec::new(),
+                proxy: made.proxy,
+            });
+        }
         let mut prepared = vec![stage.lead.clone()];
         let task = json!({
             "title": "架空の作業", "purpose": "架空の目的", "scope": "架空の範囲",
@@ -103,24 +151,12 @@ impl Sent {
             let shown = stage.person.ask("wmh", "作業を読む", &["show", &on]);
             rev = shown.run()?.whole()?["data"]["items"][0]["rev"].to_string();
         }
-        if self == Sent::ProposalAccept {
-            let file = t.place.dir.join("turn/変更案.md");
-            fs::write(&file, DRAFT).map_err(|e| format!("変更案を書けない: {e}"))?;
-            let words = ["proposal", "add", "--file", &file.to_string_lossy()];
-            let made = stage.change(stage.agent.ask("kbp", PROPOSE, &words))?;
-            on = first(&made, "proposal")?;
-            rev = made["data"]["items"][0]["rev"].to_string();
-        }
-        let proposal = format!("{on}@1");
         let (words, input) = match self {
             Sent::Capture => (vec!["capture"], json!({"body": "架空の気づき"})),
             Sent::TaskAdd => (vec!["task", "add"], task),
             Sent::RunReport => (vec!["run", "report", &on], report),
             Sent::TaskAccept => (vec!["task", "accept", &on, "--expect", &rev], report),
-            Sent::ProposalAccept => (
-                vec!["proposal", "accept", &proposal, "--expect", &rev],
-                json!({"note": "架空の一言"}),
-            ),
+            _ => return Err("用意の書き方がない".into()),
         };
         Ok(Ready {
             sent: self,
@@ -131,6 +167,64 @@ impl Sent {
             input,
             op: t.id(),
             prepared,
+            proxy: None,
+        })
+    }
+
+    /// 変更案を使うものの用意。
+    fn propose<'t>(self, stage: &Stage<'t>) -> Step<Proposed<'t>> {
+        let t = stage.t;
+        let add = |label: &str, text: &str| {
+            let file = t.place.dir.join(format!("turn/{label}.md"));
+            fs::write(&file, text).map_err(|e| format!("変更案を書けない: {e}"))?;
+            let words = ["proposal", "add", "--file", &file.to_string_lossy()];
+            let made = stage.change(stage.agent.ask("kbp", label, &words))?;
+            let rev = made["data"]["items"][0]["rev"].to_string();
+            Ok::<_, String>((first(&made, "proposal")?, rev))
+        };
+        let accept = |(on, rev): &(String, String)| {
+            let words = ["proposal", "accept", &format!("{on}@1"), "--expect", rev];
+            words.map(str::to_owned).to_vec()
+        };
+        let mut input = json!({"note": "架空の一言"});
+        let mut target = add(PROPOSE[0], DRAFT)?;
+        if self == Sent::ReviewCancel {
+            let ask = stage
+                .person
+                .ask("kbp", "初めの採用", &strs(&accept(&target)));
+            let made = stage.change(ask.input(input.clone()))?;
+            let first = format!("{}@1", first(&made, "knowledge")?);
+            target = add(PROPOSE[1], &revised(&first))?;
+        }
+        let mut words = accept(&target);
+        let mut proxy = None;
+        if self != Sent::ProposalAccept {
+            // 変更案を書いた担当とは別にして、書いた人と記録した人の取り違えを見つける。
+            let ask = stage.person.ask("wmh", "記録する担当", &["actor", "add"]);
+            let other = json!({"name": "記録する担当", "kind": "agent"});
+            let other = made(&stage.change(ask.input(other))?);
+            let other = other.as_str().ok_or("担当の参照がない")?.to_owned();
+            let source = format!("acz:thread/{}#turn=7", t.id());
+            let given = ["--decided-by", &stage.admin, "--source", &source];
+            words.extend(given.map(str::to_owned));
+            proxy = Some((t.agent("claude", &other)?, other, source));
+        }
+        if let Some((agent, ..)) = proxy.as_ref().filter(|_| self == Sent::ReviewCancel) {
+            let ask = agent.ask("kbp", "代理の採用", &strs(&words));
+            stage.change(ask.input(input))?;
+            let show = ["proposal", "show", &target.0];
+            let shown = stage.person.ask("kbp", "代理の記録を読む", &show).run()?;
+            let record = shown.whole()?["data"]["decisions"][0]["record"].clone();
+            words = vec!["review".to_owned()];
+            let one = json!({"record": record, "action": "cancel", "reason": "架空の訳"});
+            input = json!({"items": [one]});
+        }
+        Ok(Proposed {
+            on: target.0,
+            rev: target.1,
+            words,
+            input,
+            proxy,
         })
     }
 
@@ -178,9 +272,12 @@ impl Sent {
         let mut row = self.row("操作IDを作り直す", "rewrite_call");
         row["nth"] = json!(2);
         row["args"] = json!({"set": {"--op": "new"}});
-        // 受入と採用は、状態の決まりも二重を断るので、残る数は変わらない。答えが変わることで見る。
+        // 受入、採用、取り消しは、状態の決まりも二重を断るので、残る数は変わらない。答えが変わることで見る。
         let (check, value) = match self {
-            Sent::TaskAccept | Sent::ProposalAccept => ("送り直しの答え", json!("conflict")),
+            Sent::TaskAccept | Sent::ProposalAccept | Sent::ProxyAccept => {
+                ("送り直しの答え", json!("conflict"))
+            }
+            Sent::ReviewCancel => ("送り直しの答え", json!("blocked")),
             _ => (
                 "送り直しの後",
                 json!([self.leaves("A"), self.leaves("B")].concat()),
@@ -217,9 +314,9 @@ impl Sent {
         }
         let uses = ["wmh", "kbp"];
         let mut draft = Scenario::draft(id, &["IGK-3"], title);
-        if self == Sent::ProposalAccept {
+        for at in self.proposes() {
             draft = draft.allow(Allowed {
-                at: PROPOSE,
+                at,
                 count: 1,
                 product: "kbp",
                 op: "",
@@ -247,10 +344,11 @@ impl Sent {
 
 impl Ready<'_> {
     fn send(&self, label: &str) -> Step<Call> {
-        let words: Vec<&str> = self.words.iter().map(String::as_str).collect();
+        let words = strs(&self.words);
         let (product, _) = self.sent.names();
-        let ask = match self.sent {
-            Sent::Capture | Sent::RunReport => self.stage.agent.ask(product, label, &words),
+        let ask = match (self.sent, &self.proxy) {
+            (Sent::ProxyAccept, Some((agent, ..))) => agent.ask(product, label, &words),
+            (Sent::Capture | Sent::RunReport, _) => self.stage.agent.ask(product, label, &words),
             _ => self.stage.person.ask(product, label, &words),
         };
         ask.op(&self.op).input(self.input.clone()).run()
@@ -272,7 +370,7 @@ impl Ready<'_> {
                 call: entries.links,
             });
         }
-        if self.sent == Sent::ProposalAccept {
+        if !self.sent.proposes().is_empty() {
             let now = person.adopted(label, &self.on, &self.rev)?;
             return Ok(Look {
                 call: now.call,
@@ -307,6 +405,15 @@ impl Ready<'_> {
             ("/detail/executor", json!(lead)),
             ("/detail/source", source.clone()),
         ];
+        let (recorder, told) = match &self.proxy {
+            Some((_, recorder, source)) => (recorder, json!(source)),
+            None => (admin, Value::Null),
+        };
+        let by_proxy = [
+            ("/decisions/0/decided_by", json!(admin)),
+            ("/decisions/0/recorded_by", json!(recorder)),
+            ("/decisions/0/source", told),
+        ];
         let sent = |entry: &str| match (self.sent, kind(entry)) {
             (Sent::Capture, _) => vec![("/body", given("body")), ("/source", source.clone())],
             (Sent::TaskAdd, _) => vec![
@@ -328,14 +435,34 @@ impl Ready<'_> {
                 ];
                 [&own, &by_agent[..]].concat()
             }
-            (Sent::ProposalAccept, "knowledge") => drafted(),
-            (Sent::ProposalAccept, _) => vec![
-                ("/state", json!("accepted")),
-                ("/decisions/0/op", json!(self.op)),
-                ("/decisions/0/decided_by", json!(admin)),
-                ("/decisions/0/reason", given("note")),
-                ("/decisions/0/withdrawn", Value::Null),
-            ],
+            (Sent::ProposalAccept | Sent::ProxyAccept, "knowledge") => drafted(),
+            // 中身は、改訂の前と同じ。
+            (Sent::ReviewCancel, "knowledge") => {
+                [&[("/version", json!(3))], &drafted()[..]].concat()
+            }
+            (Sent::ReviewCancel, _) => [
+                &[
+                    ("/state", json!("returned")),
+                    ("/decisions/0/proxy", json!("rejected")),
+                    ("/decisions/0/withdrawn/op", json!(self.op)),
+                    ("/decisions/0/withdrawn/decided_by", json!(admin)),
+                    ("/decisions/0/withdrawn/recorded_by", json!(admin)),
+                    ("/decisions/0/withdrawn/reason", json!("架空の訳")),
+                ],
+                &by_proxy[..],
+            ]
+            .concat(),
+            (Sent::ProposalAccept | Sent::ProxyAccept, _) => {
+                let proxy = self.proxy.as_ref().map(|_| "unreviewed");
+                let own = [
+                    ("/state", json!("accepted")),
+                    ("/decisions/0/proxy", json!(proxy)),
+                    ("/decisions/0/op", json!(self.op)),
+                    ("/decisions/0/reason", given("note")),
+                    ("/decisions/0/withdrawn", Value::Null),
+                ];
+                [&own, &by_proxy[..]].concat()
+            }
             (Sent::TaskAccept, "report") => vec![("/state", json!("accepted"))],
             (Sent::TaskAccept, _) => vec![
                 ("/state", json!("done")),
@@ -360,6 +487,10 @@ impl Ready<'_> {
         }
         wrong
     }
+}
+
+fn strs(words: &[String]) -> Vec<&str> {
+    words.iter().map(String::as_str).collect()
 }
 
 /// 変更の返事にある、`of` の種類の、初めの参照。

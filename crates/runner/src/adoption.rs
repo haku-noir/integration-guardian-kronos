@@ -59,11 +59,18 @@ pub fn drafted() -> Vec<(&'static str, Value)> {
     ]
 }
 
+/// [`DRAFT`] を採用した知識（版まで書いた参照）の、中身を全部替える変更案。
+pub fn revised(knowledge: &str) -> String {
+    let action = format!("action: revise\ntarget: {knowledge}");
+    let text = DRAFT.replace("action: new", &action);
+    text.replace("架空の", "直した")
+}
+
 /// 場所にある知識の全部と、変更案。
 pub struct Adopted {
     /// 変更案を読んだ呼び出し。
     pub call: Call,
-    /// 知識は、版ごとに `created`。変更案は、判断の記録ごとに、その結果。
+    /// 知識は、版ごとに `created`。変更案は、判断の記録ごとに、その結果と、取り消したか。
     pub left: Vec<(String, String)>,
     pub things: BTreeMap<String, Value>,
     /// `resolve` と `show` で、あるかないかの答えが違う知識。
@@ -105,13 +112,17 @@ impl Person<'_> {
     }
 }
 
-/// 判断の記録の結果。記録がないのに、状態か更新番号が、出したときと違えば、今の状態。
+/// 判断の記録の結果と、取り消したか。記録がないのに、状態か更新番号が、出したときと違えば、今の状態。
 fn decided(proposal: &str, item: &Value, rev: &str) -> Step<Vec<(String, String)>> {
     let state = item["state"].as_str().unwrap_or("読めない");
     let same = state == "open" && rev.parse().is_ok_and(|rev: u64| item["rev"] == rev);
     let made = item["decisions"].as_array();
     let made = made.ok_or_else(|| format!("判断の記録がない: {item}"))?;
-    let result = |one: &Value| one["result"].as_str().unwrap_or("読めない").to_owned();
+    let result = |one: &Value| {
+        let result = one["result"].as_str().unwrap_or("読めない");
+        let after = ["、取り消し済み", ""][usize::from(one["withdrawn"].is_null())];
+        format!("{result}{after}")
+    };
     let mut found: Vec<String> = made.iter().map(result).collect();
     if found.is_empty() && !same {
         found.push(format!("{state}、記録なし"));
@@ -149,4 +160,8 @@ fn extra_versions_and_doubled_decisions_are_seen() {
     assert!(told(1, 0).is_empty());
     assert_eq!(told(2, 0), ["open、記録なし"]);
     assert_eq!(told(2, 2), ["accepted", "accepted"]);
+    let one = json!({"result": "accepted", "withdrawn": {"op": "x"}});
+    let item = json!({"state": "returned", "rev": 3, "decisions": [one]});
+    let rows = decided("p", &item, "1").unwrap();
+    assert_eq!(rows[0].1, "accepted、取り消し済み");
 }

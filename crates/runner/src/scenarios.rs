@@ -14,7 +14,9 @@ use crate::trial::{Step, Trial};
 use crate::versions;
 
 pub fn all() -> Vec<Scenario> {
-    use Sent::{Capture, ProposalAccept, RunReport, TaskAccept, TaskAdd};
+    use Sent::{
+        Capture, ProposalAccept, ProxyAccept, ReviewCancel, RunReport, TaskAccept, TaskAdd,
+    };
     let mut all = outage::all();
     all.extend([
         capture_reply_lost(),
@@ -27,6 +29,14 @@ pub fn all() -> Vec<Scenario> {
         ProposalAccept.reply_lost(
             "S7-accept",
             "採用を保存した後、返事の前に落ちて、送り直す。守りを外しても採用は1回なので、答えで見る",
+        ),
+        ProxyAccept.reply_lost(
+            "S7-accept-proxy",
+            "エージェントが代わりに記録した採用の、返事の前に落ちて、送り直す",
+        ),
+        ReviewCancel.reply_lost(
+            "S7-review-cancel-kbp",
+            "代理で採用した改訂を、利用者が取り消す。返事の前に落ちて、送り直す",
         ),
         Capture.stopped_before("S7-before-capture", "投入の、保存の前に落ちて、送り直す"),
         TaskAdd.stopped_before("S7-before-task-add", "起票の、保存の前に落ちて、送り直す"),
