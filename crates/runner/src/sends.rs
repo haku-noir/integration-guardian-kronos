@@ -517,6 +517,14 @@ pub(crate) fn proposing(at: &'static str) -> Allowed {
     }
 }
 
+/// 資料を足す呼び出しで、出ると分かっている違反。
+pub(crate) fn sourcing(at: &'static str) -> Allowed {
+    Allowed {
+        reason: "KBPだけが持つ操作（source add）で、約束の一覧にない",
+        ..proposing(at)
+    }
+}
+
 /// 代理で採用した変更案か、受け入れた作業と、それを取り消す `review` に渡す項目。
 pub(crate) fn to_cancel(stage: &Stage, product: &str, name: &str) -> Step<(String, Value)> {
     let made = match product {

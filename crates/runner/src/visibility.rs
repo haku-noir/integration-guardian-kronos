@@ -6,10 +6,10 @@ use serde_json::{Value, json};
 
 use crate::actor::list;
 use crate::adoption::{DRAFT, loosened};
-use crate::plan::{Allowed, Unguarded};
+use crate::plan::Unguarded;
 use crate::scenario::Scenario;
 use crate::scenarios::Stage;
-use crate::sends::{answer, first, proposing};
+use crate::sends::{answer, first, proposing, sourcing};
 use crate::trial::{Call, Step};
 
 pub fn all() -> Vec<Scenario> {
@@ -92,12 +92,7 @@ fn tightened(id: &'static str, product: &'static str) -> Scenario {
         .falls(CHECKS[0], lost);
     let mut draft = Scenario::draft(id, &["IGK-4", "IGK-5", "IGK-6"], title).uses(&["wmh"]);
     if product == "kbp" {
-        let reason = "KBPだけが持つ操作（source add）で、約束の一覧にない";
-        let source = Allowed {
-            reason,
-            ..proposing("Aを作る")
-        };
-        draft = draft.uses(&["wmh", "kbp"]).allow(source);
+        draft = draft.uses(&["wmh", "kbp"]).allow(sourcing("Aを作る"));
         let loosens = rows().filter(|row| matches!(row.1, Loosen(_)));
         let loosens = loosens.map(|row| &*format!("{}（案）", row.0).leak());
         for at in ["Bを作る", "Cを作る"].into_iter().chain(loosens) {
