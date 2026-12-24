@@ -13,7 +13,7 @@ use crate::sends::Sent;
 use crate::trial::{Step, Trial};
 
 pub fn all() -> Vec<Scenario> {
-    use Sent::{Capture, RunReport, TaskAccept, TaskAdd};
+    use Sent::{Capture, ProposalAccept, RunReport, TaskAccept, TaskAdd};
     let mut all = outage::all();
     all.extend([
         capture_reply_lost(),
@@ -23,10 +23,15 @@ pub fn all() -> Vec<Scenario> {
             "S7-task-accept",
             "受入を保存した後、返事の前に落ちて、送り直す。守りを外しても受入は1回なので、答えで見る",
         ),
+        ProposalAccept.reply_lost(
+            "S7-accept",
+            "採用を保存した後、返事の前に落ちて、送り直す。守りを外しても採用は1回なので、答えで見る",
+        ),
         Capture.stopped_before("S7-before-capture", "投入の、保存の前に落ちて、送り直す"),
         TaskAdd.stopped_before("S7-before-task-add", "起票の、保存の前に落ちて、送り直す"),
         RunReport.stopped_before("S7-before-run-report", "報告の、保存の前に落ちて、送り直す"),
         TaskAccept.stopped_before("S7-before-task-accept", "受入の、保存の前に落ちて、送り直す"),
+        ProposalAccept.stopped_before("S7-before-accept", "採用の、保存の前に落ちて、送り直す"),
         one_after_another("S10-init-wmh-first", ["wmh", "kbp"]),
         one_after_another("S10-init-kbp-first", ["kbp", "wmh"]),
     ]);

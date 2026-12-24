@@ -3,11 +3,13 @@
 //! 操作ごとに違うのは、用意、渡すもの、残るものだけ。手順は1つにまとめる。
 
 use std::collections::BTreeMap;
+use std::fs;
 
 use serde_json::{Value, json};
 
 use crate::actor::list;
-use crate::plan::Unguarded;
+use crate::adoption::{DRAFT, drafted};
+use crate::plan::{Allowed, Unguarded};
 use crate::scenario::Scenario;
 use crate::scenarios::Stage;
 use crate::trial::{Call, Step, Trial};
@@ -20,14 +22,21 @@ pub enum Sent {
     /// 失敗の報告を、作業に対して行う。作業が進行中のまま残り、状態の決まりが2件目を断らない。
     RunReport,
     TaskAccept,
+    /// エージェントの変更案を、利用者が採用する。
+    ProposalAccept,
 }
+
+/// 変更案を出す呼び出しの名前。
+const PROPOSE: &str = "変更案を出す";
 
 /// 用意ができて、いつでも送れるもの。
 struct Ready<'t> {
     sent: Sent,
     stage: Stage<'t>,
-    /// 報告と受入の、対象の作業。
+    /// 報告と受入の、対象の作業か、採用する変更案。
     on: String,
+    /// 受入と採用の前に見た、`on` の更新番号。
+    rev: String,
     words: Vec<String>,
     input: Value,
     op: String,
@@ -52,6 +61,7 @@ impl Sent {
             Sent::TaskAdd => ("wmh", "task add"),
             Sent::RunReport => ("wmh", "run report"),
             Sent::TaskAccept => ("wmh", "task accept"),
+            Sent::ProposalAccept => ("kbp", "proposal accept"),
         }
     }
 
@@ -62,12 +72,13 @@ impl Sent {
             Sent::TaskAdd => &["task"],
             Sent::RunReport => &["report", "run", "run（run）"],
             Sent::TaskAccept => &["report（acceptance）"],
+            Sent::ProposalAccept => &["knowledge", "proposal（accepted）"],
         };
         names.iter().map(|n| format!("{letter}:{n}")).collect()
     }
 
     fn prepare<'t>(self, t: &'t Trial) -> Step<Ready<'t>> {
-        let stage = Stage::new(t, self == Sent::Capture)?;
+        let stage = Stage::new(t, self.names().0 == "kbp")?;
         let mut prepared = vec![stage.lead.clone()];
         let task = json!({
             "title": "架空の作業", "purpose": "架空の目的", "scope": "架空の範囲",
@@ -92,17 +103,31 @@ impl Sent {
             let shown = stage.person.ask("wmh", "作業を読む", &["show", &on]);
             rev = shown.run()?.whole()?["data"]["items"][0]["rev"].to_string();
         }
+        if self == Sent::ProposalAccept {
+            let file = t.place.dir.join("turn/変更案.md");
+            fs::write(&file, DRAFT).map_err(|e| format!("変更案を書けない: {e}"))?;
+            let words = ["proposal", "add", "--file", &file.to_string_lossy()];
+            let made = stage.change(stage.agent.ask("kbp", PROPOSE, &words))?;
+            on = first(&made, "proposal")?;
+            rev = made["data"]["items"][0]["rev"].to_string();
+        }
+        let proposal = format!("{on}@1");
         let (words, input) = match self {
             Sent::Capture => (vec!["capture"], json!({"body": "架空の気づき"})),
             Sent::TaskAdd => (vec!["task", "add"], task),
             Sent::RunReport => (vec!["run", "report", &on], report),
             Sent::TaskAccept => (vec!["task", "accept", &on, "--expect", &rev], report),
+            Sent::ProposalAccept => (
+                vec!["proposal", "accept", &proposal, "--expect", &rev],
+                json!({"note": "架空の一言"}),
+            ),
         };
         Ok(Ready {
             sent: self,
             words: words.into_iter().map(str::to_owned).collect(),
             stage,
             on,
+            rev,
             input,
             op: t.id(),
             prepared,
@@ -153,9 +178,9 @@ impl Sent {
         let mut row = self.row("操作IDを作り直す", "rewrite_call");
         row["nth"] = json!(2);
         row["args"] = json!({"set": {"--op": "new"}});
-        // 受入は、状態の決まりも二重を断るので、残る数は変わらない。答えが変わることで見る。
+        // 受入と採用は、状態の決まりも二重を断るので、残る数は変わらない。答えが変わることで見る。
         let (check, value) = match self {
-            Sent::TaskAccept => ("送り直しの答え", json!("conflict")),
+            Sent::TaskAccept | Sent::ProposalAccept => ("送り直しの答え", json!("conflict")),
             _ => (
                 "送り直しの後",
                 json!([self.leaves("A"), self.leaves("B")].concat()),
@@ -191,8 +216,19 @@ impl Sent {
             checks.extend(["1回目の後の中身", "最初と同じ返事", "1回目のものの変化"]);
         }
         let uses = ["wmh", "kbp"];
-        Scenario::draft(id, &["IGK-3"], title)
-            .uses(if self == Sent::Capture {
+        let mut draft = Scenario::draft(id, &["IGK-3"], title);
+        if self == Sent::ProposalAccept {
+            draft = draft.allow(Allowed {
+                at: PROPOSE,
+                count: 1,
+                product: "kbp",
+                op: "",
+                kind: "unknown_op",
+                reason: "KBPだけが持つ操作（proposal add）で、約束の一覧にない",
+            });
+        }
+        draft
+            .uses(if self.names().0 == "kbp" {
                 &uses
             } else {
                 &uses[..1]
@@ -215,7 +251,7 @@ impl Ready<'_> {
         let (product, _) = self.sent.names();
         let ask = match self.sent {
             Sent::Capture | Sent::RunReport => self.stage.agent.ask(product, label, &words),
-            Sent::TaskAdd | Sent::TaskAccept => self.stage.person.ask(product, label, &words),
+            _ => self.stage.person.ask(product, label, &words),
         };
         ask.op(&self.op).input(self.input.clone()).run()
     }
@@ -234,6 +270,15 @@ impl Ready<'_> {
                 things: things.collect(),
                 odd: odd.cloned().collect(),
                 call: entries.links,
+            });
+        }
+        if self.sent == Sent::ProposalAccept {
+            let now = person.adopted(label, &self.on, &self.rev)?;
+            return Ok(Look {
+                call: now.call,
+                left: now.left,
+                things: now.things,
+                odd: now.split,
             });
         }
         let log = person.log(label, &self.stage.since)?;
@@ -283,6 +328,8 @@ impl Ready<'_> {
                 ];
                 [&own, &by_agent[..]].concat()
             }
+            (Sent::ProposalAccept, "knowledge") => drafted(),
+            (Sent::ProposalAccept, _) => vec![("/state", json!("accepted"))],
             (Sent::TaskAccept, "report") => vec![("/state", json!("accepted"))],
             (Sent::TaskAccept, _) => vec![
                 ("/state", json!("done")),
