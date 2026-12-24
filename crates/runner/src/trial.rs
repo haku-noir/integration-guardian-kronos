@@ -14,10 +14,10 @@ use serde_json::{Map, Value, json};
 use crate::actor::list;
 use crate::calls::{self, Did, Left};
 use crate::marks::{self, Marked};
-use crate::place::Place;
-use crate::plan::Plan;
+use crate::place::{Place, pieces};
+use crate::plan::{BY_PRODUCT, Plan};
 use crate::process::Process;
-use crate::same::{Leveler, checked_at};
+use crate::same::{Leveler, checked_at, decoded};
 use crate::settings::Settings;
 use crate::ulid;
 use crate::verdict::{Check, Seen};
@@ -152,6 +152,29 @@ impl<'t> Trial<'t> {
     pub fn lose(&self, product: &str) -> Step<()> {
         self.quiet()?;
         self.place.lose(product)
+    }
+
+    /// 製品が書いたファイルのうち、`words` が残るもの（[`Place::holding`]）。
+    pub fn holding(&self, words: &str) -> Step<Value> {
+        self.quiet()?;
+        Ok(json!(self.place.holding(words)?))
+    }
+
+    /// `from` から後の呼び出しのうち、返事か標準エラーに `words` が出たものの名前。
+    pub fn saying(&self, from: &Call, words: &str) -> Step<Vec<String>> {
+        let (rows, words) = (self.rows()?, pieces(words)?);
+        let says = |row: &&Value| {
+            let told = ["stdout", "stderr"].map(|key| decoded(&row[key]).to_string());
+            row["call"].as_u64() >= Some(from.number)
+                && told.iter().any(|text| words.is_match(text.as_bytes()))
+        };
+        let state = self.state.borrow();
+        let label = |row: &Value| {
+            let label = state.did.labels.get(&row["call"].as_u64()?);
+            Some(label.map_or(BY_PRODUCT, String::as_str).to_owned())
+        };
+        let ends = rows.iter().filter(|row| row["event"] == "end");
+        Ok(ends.filter(says).filter_map(label).collect())
     }
 
     /// 動いている製品がない。

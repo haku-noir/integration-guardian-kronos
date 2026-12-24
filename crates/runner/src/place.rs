@@ -1,15 +1,17 @@
 //! 1回の流れに1つ使う、別のフォルダ。製品には、この中だけが見えるようにする。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::ffi::OsString;
 use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf, absolute};
 use std::process::{Command, Stdio};
+use std::sync::LazyLock;
 use std::thread;
 use std::time::Duration;
 
+use regex::{Regex, bytes};
 use serde_json::{Value, json};
 
 use crate::PRODUCTS;
@@ -55,6 +57,9 @@ pub fn is_fixed(name: &str) -> bool {
     let mut names = FOLDERS.iter().map(|(name, _)| *name).chain(["PATH"]);
     names.any(|fixed| fixed.eq_ignore_ascii_case(name))
 }
+
+/// 製品が書くフォルダ。進行役と中継役が書く所（`turn`、`records`）には、渡した文が残るので、入れない。
+const WRITTEN: [&str; 6] = ["data", "config", "home", "temp", "work", "copies"];
 
 /// 印を替える前の台本。
 const SCRIPT: &str = "faults-marked.json";
@@ -269,6 +274,25 @@ impl Place {
         fs::read(path).map_err(failed)
     }
 
+    /// 製品が書いたファイル（[`WRITTEN`]）のうち、`words` が残るもの。触れるのは、この場所の中だけ。
+    ///
+    /// 名前のうち、毎回変わる日時、番号、IDは `*` にする。リンクは、たどらずに断る。
+    pub fn holding(&self, words: &str) -> Result<BTreeSet<String>, String> {
+        static MOVES: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(r"(-[0-9A-Z]+)+").expect("決まった正規表現"));
+        let words = pieces(words)?;
+        let mut found = BTreeSet::new();
+        for folder in WRITTEN.iter().filter(|name| self.dir.join(name).exists()) {
+            for name in files(&self.dir.join(folder))? {
+                let name = format!("{folder}/{name}");
+                if words.is_match(&self.read_file(&self.dir.join(&name))?) {
+                    found.insert(MOVES.replace_all(&name, "-*").into_owned());
+                }
+            }
+        }
+        Ok(found)
+    }
+
     /// 製品のDB本体の場所と中身。触れてよいのは、この場所の中の、決まったものだけ。
     fn database(&self, product: &str) -> Result<(PathBuf, Vec<u8>), String> {
         let path = self.dir.join("data/cosmos/main").join(match product {
@@ -324,6 +348,19 @@ impl Place {
         }
         last.map_err(|e| format!("場所を消せない（{}）: {e}", self.dir.display()))
     }
+}
+
+/// `words` を3文字ずつに切ったもののどれかに当たる式。一部だけの消し残しも見つける。
+pub(crate) fn pieces(words: &str) -> Result<bytes::Regex, String> {
+    let letters: Vec<char> = words.chars().collect();
+    let parts = letters
+        .windows(3)
+        .map(|part| regex::escape(&part.iter().collect::<String>()));
+    let parts: Vec<String> = parts.collect();
+    if parts.is_empty() {
+        return Err("探す文字列が短すぎて、関係のない所に当たる".into());
+    }
+    bytes::Regex::new(&parts.join("|")).map_err(|e| format!("探せない文字列: {e}"))
 }
 
 fn executable(product: &str) -> String {
@@ -414,6 +451,43 @@ mod tests {
             assert!(env.contains_key(name), "{name}");
         }
         fs::remove_dir_all(&place.dir).unwrap();
+    }
+
+    /// 一部だけの残りも見つけ、進行役の書いたものと、場所の外は見ない。
+    #[test]
+    fn only_what_the_products_wrote_is_searched() {
+        let place = Place {
+            dir: folder("holding"),
+        };
+        let write = |name: &str, text: &[u8]| {
+            let path = place.dir.join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        };
+        let words = "琥珀鯨ノ鑰";
+        let part = ["\0\u{ff}".as_bytes(), "珀鯨ノ".as_bytes()].concat();
+        write("data/a/wmh-20300401-1022-2.sqlite3", &part);
+        write("data/a/wmh.sqlite3-wal", words.as_bytes());
+        write("data/a/other", "琥珀と鯨".as_bytes());
+        write("turn/input.json", words.as_bytes());
+        let found = place.holding(words).unwrap();
+        let expected = ["data/a/wmh-*.sqlite3", "data/a/wmh.sqlite3-wal"];
+        assert_eq!(found, expected.map(str::to_owned).into());
+        assert!(place.holding("琥珀").is_err());
+        // 場所の外を指すフォルダは、中を見ずに断る。
+        let outside = folder("outside");
+        fs::write(outside.join("x"), words).unwrap();
+        let link = place.dir.join("work");
+        let made = Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .args([&link, &outside])
+            .output();
+        if made.is_ok_and(|made| made.status.success()) {
+            assert!(place.holding(words).is_err());
+            fs::remove_dir(&link).unwrap();
+        }
+        fs::remove_dir_all(&place.dir).unwrap();
+        fs::remove_dir_all(&outside).unwrap();
     }
 
     #[test]
