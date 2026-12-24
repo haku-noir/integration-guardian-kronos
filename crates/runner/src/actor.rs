@@ -189,8 +189,8 @@ impl<'t> Person<'t> {
         // 読み解いてから書き直すので、文字列とキーのIDは、元の書き方によらず、そのまま出る。
         let text = json!(values).to_string();
         let mut found: Vec<String> = Vec::new();
-        for id in text.as_bytes().windows(26).filter(|part| ulid::is(part)) {
-            let entry = format!("kbp:{kind}/{}", String::from_utf8_lossy(id));
+        for id in ulid::all(&text) {
+            let entry = format!("kbp:{kind}/{id}");
             if !found.contains(&entry) {
                 found.push(entry);
             }
