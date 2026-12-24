@@ -21,6 +21,7 @@ CASES = [
     ("書いたものが、会話の値より緩い", "capture.conversation-value", lambda e: data(e)["items"][0].update(ai={"all": "allow", "except": {}})),
     ("書き足せないのに、制限のあるものを返した", "show.value-file-failed", lambda e: data(e)["items"][0].update(ai=NO_CODEX)),
     ("ファイルがないのに、制限を知らせていない", "search.no-value-file", lambda e: e["stdout"]["warnings"].pop()),
+    ("担当の指定がない照合で、制限を知らせていない", "match.ok", lambda e: e["stdout"]["warnings"].pop()),
     ("伏せた一覧に題が付いた", "search.ok", lambda e: data(e)["restricted"][0].update(title="題")),
     ("送れない対象に題が付いた", "resolve.ok", lambda e: data(e)["items"][5].update(title="題")),
     ("断る文に題が入った", "open.withheld", lambda e: e["stdout"]["error"].update(message="「預かった写真は、別の場所で試す」は送れない")),

@@ -315,12 +315,14 @@ ex("search.internal", "search", "内部の異常", ["撮影日"], error=err("int
 # ---- 読む：照合 ----
 TASK = {"title": "撮った日の読み取りを直す", "purpose": "回転した写真でも、日付を読めるようにする", "scope": "写真ファイルの読み取り"}
 text = "\n".join(TASK.values())
-ex("match.ok", "match", "作業の始めに、ACZが題、目的、範囲を渡す。影響の大きいものが先に出る", [], matched(text, "ai:claude"), given=TASK, withheld=None)
+# 会話の値のファイルを渡さないので、制限のあるものを返したことを、知らせで伝える
+cite = ("cite_source", "codex には送れない。この内容を元に書くときは、basis に挙げてください", kref("K5"))
+ex("match.ok", "match", "作業の始めに、ACZが題、目的、範囲を渡す。影響の大きいものが先に出る", [], matched(text, "ai:claude"), given=TASK, withheld=None, warnings=[cite])
 ex("match.codex", "match", "同じ作業を codex に頼む。送れない知識は、あることも件数も示さない", [], matched(text, "ai:codex"), reader="ai:codex", given=TASK, withheld=None)
 ex("match.conversation", "match", "作業の途中で、担当が照合する。見落とさないよう、制限のある知識も見出しを出し、会話が厳しくなることを知らせる", [], matched(text, "ai:claude"), given=TASK, who="K", session=START,
    withheld=None, warnings=[("conversation_stricter", "codex には送れない。この会話は、これから codex に送れなくなる", kref("K5"))])
 ex("match.wmh-mismatch", "match", "WMHの約束の版が合わない。WMHは読まず、最後に確かめた値で答え、更新する製品を示す", [], matched(text, "ai:claude"), given=TASK, withheld=None, warnings=[
-   ("product_mismatch", "wmh の約束は0.8で、この kbp（0.9）とつながらない。wmh を更新してください"), ("stale_source", "WMHを読めない。公開範囲は %s に確かめた値" % at(80))])
+   ("product_mismatch", "wmh の約束は0.8で、この kbp（0.9）とつながらない。wmh を更新してください"), ("stale_source", "WMHを読めない。公開範囲は %s に確かめた値" % at(80)), cite])
 none = {"title": "画面の色を選べるようにする", "purpose": "見やすい色で使えるようにする", "scope": "一覧の画面"}
 ex("match.no-words", "match", "辞書の語を一つも拾えない。ないとは言い切らず、探し方を示す", [], matched("\n".join(none.values()), "ai:claude"), given=none, withheld=None,
    warnings=[("no_words", "対象の語を拾えなかった。search で探すか、topics で指定してください")])
@@ -328,7 +330,7 @@ more = {"title": "速さを測る準備", "topics": ["写真ファイル"], "wor
 ex("match.given", "match", "作業の種類と対象を指定する。作業の途中で道具が変わったときにも使う", [], matched(more["title"], "ai:claude", topics=more["topics"], works=more["works"]),
    given=more, who="K", session=START, withheld=None)
 ex("match.wmh-down", "match", "WMHに届かない。最後に確かめた値で返し、いつ確かめたかを示す", [], matched(text, "ai:claude"), given=TASK, withheld=None,
-   warnings=[("stale_source", "WMHに届かない。公開範囲は %s に確かめた値" % at(80))])
+   warnings=[("stale_source", "WMHに届かない。公開範囲は %s に確かめた値" % at(80)), cite])
 ex("match.empty", "match", "渡すものがない", [], error=err("invalid_input", "題、目的、範囲、語のどれかが要る", missing=[{"field": "title", "message": "照合する文がない"}]), given={})
 
 # ---- 読む：段ごと ----

@@ -176,7 +176,7 @@ def meaning(ex, defs):
             for r, v in valued(answer["data"], skip=("restricted", "basis")):
                 if written.get(r) != v:
                     out.append("会話の値のファイルに書き足していない: " + r)
-    elif answer["ok"] and reader != "human" and "KBP_ACTOR" in env and ex["op"] not in CHANGES:
+    elif answer["ok"] and reader not in ("human", "index") and ex["op"] not in CHANGES:
         told = {w.get("ref") for w in answer["warnings"] if w["code"] == "cite_source"}
         for r, v in valued(answer["data"], skip=("restricted", "basis", "hit")):
             if limited(v) and r not in told:
