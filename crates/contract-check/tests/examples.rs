@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use contract_check::{Contract, Exchange, Kind, Report, load};
 use serde_json::{Value, json};
 
+#[derive(Clone)]
 struct Example {
     name: String,
     args: Vec<String>,
@@ -376,6 +377,36 @@ fn version_resolve_and_times_are_checked() {
         });
         assert!(count > 0);
     }
+}
+
+/// 約束は、参照とオプションの順を決めていない。値の参照（`--as`）は、渡した参照に数えない。
+#[test]
+fn references_are_counted_wherever_they_are_placed() {
+    let mut tried = 0;
+    for (contract, list) in all() {
+        let resolves = |e: &&Example| e.args[0] == "resolve" && e.reply["ok"] == true;
+        for e in list.iter().filter(resolves) {
+            tried += 1;
+            let options = e.args.iter().position(|a| a.starts_with("--")).unwrap();
+            let (given, options) = e.args[1..].split_at(options - 1);
+            let actor = ["--as".to_owned(), format!("wmh:actor/{ID}")];
+            let flag = ["--show-restricted".to_owned()];
+            let last = [&e.args[..1], &actor, options, given].concat();
+            let among = [&e.args[..1], &given[..1], options, &flag, &given[1..]].concat();
+            for args in [last, among] {
+                let count = |args: Vec<String>| {
+                    let mut moved = e.clone();
+                    moved.args = args;
+                    let report = check(&contract, &moved, e.reply.to_string().as_bytes(), None);
+                    report.violations.len()
+                };
+                assert_eq!(count(args.clone()), 0, "{}: {args:?}", e.name);
+                let more = [args, vec![format!("wmh:task/{ID}")]].concat();
+                assert_eq!(count(more), 1, "{}", e.name);
+            }
+        }
+    }
+    assert!(tried > 0);
 }
 
 #[test]
