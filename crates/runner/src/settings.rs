@@ -31,6 +31,7 @@ struct Entry {
     folder: Option<PathBuf>,
     /// 書き忘れを本物とみなさないように、必ず書かせる。
     stand_in: bool,
+    commit: Option<String>,
 }
 
 /// 待つ上限（ミリ秒）。
@@ -67,6 +68,8 @@ pub struct Product {
     /// 実行ファイルと一緒に写すフォルダ。
     pub folder: Option<PathBuf>,
     pub stand_in: bool,
+    /// 元のコミットの番号。結果に残すだけで、確かめない。
+    pub commit: Option<String>,
     pub exe_sha256: String,
     /// 写すもの全部の照合値。1つのファイルだけなら、`exe_sha256` と同じ。
     pub sha256: String,
@@ -101,6 +104,7 @@ impl Settings {
                 exe,
                 folder,
                 stand_in,
+                commit,
             }) = entry
             else {
                 continue;
@@ -128,6 +132,7 @@ impl Settings {
                 exe,
                 folder,
                 stand_in,
+                commit,
                 exe_sha256,
                 sha256,
             };

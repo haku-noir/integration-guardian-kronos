@@ -1,4 +1,4 @@
-//! 進行役の試験で、製品の代わりをする小さな製品。投入を保存し、同じ操作IDの送り直しでは増やさない。
+//! 進行役の試験で、`wmh` と `kbp` の代わりをする小さな製品。投入を保存し、同じ操作IDの送り直しでは増やさない。
 //!
 //! 実行ファイルの隣の `mode.json` で、わざと悪くする。
 //!
@@ -38,9 +38,9 @@ fn main() {
         child();
     }
     let probe = mode["probe"].as_str().unwrap_or_default();
-    // 場所の名前は `<シナリオ>-<with か without>-<順番>-<何回目>`。
+    // 場所の名前は `<シナリオ>-<with か sans>-<順番>-<何回目>`。
     let place = root().to_string_lossy().into_owned();
-    let (second, without) = (place.contains("-1-2"), place.contains("-without-"));
+    let (second, without) = (place.contains("-1-2"), place.contains("-sans-"));
     if op == "capture" && saved().is_empty() {
         match probe {
             // 守りを外した流れだけ、初めの投入の中で、ほかの製品を呼ぶ。
@@ -71,6 +71,16 @@ fn main() {
                    "test_product": true})
         }
         "capture" => capture(&args, &mode),
+        "init" | "actor" => {
+            eprintln!("op: {}", option(&args, "--op").unwrap());
+            let input = fs::read_to_string(option(&args, "--input").unwrap()).unwrap();
+            let input: Value = serde_json::from_str(&input).unwrap();
+            let actor = json!(format!("wmh:actor/{}", runner::ulid::new()));
+            let admin = input.get("admin").unwrap_or(&actor);
+            json!({"data_root": root(), "settings": "created", "admin": admin,
+                   "items": [{"ref": actor, "state": "active", "version": null, "rev": 1,
+                              "made": true}]})
+        }
         "links" => links(&args[1], &mode),
         "export" => export(&args, probe),
         "resolve" | "show" => items(&args[1..], probe, op == "resolve"),
@@ -193,7 +203,9 @@ fn export(args: &[String], probe: &str) -> Value {
         let escaped = body.chars().map(|c| format!("\\u{:04x}", c as u32));
         text = text.replace(body, &escaped.collect::<String>());
     }
-    fs::write(to.as_str().unwrap(), &text).unwrap();
+    // 本物と同じように、もうあるファイルには書かない。
+    let mut file = File::create_new(to.as_str().unwrap()).unwrap();
+    file.write_all(text.as_bytes()).unwrap();
     let sum = Sha256::digest(&text);
     let sum: String = sum.iter().map(|byte| format!("{byte:02x}")).collect();
     json!({"place": to, "at": "2030-04-01T10:40:00.000Z", "schema": 1,
@@ -217,6 +229,8 @@ fn items(args: &[String], probe: &str, resolving: bool) -> Value {
             "replaced_by": null, "updated_at": at, "external": "none",
             "ai": {"all": "allow", "except": {}},
             "detail": {
+                // `source` では、発端だけが `links` と違う。
+                "source": if probe == "source" { &Value::Null } else { &entry["source"] },
                 "body": entry["body"], "refs": [], "created_at": at, "used_in": null,
                 "created_by": "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16", "dropped_reason": null,
             },

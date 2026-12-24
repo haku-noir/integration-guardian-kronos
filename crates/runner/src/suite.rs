@@ -132,7 +132,8 @@ fn play(settings: &Settings, id: &str, job: &Job) -> (Seen, PathBuf) {
         repeat,
     } = job;
     let plan = &scenario.plan;
-    let side = if *guarded { "with" } else { "without" };
+    // 書き出しの大きさなどに場所の名前の長さが出るので、長さをそろえる。
+    let side = if *guarded { "with" } else { "sans" };
     let name = format!("{id}/{}-{side}-{}-{}", plan.id, order + 1, repeat + 1);
     let faults = plan.faults(*guarded);
     let rows: Vec<&Value> = faults.iter().map(|fault| &fault.row).collect();
