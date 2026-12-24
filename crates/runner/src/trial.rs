@@ -4,8 +4,10 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs;
+use std::io::Write;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -13,12 +15,13 @@ use serde_json::{Map, Value, json};
 
 use crate::actor::list;
 use crate::calls::{self, Did, Left};
+use crate::http::Secret;
 use crate::marks::{self, Marked};
 use crate::place::{Place, pieces};
 use crate::plan::{BY_PRODUCT, Plan};
 use crate::process::Process;
 use crate::same::{Leveler, checked_at, decoded};
-use crate::settings::Settings;
+use crate::settings::{Limits, Settings};
 use crate::ulid;
 use crate::verdict::{Check, Seen};
 
@@ -26,6 +29,8 @@ use crate::verdict::{Check, Seen};
 pub type Step<T> = Result<T, String>;
 
 const PAUSE: Duration = Duration::from_millis(5);
+/// 進行役が書く記録（`desk.jsonl`）の、初めの番号。中継役の記録の番号と重ならないようにする。
+const FIRST_TOLD: u64 = 1001;
 
 /// 1つの呼び出し。
 pub struct Request<'r> {
@@ -58,6 +63,10 @@ struct State {
     marks: Vec<Marked>,
     /// 毎回変わってよいと分かっている値。
     moving: Vec<String>,
+    /// 進行役が、中継役を通さずに行ったこと。
+    told: Vec<Value>,
+    /// 残してはいけない値と、代わりに書く印。
+    secrets: Vec<(Rc<Secret>, &'static str)>,
 }
 
 pub struct Trial<'t> {
@@ -188,6 +197,73 @@ impl<'t> Trial<'t> {
             }
         }
         Ok(())
+    }
+
+    pub(crate) fn limits(&self) -> Limits {
+        self.settings.limits
+    }
+
+    /// 中継役を通さずに起動する。出力は、記録に書かずに受け取る。
+    pub(crate) fn launch(&self, label: &str, exe: &Path, args: &[&str]) -> Step<usize> {
+        let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
+        let env = self.place.env()?;
+        self.place.check_roots(&env, &args)?;
+        let (launcher, work) = (&self.settings.launcher, self.place.work());
+        let process = Process::listen(launcher, exe, &args, &env, &work)?;
+        let mut state = self.state.borrow_mut();
+        let call = FIRST_TOLD + state.told.len() as u64;
+        state.active.push(Active {
+            label: label.to_owned(),
+            call,
+            process,
+            server: true,
+            ended: false,
+        });
+        Ok(state.active.len() - 1)
+    }
+
+    pub(crate) fn process<T>(&self, index: usize, act: impl FnOnce(&mut Process) -> T) -> T {
+        act(&mut self.state.borrow_mut().active[index].process)
+    }
+
+    /// 終わったことを、手順で確かめた。
+    pub(crate) fn stopped(&self, index: usize) {
+        self.state.borrow_mut().active[index].ended = true;
+    }
+
+    pub(crate) fn keep_secret(&self, secret: Secret, mark: &'static str) -> Rc<Secret> {
+        let secret = Rc::new(secret);
+        let mut state = self.state.borrow_mut();
+        state.secrets.push((Rc::clone(&secret), mark));
+        secret
+    }
+
+    /// 中継役を通さずに行ったことを、鍵を伏せて `records/desk.jsonl` に残す。`reply` が返事になる。
+    pub(crate) fn tell(&self, mut row: Value) -> Step<Call> {
+        let mut state = self.state.borrow_mut();
+        let label = row["label"].as_str().unwrap_or_default().to_owned();
+        if label.is_empty() || state.told.iter().any(|told| told["label"] == *label) {
+            return Err(format!("呼び出しの名前がないか、重なる: {label}"));
+        }
+        let number = FIRST_TOLD + state.told.len() as u64;
+        row["call"] = json!(number);
+        let hide = |text: String, (secret, mark): &(Rc<Secret>, &str)| secret.hide(&text, mark);
+        let text = state.secrets.iter().fold(row.to_string(), hide);
+        let row: Value = serde_json::from_str(&text).map_err(|e| format!("記録の誤り: {e}"))?;
+        let file = self.place.records().join("desk.jsonl");
+        let file = fs::File::options().create(true).append(true).open(file);
+        file.and_then(|mut file| writeln!(file, "{text}"))
+            .map_err(|e| format!("記録を書けない: {e}"))?;
+        let end = json!({"exit": row["status"], "stdout": row["reply"].to_string()});
+        state.told.push(row);
+        let name = format!("呼び出し{number}（{label}）");
+        Ok(Call {
+            number,
+            label,
+            name,
+            end,
+            ended_at: 0,
+        })
     }
 
     /// 確かめたことを残す。`call` は、もとにした呼び出し。
