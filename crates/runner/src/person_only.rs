@@ -2,8 +2,6 @@
 //!
 //! エージェントは、名乗り（`--as`）と読む相手（`*_FOR`）を持って呼ぶ。守りを外すと、中継役が、その
 //! 2つを利用者に替え、代理の指定を外す。それで通れば、断った訳は、エージェントだからだと言える。
-//!
-//! KBPの代理は、約束が記号を決めていないので、まだ入れない。決まれば、[`KBP`] に行を足す。
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -12,6 +10,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 
 use crate::actor::Ask;
+use crate::adoption::{DRAFT, loosened};
 use crate::plan::Unguarded;
 use crate::redact::SECRET;
 use crate::restore::text;
@@ -25,6 +24,8 @@ use crate::wmh::bare;
 /// 台本の印。
 const AGENT: &str = "<エージェント>";
 const PERSON: &str = "<本人>";
+/// 緩める変更案を用意する呼び出しの名前。
+const LOOSEN: [&str; 2] = ["知識を出す", "緩める案を出す"];
 const CHECKS: [&str; 3] = [
     "答え",
     "変わったもの",
@@ -43,6 +44,7 @@ enum Act {
     Restore,
     /// 「本人が答える」と印を付けた問いを確定する。
     Conclude,
+    /// 公開範囲を緩める。KBPでは、緩める変更案を採用する。
     Loosen,
     TakeOver,
     /// 管理者を指名する。
@@ -74,9 +76,15 @@ impl Act {
 type Case = (&'static str, Act, bool);
 const KBP: &[Case] = &[
     ("取り消す", Review, false),
+    ("取り消す（代理）", Review, true),
+    ("緩める採用", Loosen, false),
+    ("緩める採用（代理）", Loosen, true),
     ("書き出す", Export, false),
+    ("書き出す（代理）", Export, true),
     ("控えを外へ", CopyOut, false),
+    ("控えを外へ（代理）", CopyOut, true),
     ("控えから戻す", Restore, false),
+    ("控えから戻す（代理）", Restore, true),
 ];
 const WMH: &[Case] = &[
     ("取り消す", Review, false),
@@ -143,9 +151,13 @@ fn scenario(id: &'static str, product: &'static str, cases: &'static [Case]) -> 
         }
     }
     let mut draft = Scenario::draft(id, &["IGK-6"], title).uses(&["wmh", "kbp"]);
-    let proposes = |case: &&Case| product == "kbp" && case.1 == Review;
-    for case in cases.iter().filter(proposes) {
-        let at = PROPOSE.map(|label| &*format!("{}{label}", case.0).leak());
+    for case in cases.iter().filter(|_| product == "kbp") {
+        let labels = match case.1 {
+            Review => PROPOSE,
+            Loosen => LOOSEN,
+            _ => continue,
+        };
+        let at = labels.map(|label| &*format!("{}{label}", case.0).leak());
         draft = at.into_iter().map(proposing).fold(draft, Draft::allow);
     }
     let guarded = draft.checks(&CHECKS).unguarded(unguarded);
@@ -278,6 +290,18 @@ fn target(stage: &Stage, product: &str, name: &str, act: Act) -> Step<Target> {
             let (on, rev) = make(agent.ask("wmh", &label, &["question", "ask"]), input)?;
             let words = format!("question conclude {on} --expect {rev}");
             (words, json!({"choice": 1}), show(&on))
+        }
+        Loosen if product == "kbp" => {
+            let [knowledge, loosen] = LOOSEN.map(|label| format!("{name}{label}"));
+            let made = stage.proposal(&knowledge, DRAFT)?;
+            let on = stage.accepted(&format!("{name}知識の採用"), &made)?;
+            let tighten = person.ask("kbp", &label, &["visibility", &on]);
+            stage.change(
+                tighten.input(json!({"ai": {"all": "allow", "except": {"codex": "deny"}}})),
+            )?;
+            let (made, rev) = stage.proposal(&loosen, &loosened(&format!("{on}@1")))?;
+            let words = format!("proposal accept {made}@1 --expect {rev}");
+            (words, json!({}), show(&on))
         }
         Loosen | TakeOver => {
             // 引き取る作業は、エージェントが持つ。

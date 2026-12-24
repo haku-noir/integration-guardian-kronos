@@ -3,7 +3,6 @@
 //! 操作ごとに違うのは、用意、渡すもの、残るものだけ。手順は1つにまとめる。
 
 use std::collections::BTreeMap;
-use std::fs;
 
 use serde_json::{Value, json};
 
@@ -179,11 +178,8 @@ impl Sent {
             let (agent, other, _) = recorder(stage, name, &mut words)?;
             let ask = agent.ask("wmh", &at("代理の受入"), &strs(&words));
             stage.change(ask.input(input))?;
-            let waits = waiting(stage, &at("代理の記録を読む"), &on)?;
-            let [one] = &waits[..] else {
-                return Err(format!("代理の記録が、inbox にちょうど1つない: {waits:?}"));
-            };
-            (words, input) = (vec!["review".to_owned()], cancel(&one["record"]));
+            let record = waiting_one(stage, "wmh", &at("代理の記録を読む"), &on)?;
+            (words, input) = (vec!["review".to_owned()], cancel(&record));
             prepared.push(other);
         }
         Ok(Proposed {
@@ -198,17 +194,8 @@ impl Sent {
 
     /// 変更案を使うものの用意。`name` は、呼び出しの名前の頭に付ける。
     fn propose<'t>(self, stage: &Stage<'t>, name: &str) -> Step<Proposed<'t>> {
-        let t = stage.t;
         let at = |label: &str| format!("{name}{label}");
-        let add = |label: &str, text: &str| {
-            let label = &at(label);
-            let file = t.place.dir.join(format!("turn/{label}.md"));
-            fs::write(&file, text).map_err(|e| format!("変更案を書けない: {e}"))?;
-            let words = ["proposal", "add", "--file", &file.to_string_lossy()];
-            let made = stage.change(stage.agent.ask("kbp", label, &words))?;
-            let rev = made["data"]["items"][0]["rev"].to_string();
-            Ok::<_, String>((first(&made, "proposal")?, rev))
-        };
+        let add = |label: &str, text: &str| stage.proposal(&at(label), text);
         let accept = |(on, rev): &(String, String)| {
             let words = ["proposal", "accept", &format!("{on}@1"), "--expect", rev];
             words.map(str::to_owned).to_vec()
@@ -216,11 +203,8 @@ impl Sent {
         let mut input = json!({"note": "架空の一言"});
         let mut target = add(PROPOSE[0], DRAFT)?;
         if self == Sent::ReviewCancel {
-            let words = accept(&target);
-            let ask = stage.person.ask("kbp", &at("初めの採用"), &strs(&words));
-            let made = stage.change(ask.input(input.clone()))?;
-            let first = format!("{}@1", first(&made, "knowledge")?);
-            target = add(PROPOSE[1], &revised(&first))?;
+            let first = stage.accepted(&at("初めの採用"), &target)?;
+            target = add(PROPOSE[1], &revised(&format!("{first}@1")))?;
         }
         let mut words = accept(&target);
         let mut proxy = None;
@@ -231,13 +215,8 @@ impl Sent {
         if let Some((agent, ..)) = proxy.as_ref().filter(|_| self == Sent::ReviewCancel) {
             let ask = agent.ask("kbp", &at("代理の採用"), &strs(&words));
             stage.change(ask.input(input))?;
-            let show = ["proposal", "show", &target.0];
-            let shown = stage
-                .person
-                .ask("kbp", &at("代理の記録を読む"), &show)
-                .run()?;
-            words = vec!["review".to_owned()];
-            input = cancel(&shown.whole()?["data"]["decisions"][0]["record"]);
+            let record = waiting_one(stage, "kbp", &at("代理の記録を読む"), &target.0)?;
+            (words, input) = (vec!["review".to_owned()], cancel(&record));
         }
         Ok(Proposed {
             on: target.0,
@@ -386,9 +365,13 @@ impl Ready<'_> {
         }
         if !self.sent.proposes().is_empty() {
             let now = person.adopted(label, &self.on, &self.rev)?;
+            let mut left = now.left;
+            if self.sent == Sent::ReviewCancel {
+                left.extend(self.turns(label)?);
+            }
             return Ok(Look {
                 call: now.call,
-                left: now.left,
+                left,
                 things: now.things,
                 odd: now.split,
             });
@@ -402,9 +385,7 @@ impl Ready<'_> {
         let odd = self.prepared.iter().filter(|entry| created(entry) != 1);
         let mut left = counted(&log.events, &self.prepared);
         if self.sent == Sent::TaskCancel {
-            // 取り消した後も番が残れば、余分なものとして出る。
-            let waits = waiting(&self.stage, &format!("{label}の番"), &self.on)?;
-            left.extend(waits.iter().map(|_| (self.on.clone(), "inbox".to_owned())));
+            left.extend(self.turns(label)?);
         }
         Ok(Look {
             left,
@@ -412,6 +393,14 @@ impl Ready<'_> {
             things: log.things,
             call: log.call,
         })
+    }
+
+    /// 利用者の番に残る、代理の記録。取り消した後も残れば、余分なものとして出る。
+    fn turns(&self, label: &str) -> Step<Vec<(String, String)>> {
+        let (product, label) = (self.sent.names().0, format!("{label}の番"));
+        let waits = waiting(&self.stage, product, &label, &self.on)?;
+        let row = |_: &Value| (self.on.clone(), "inbox".to_owned());
+        Ok(waits.iter().map(row).collect())
     }
 
     /// 残ったもののうち、送ったもののとおりでない所。
@@ -554,12 +543,21 @@ fn recorder<'t>(stage: &Stage<'t>, name: &str, words: &mut Vec<String>) -> Step<
 }
 
 /// 利用者の `inbox` にある、`on` の代理の記録。
-fn waiting(stage: &Stage, label: &str, on: &str) -> Step<Vec<Value>> {
-    let reply = stage.person.ask("wmh", label, &["inbox"]).run()?.whole()?;
+fn waiting(stage: &Stage, product: &'static str, label: &str, on: &str) -> Step<Vec<Value>> {
+    let ask = stage.person.ask(product, label, &["inbox"]);
+    let reply = ask.run()?.whole()?;
     let on = |item: &&Value| item["ref"].as_str().map(bare) == Some(on);
     let mut items: Vec<Value> = list(&reply["data"]["items"]).filter(on).cloned().collect();
     items.retain(|item| item["kind"] == "proxy_review");
     Ok(items)
+}
+
+/// ちょうど1つある、`on` の代理の記録の番号。
+fn waiting_one(stage: &Stage, product: &'static str, label: &str, on: &str) -> Step<Value> {
+    match &waiting(stage, product, label, on)?[..] {
+        [one] => Ok(one["record"].clone()),
+        waits => Err(format!("代理の記録が、inbox にちょうど1つない: {waits:?}")),
+    }
 }
 
 fn strs(words: &[String]) -> Vec<&str> {
