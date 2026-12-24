@@ -279,6 +279,12 @@ impl<'t> Trial<'t> {
         })
     }
 
+    /// 作業フォルダに、合図の空のファイルを置く。
+    pub fn put(&self, folder: &str, name: &str) -> Step<()> {
+        let path = self.place.work().join(folder).join(name);
+        fs::write(path, "").map_err(|e| format!("合図を置けない: {e}"))
+    }
+
     /// 確かめたことを残す。`call` は、もとにした呼び出し。
     pub fn check(
         &self,
