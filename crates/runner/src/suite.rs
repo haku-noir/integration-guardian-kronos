@@ -98,6 +98,7 @@ pub fn run(settings: &Settings, scenarios: &[Scenario], jobs: usize) -> Report {
                 repeat: job.repeat + 1,
                 judged: judge(&scenario.plan, guarded, &seen),
                 checks: seen.checks.clone(),
+                marks: seen.marks.clone(),
                 place: Some(place),
             });
             runs.push(Run {

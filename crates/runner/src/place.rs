@@ -13,6 +13,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use crate::PRODUCTS;
+use crate::marks::{Marked, fill};
 use crate::settings::{Settings, files, line};
 
 /// 受け継いでよい環境変数。外す名前を並べると漏れるので、要るものだけを渡す。
@@ -54,6 +55,9 @@ pub fn is_fixed(name: &str) -> bool {
     let mut names = FOLDERS.iter().map(|(name, _)| *name).chain(["PATH"]);
     names.any(|fixed| fixed.eq_ignore_ascii_case(name))
 }
+
+/// 印を替える前の台本。
+const SCRIPT: &str = "faults-marked.json";
 
 pub struct Place {
     pub dir: PathBuf,
@@ -129,7 +133,9 @@ impl Place {
         );
         fs::write(place.dir.join("config/kbp.toml"), config).map_err(failed)?;
         if !faults.is_empty() {
-            write("faults.json", json!({ "faults": faults }))?;
+            let script = json!({ "faults": faults });
+            write(SCRIPT, script.clone())?;
+            write("faults.json", script)?;
         }
 
         let made = Command::new("git")
@@ -151,6 +157,20 @@ impl Place {
 
     pub fn relay(&self, product: &str) -> PathBuf {
         self.dir.join("relay").join(executable(product))
+    }
+
+    /// 台本の印を替える。中継役が書きかけを読まないように、別の名前で書いてから置き換える。
+    pub fn fill(&self, done: &[Marked]) -> Result<(), String> {
+        let folder = self.dir.join("relay");
+        if !folder.join(SCRIPT).exists() {
+            return Ok(()); // この流れに、台本はない。
+        }
+        let script: Value = serde_json::from_slice(&self.read_file(&folder.join(SCRIPT))?)
+            .map_err(|e| format!("台本を読み解けない: {e}"))?;
+        let next = folder.join("faults.tmp");
+        fs::write(&next, fill(&script, done).to_string())
+            .and_then(|()| fs::rename(&next, folder.join("faults.json")))
+            .map_err(|e| format!("台本を置き換えられない: {e}"))
     }
 
     /// 本物の写しの場所。中継役に渡したものと同じ。

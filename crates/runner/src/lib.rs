@@ -3,7 +3,9 @@
 pub mod actor;
 pub mod calls;
 pub mod init;
+pub mod marks;
 pub mod order;
+pub mod outage;
 pub mod place;
 pub mod plan;
 pub mod process;

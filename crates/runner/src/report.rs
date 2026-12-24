@@ -10,6 +10,7 @@ use std::time::SystemTime;
 use serde_json::{Value, json};
 
 use crate::PRODUCTS;
+use crate::marks::Marked;
 use crate::plan::{Plan, RULES};
 use crate::settings::Settings;
 use crate::verdict::{Check, Judged, Outcome};
@@ -22,6 +23,7 @@ pub struct Flow {
     pub repeat: usize,
     pub judged: Judged,
     pub checks: Vec<Check>,
+    pub marks: Vec<Marked>,
     /// 残した場所。
     pub place: Option<PathBuf>,
 }
@@ -154,6 +156,7 @@ impl Report {
                 "outcome": flow.judged.outcome,
                 "reasons": flow.judged.reasons,
                 "checks": flow.checks,
+                "marks": flow.marks,
                 "place": flow.place,
             })
         });

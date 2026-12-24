@@ -318,7 +318,7 @@ fn first(reply: &Value, of: &str) -> Step<String> {
 }
 
 /// `ok` か、断りの記号。
-fn answer(reply: &Value) -> Value {
+pub(crate) fn answer(reply: &Value) -> Value {
     match reply["ok"] == true {
         true => json!("ok"),
         false => reply["error"]["code"].clone(),
