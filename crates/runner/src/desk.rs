@@ -106,15 +106,25 @@ impl<'t> Desk<'t> {
         })
     }
 
-    /// 口を1回呼ぶ。断られても、返事として返す。
+    /// 口を1回呼ぶ。断られても、返事として返す。書いた失敗は、ここで起こす。
     pub fn call(&self, label: &str, method: &str, path: &str, body: Option<Value>) -> Step<Call> {
+        let mut told = json!({"label": label, "method": method, "path": path, "body": body});
+        let mut given = body;
+        if let Some((name, act)) = self.t.fault(label) {
+            told["fault"] = json!(name);
+            // 処理が済むまで待ち、返事は記録にだけ残して、手順には渡さない。
+            told["dropped"] = json!(act == "drop_reply");
+            if let (Some(given), "new_op") = (&mut given, act.as_str()) {
+                given["operation"] = json!(self.t.id());
+                told["called"] = given.clone();
+            }
+        }
         let answer = self
             .port
-            .call(Some(&*self.key), method, path, body.as_ref())?;
-        self.t.tell(
-            json!({"label": label, "method": method, "path": path, "body": body,
-                           "status": answer.status, "reply": answer.body}),
-        )
+            .call(Some(&*self.key), method, path, given.as_ref())?;
+        told["status"] = json!(answer.status);
+        told["reply"] = answer.body;
+        self.t.tell(told)
     }
 
     /// 変える口。送り直すときは、同じ操作IDと同じ中身を渡す。

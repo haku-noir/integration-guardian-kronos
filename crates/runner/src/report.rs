@@ -199,6 +199,10 @@ impl Report {
                 "3製品のすべてを、本物で動かしていない",
             ),
             (
+                !every(&|p| p["version"]["contract"].is_string()),
+                "約束の版が分からない製品がある",
+            ),
+            (
                 body["rules"]
                     .as_array()
                     .is_none_or(|rules| rules.iter().any(|r| r["outcome"] != "pass")),

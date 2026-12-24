@@ -21,7 +21,7 @@ fn a_pass_is_recorded_only_when_everything_was_real_and_checked() {
         .values_mut()
     {
         product["stand_in"] = json!(false);
-        product["version"] = json!({"product": "1.0.0"});
+        product["version"] = json!({"product": "1.0.0", "contract": "0.9"});
     }
     for rule in report.body["rules"].as_array_mut().unwrap() {
         rule["outcome"] = json!("pass");
@@ -32,11 +32,12 @@ fn a_pass_is_recorded_only_when_everything_was_real_and_checked() {
     assert_eq!(report.exit(), 0);
     // どれか1つでも欠ければ、残さない。
     assert!(report.passed(false).is_err());
-    let changes: [fn(&mut Value); 5] = [
+    let changes: [fn(&mut Value); 6] = [
         |b| b["rules"][3]["outcome"] = Value::Null,
         |b| b["rules"][3]["outcome"] = json!("invalid"),
         |b| b["products"]["wmh"]["stand_in"] = json!(true),
         |b| b["products"]["wmh"]["version"] = Value::Null,
+        |b| b["products"]["acz"]["version"]["contract"] = Value::Null,
         |b| b["igk"]["commit"] = Value::Null,
     ];
     let body = report.body.clone();

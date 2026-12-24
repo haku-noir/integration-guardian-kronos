@@ -11,6 +11,7 @@ use std::thread;
 use serde_json::{Value, json};
 
 use crate::actor::SPACE;
+use crate::desk::{Desk, fine};
 use crate::place::Place;
 use crate::plan::{Plan, Unguarded};
 use crate::report::{Flow, Report, Told};
@@ -172,7 +173,8 @@ fn play(settings: &Settings, id: &str, job: &Job) -> (Seen, PathBuf) {
     let side = if *guarded { "with" } else { "sans" };
     let name = format!("{id}/{}-{side}-{}-{}", plan.id, order + 1, repeat + 1);
     let faults = plan.faults(*guarded);
-    let rows: Vec<&Value> = faults.iter().map(|fault| &fault.row).collect();
+    let relayed = faults.iter().filter(|fault| !fault.by_runner());
+    let rows: Vec<&Value> = relayed.map(|fault| &fault.row).collect();
     let seen = match Place::create(settings, &name, &plan.uses, &rows) {
         Ok(place) => Trial::new(settings, &place, &scenario.orders[*order]).play(
             plan,
@@ -211,6 +213,14 @@ fn versions(
     let found = RefCell::new(BTreeMap::new());
     let seen = Trial::new(settings, &place, &[]).play(&plan, true, &|t| {
         for product in &used {
+            // `acz version --json` は、まだない（約束の2章）。できたら、ここを消して、下と同じに尋ねる。
+            if *product == "acz" && !settings.products[product].stand_in {
+                let desk = Desk::open(t)?;
+                let state = fine(&desk.call("版を読む", "GET", "/api/v1/state", None)?)?;
+                let version = json!({"product": state["version"], "contract": null});
+                found.borrow_mut().insert("acz".to_owned(), version);
+                continue;
+            }
             let words = ["version", "--space", SPACE, "--json"];
             let request = Request {
                 label: product,

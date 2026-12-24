@@ -164,7 +164,8 @@ impl Left {
         ends: &BTreeMap<u64, &Value>,
     ) -> Vec<String> {
         let mut problems = Vec::new();
-        let faults = plan.faults(guarded);
+        let mut faults = plan.faults(guarded);
+        faults.retain(|fault| !fault.by_runner());
         let mut hits: BTreeSet<(&str, &str)> = BTreeSet::new();
         for (call, start) in self.with_event("start") {
             let Some(name) = start["fault"].as_str() else {
