@@ -8,6 +8,7 @@
 use serde_json::{Value, json};
 
 use crate::actor::list;
+use crate::plan::Unguarded;
 use crate::restore::{numbers, shows, stopped, text, told};
 use crate::scenario::Scenario;
 use crate::scenarios::Stage;
@@ -39,7 +40,7 @@ const CHECKS: [&str; 14] = [
 ];
 
 pub fn all() -> Vec<Scenario> {
-    vec![restored()]
+    vec![restored(), counted()]
 }
 
 /// 控えの後に消した本文は、戻しても出てこない。
@@ -129,6 +130,74 @@ fn restored() -> Scenario {
         let changes = redacted(&stage, "戻した後の変化", &after)?;
         t.check(CHECKS[11], &changes.0, changes.1, both);
         look("写しから戻した後", &restored, 12)
+    })
+}
+
+/// 件数を確かめないと消せない、短い文字列。
+const SHORT: &str = "鑰ハ檸";
+/// 呼び出しの名前と、渡す件数。当たるのは5件。「3文字まで」の3と紛れないようにする。
+const COUNTS: [(&str, &[&str]); 3] = [
+    ("件数なし", &[]),
+    ("違う件数", &["--count", "2"]),
+    ("正しい件数", &["--count", "5"]),
+];
+const COUNTED: [&str; 7] = [
+    "短い文字列が残るファイル",
+    "答え",
+    "断りの文に、今の件数がある",
+    "断りに、短い文字列が出る",
+    "断った後に変わった",
+    "正しい件数で消した数",
+    "消した後に、短い文字列が残るファイル",
+];
+
+/// 短い文字列は、当たる件数を正しく渡さなければ消えない。
+///
+/// 件数なしの側だけの守りは、外せない。中継役は、ない引数を足せないため。
+fn counted() -> Scenario {
+    let title = "短い文字列を、件数なし、違う件数、正しい件数の順に消す";
+    let answers = |wrong: &str| json!(["blocked", wrong, "ok"]);
+    let row = json!({"name": "件数を正しくする", "product": "wmh", "op": "redact",
+                     "contains": "--count", "do": "rewrite_call", "args": {"set": {"--count": "5"}}});
+    let unguarded = Unguarded::new("違う件数を、正しい件数に替える")
+        .fault(&[COUNTS[1].0], row)
+        .falls(COUNTED[1], answers("ok"))
+        .falls(COUNTED[2], json!([true, false]))
+        .falls(COUNTED[4], true)
+        .falls(COUNTED[5], 0);
+    let draft = Scenario::draft("S4-redact-count", &["IGK-6"], title).uses(&["wmh"]);
+    draft.checks(&COUNTED).unguarded(unguarded).steps(move |t| {
+        let stage = Stage::new(t, false)?;
+        let many = stage.task_for("作業1を作る", &[SHORT; 4].join("と"))?;
+        let once = stage.task_for("作業2を作る", SHORT)?;
+        let look = |label| {
+            let words = ["show", &many, &once];
+            stage.person.ask("wmh", label, &words).run()?.whole()
+        };
+        let send = |at: usize| erase(&stage, COUNTS[at].0, COUNTS[at].1, SHORT);
+        let (before, held) = (look("消す前")?, t.holding(SHORT)?);
+        let refused = [send(0)?, send(1)?];
+        let says = t.saying(&refused[0], SHORT)?;
+        let moved = look("断った後")? != before;
+        let erased = send(2)?;
+
+        let first = &refused[0];
+        t.check(COUNTED[0], first, held, json!([DB]));
+        let told = json!([told(first), told(&refused[1]), told(&erased)]);
+        t.check(COUNTED[1], &erased, told, answers("blocked"));
+        let mut counts = Vec::new();
+        for call in &refused {
+            let message = call.reply()?["error"]["message"].clone();
+            counts.push(message.as_str().is_some_and(|text| text.contains('5')));
+        }
+        t.check(COUNTED[2], first, counts, json!([true, true]));
+        t.check(COUNTED[3], first, says, json!([]));
+        t.check(COUNTED[4], &refused[1], moved, false);
+        let found = erased.reply()?["data"]["found"].clone();
+        let sum: u64 = list(&found).filter_map(|one| one["count"].as_u64()).sum();
+        t.check(COUNTED[5], &erased, sum, 5);
+        t.check(COUNTED[6], &erased, t.holding(SHORT)?, json!([]));
+        Ok(())
     })
 }
 

@@ -5,6 +5,7 @@
 //!
 //! KBPの代理は、約束が記号を決めていないので、まだ入れない。決まれば、[`KBP`] に行を足す。
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -12,6 +13,7 @@ use serde_json::{Value, json};
 
 use crate::actor::Ask;
 use crate::plan::Unguarded;
+use crate::redact::SECRET;
 use crate::restore::text;
 use crate::scenario::{Draft, Scenario};
 use crate::scenarios::{Stage, made};
@@ -23,7 +25,12 @@ use crate::wmh::bare;
 /// 台本の印。
 const AGENT: &str = "<エージェント>";
 const PERSON: &str = "<本人>";
-const CHECKS: [&str; 2] = ["答え", "変わったもの"];
+const CHECKS: [&str; 3] = [
+    "答え",
+    "変わったもの",
+    // 消す文字列があるかどうかも、件数も、断り方からは分からない。
+    "消す操作の、答えの違いの数",
+];
 
 #[derive(Clone, Copy, PartialEq)]
 enum Act {
@@ -40,8 +47,28 @@ enum Act {
     TakeOver,
     /// 管理者を指名する。
     Appoint,
+    /// 本文を消す。
+    Redact,
+    /// 消す文字列の、一覧だけを見る。
+    Search,
+    /// どこにもない文字列の、一覧だけを見る。
+    SearchNone,
 }
-use Act::{Appoint, Conclude, CopyOut, Export, Loosen, Restore, Review, TakeOver};
+use Act::{
+    Appoint, Conclude, CopyOut, Export, Loosen, Redact, Restore, Review, Search, SearchNone,
+    TakeOver,
+};
+
+impl Act {
+    /// 標準入力に渡す、消す文字列。
+    fn erases(self) -> Option<&'static str> {
+        match self {
+            Redact | Search => Some(SECRET),
+            SearchNone => Some("無花果ヘ瑪瑙ヌ栞"),
+            _ => None,
+        }
+    }
+}
 
 /// 呼び出しの名前、操作、代理で記録するか。控えから戻すと、ほかの変化も消えるので、終わりに置く。
 type Case = (&'static str, Act, bool);
@@ -61,6 +88,14 @@ const WMH: &[Case] = &[
     ("引き取る（代理）", TakeOver, true),
     ("指名する", Appoint, false),
     ("指名する（代理）", Appoint, true),
+    ("一覧を見る", Search, false),
+    ("一覧を見る（代理）", Search, true),
+    ("ない文字列を見る", SearchNone, false),
+    ("ない文字列を見る（代理）", SearchNone, true),
+    ("消す", Redact, false),
+    ("消す（代理）", Redact, true),
+    ("書き出す", Export, false),
+    ("書き出す（代理）", Export, true),
     ("控えを外へ", CopyOut, false),
     ("控えを外へ（代理）", CopyOut, true),
     ("控えから戻す", Restore, false),
@@ -76,11 +111,18 @@ pub fn all() -> Vec<Scenario> {
 
 fn scenario(id: &'static str, product: &'static str, cases: &'static [Case]) -> Scenario {
     let title = "本人だけができる操作を、エージェントが行う";
-    let names: Vec<&str> = cases.iter().map(|case| case.0).collect();
+    let moves = cases
+        .iter()
+        .filter(|case| !matches!(case.1, Search | SearchNone));
+    let names: Vec<&str> = moves.map(|case| case.0).collect();
     let reader = format!("{}_FOR", product.to_ascii_uppercase());
     let mut unguarded = Unguarded::new("エージェントの操作を、本人の操作に替える")
         .falls(CHECKS[0], answers(cases, "ok", 0))
         .falls(CHECKS[1], names);
+    if cases.iter().any(|case| case.1.erases().is_some()) {
+        // 一覧と、消した所が、呼ぶたびに違う。ない文字列の2回だけが、同じ答えになる。
+        unguarded = unguarded.falls(CHECKS[2], 5);
+    }
     // 代理の行を先に置く。どちらの行にも当てはまるため。中継役は、ない引数を消す行を使わない。
     for (by_proxy, name, on, remove) in [
         (
@@ -132,6 +174,7 @@ fn play(t: &Trial, product: &'static str, cases: &[Case]) -> Step<()> {
     let Stage { lead, admin, .. } = &stage;
     let reader = format!("{}_FOR", product.to_ascii_uppercase());
     let (mut told, mut moved, mut last) = (json!({}), Vec::new(), None);
+    let mut refusals = BTreeSet::new();
     for &(name, act, by_proxy) in cases {
         let (mut words, input, seen) = target(&stage, product, name, act)?;
         let input = if act == Restore { &backup } else { &input };
@@ -156,10 +199,18 @@ fn play(t: &Trial, product: &'static str, cases: &[Case]) -> Step<()> {
         let words: Vec<&str> = words.split(' ').collect();
         let ask = t.person(lead).ask(product, name, &words).op(&t.id());
         let ask = ask.env(&reader, Path::new("ai:claude"));
+        let ask = match act.erases() {
+            Some(words) => ask.stdin(words),
+            None => ask,
+        };
         let call = ask.input(input.clone()).run()?;
         t.mark(AGENT, None)?;
         t.mark(PERSON, None)?;
         told[name] = json!([answer(&call.reply()?), call.exit()]);
+        if act.erases().is_some() {
+            let reply = call.reply()?;
+            refusals.insert(json!([reply["error"], reply["data"]]).to_string());
+        }
         if look("後")? != before {
             moved.push(name);
         }
@@ -174,6 +225,8 @@ fn play(t: &Trial, product: &'static str, cases: &[Case]) -> Step<()> {
     let call = last.ok_or("操作がない")?;
     t.check(CHECKS[0], &call, told, answers(cases, "needs_person", 1));
     t.check(CHECKS[1], &call, moved, json!([]));
+    let one = usize::from(cases.iter().any(|case| case.1.erases().is_some()));
+    t.check(CHECKS[2], &call, refusals.len(), one);
     Ok(())
 }
 
@@ -195,6 +248,12 @@ fn target(stage: &Stage, product: &str, name: &str, act: Act) -> Step<Target> {
             let show = ["show", "proposal show"][usize::from(product == "kbp")];
             let see = Seen::Reply(format!("{show} {on}"));
             ("review".into(), input, see)
+        }
+        Redact | Search | SearchNone => {
+            let on = stage.task_for(&label, SECRET)?;
+            let look = ["", " --dry-run"][usize::from(act != Redact)];
+            let input = json!({"reason": "架空の訳"});
+            (format!("redact --match -{look}"), input, show(&on))
         }
         Export => ("export".into(), json!({"to": to}), Seen::Path(to)),
         CopyOut => {
