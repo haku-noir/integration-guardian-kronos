@@ -13,6 +13,9 @@ use std::time::{Duration, Instant};
 
 /// 中継役を起動できなかったときの、起動役の終了コード。
 const NOT_LAUNCHED: i32 = 96;
+/// 起動役への合図。後の方は、続きを標準入力として渡す。
+const GO: u8 = b'\n';
+const GO_WITH: u8 = b'<';
 const PAUSE: Duration = Duration::from_millis(5);
 
 pub struct Process {
@@ -21,13 +24,14 @@ pub struct Process {
 }
 
 impl Process {
-    /// 出力は捨てる。返事は、中継役の記録から読む。
+    /// 出力は捨てる。返事は、中継役の記録から読む。`stdin` は、標準入力に渡す短い文字列。
     pub fn start(
         launcher: &Path,
         exe: &Path,
         args: &[String],
         env: &BTreeMap<String, OsString>,
         folder: &Path,
+        stdin: Option<&str>,
     ) -> Result<Process, String> {
         let job = job::Job::new()?;
         let child = Command::new(launcher)
@@ -45,7 +49,9 @@ impl Process {
         let mut process = Process { child, job };
         process.job.add(&process.child)?;
         let mut go = process.child.stdin.take().ok_or("起動役に合図できない")?;
-        go.write_all(b"\n")
+        let sign = [if stdin.is_some() { GO_WITH } else { GO }];
+        let given = stdin.unwrap_or_default().as_bytes();
+        go.write_all(&[&sign, given].concat())
             .map_err(|e| format!("起動役に合図できない: {e}"))?;
         Ok(process)
     }
@@ -132,15 +138,19 @@ pub fn launch(args: &[OsString]) -> i32 {
     let run = || -> Result<i32, String> {
         let (exe, args) = args.split_first().ok_or("実行ファイルがない")?;
         // 合図の前に相手がいなくなったら、起動しない。
-        std::io::stdin()
-            .read_exact(&mut [0])
-            .map_err(|e| e.to_string())?;
+        let (mut from, mut sign) = (std::io::stdin(), [0]);
+        from.read_exact(&mut sign).map_err(|e| e.to_string())?;
+        let given = sign == [GO_WITH];
         let own = job::Own::enter()?;
         let mut child = Command::new(exe)
             .args(args)
-            .stdin(Stdio::null())
+            .stdin(if given { Stdio::piped() } else { Stdio::null() })
             .spawn()
             .map_err(|e| e.to_string())?;
+        if let Some(mut to) = child.stdin.take() {
+            // 読まずに終わる相手には、書けなくてよい。何を読んだかは、中継役が記録する。
+            let _ = std::io::copy(&mut from, &mut to);
+        }
         let status = child.wait().map_err(|e| e.to_string())?;
         own.leave()?;
         Ok(code(&status))

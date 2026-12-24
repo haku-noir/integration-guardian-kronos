@@ -16,7 +16,7 @@
 
 use std::env;
 use std::fs::{self, File, OpenOptions};
-use std::io::Write;
+use std::io::{self, Write};
 use std::path::PathBuf;
 use std::process::{Command, Stdio, exit};
 use std::thread;
@@ -60,6 +60,8 @@ fn main() {
     }
     let data = match op {
         "exit" => exit(args[1].parse().unwrap()),
+        // 標準入力の長さを、終了コードで返す。
+        "stdin" => exit(io::copy(&mut io::stdin(), &mut io::sink()).unwrap() as i32),
         "serve" => {
             child();
             fs::write(root().join("serve.ready"), "").unwrap();

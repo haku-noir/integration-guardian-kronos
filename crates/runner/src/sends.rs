@@ -393,7 +393,8 @@ impl Ready<'_> {
                 odd: now.split,
             });
         }
-        let log = person.log(label, &self.stage.since)?;
+        let before = std::slice::from_ref(&self.stage.admin);
+        let log = person.log(label, &self.stage.since, before)?;
         let created = |entry: &str| {
             let mine = log.events.iter().filter(|e| e.on == entry);
             mine.filter(|e| e.kind == "created").count()

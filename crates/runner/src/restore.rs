@@ -22,7 +22,8 @@ pub fn all() -> Vec<Scenario> {
     vec![version(), broken(), actor(), kbp_only(), tighten()]
 }
 
-fn stopped(about: &'static str, at: &'static str, product: &str, op: &str) -> Unguarded {
+/// `at` の呼び出しを止めて、守りを外す。
+pub(crate) fn stopped(about: &'static str, at: &'static str, product: &str, op: &str) -> Unguarded {
     let row = json!({"name": "止める", "product": product, "op": op, "do": "stop_before"});
     Unguarded::new(about).fault(&[at], row)
 }
@@ -306,8 +307,13 @@ fn tighten() -> Scenario {
 impl Stage<'_> {
     /// 版1の作業を作り、その参照を返す。
     pub(crate) fn task(&self) -> Step<String> {
-        let add = self.person.ask("wmh", "作業を作る", &["task", "add"]);
-        let task = json!({"title": "架空の作業", "purpose": "架空の目的", "scope": "架空の範囲",
+        self.task_for("作業を作る", "架空の目的")
+    }
+
+    /// `purpose` を目的に書いた作業を作り、その参照を返す。
+    pub(crate) fn task_for(&self, label: &str, purpose: &str) -> Step<String> {
+        let add = self.person.ask("wmh", label, &["task", "add"]);
+        let task = json!({"title": "架空の作業", "purpose": purpose, "scope": "架空の範囲",
                           "conditions": ["架空の条件"], "assignee": self.lead, "ready": true});
         text(&made(&self.change(add.input(task))?))
     }
@@ -326,11 +332,18 @@ impl Stage<'_> {
         text(&self.change(ask.input(json!({})))?["data"]["backup"]["id"])
     }
 
-    fn restore(&self, product: &'static str, backup: &str) -> Step<Call> {
-        let ask = self.person.ask(product, "戻す", &["backup", "restore"]);
-        ask.op(&self.t.id())
-            .input(json!({ "backup": backup }))
-            .run()
+    pub(crate) fn restore(&self, product: &'static str, backup: &str) -> Step<Call> {
+        self.restore_from(product, "戻す", json!({ "backup": backup }))
+    }
+
+    pub(crate) fn restore_from(
+        &self,
+        product: &'static str,
+        label: &str,
+        input: Value,
+    ) -> Step<Call> {
+        let ask = self.person.ask(product, label, &["backup", "restore"]);
+        ask.op(&self.t.id()).input(input).run()
     }
 }
 

@@ -42,6 +42,7 @@ fn call<'r>(label: &'r str, args: &[&str]) -> Request<'r> {
         args: args.map(|a| (*a).to_owned()).collect(),
         env: [("KBP_SOURCE".to_owned(), THREAD.into())].into(),
         input: None,
+        stdin: None,
     }
 }
 

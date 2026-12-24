@@ -13,6 +13,7 @@ pub mod person_only;
 pub mod place;
 pub mod plan;
 pub mod process;
+pub mod redact;
 pub mod report;
 pub mod restore;
 pub mod same;

@@ -218,6 +218,7 @@ fn versions(
                 args: words.map(str::to_owned).into(),
                 env: BTreeMap::new(),
                 input: None,
+                stdin: None,
             };
             let reply = t.run(request)?.succeeded()?.reply()?;
             if reply["data"]["test_product"] == true && !settings.products[product].stand_in {

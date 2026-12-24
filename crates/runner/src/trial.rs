@@ -14,10 +14,10 @@ use serde_json::{Map, Value, json};
 use crate::actor::list;
 use crate::calls::{self, Did, Left};
 use crate::marks::{self, Marked};
-use crate::place::Place;
-use crate::plan::Plan;
+use crate::place::{Place, pieces};
+use crate::plan::{BY_PRODUCT, Plan};
 use crate::process::Process;
-use crate::same::{Leveler, checked_at};
+use crate::same::{Leveler, checked_at, decoded};
 use crate::settings::Settings;
 use crate::ulid;
 use crate::verdict::{Check, Seen};
@@ -37,6 +37,8 @@ pub struct Request<'r> {
     pub env: BTreeMap<String, OsString>,
     /// `--input` で渡すもの。
     pub input: Option<Value>,
+    /// 標準入力に渡す短い文字列（`--match -` の、消す文字列）。引数とファイルには書かない。
+    pub stdin: Option<String>,
 }
 
 struct Active {
@@ -152,6 +154,29 @@ impl<'t> Trial<'t> {
         self.place.lose(product)
     }
 
+    /// 製品が書いたファイルのうち、`words` が残るもの（[`Place::holding`]）。
+    pub fn holding(&self, words: &str) -> Step<Value> {
+        self.quiet()?;
+        Ok(json!(self.place.holding(words)?))
+    }
+
+    /// `from` から後の呼び出しのうち、返事か標準エラーに `words` が出たものの名前。
+    pub fn saying(&self, from: &Call, words: &str) -> Step<Vec<String>> {
+        let (rows, words) = (self.rows()?, pieces(words)?);
+        let says = |row: &&Value| {
+            let told = ["stdout", "stderr"].map(|key| decoded(&row[key]).to_string());
+            row["call"].as_u64() >= Some(from.number)
+                && told.iter().any(|text| words.is_match(text.as_bytes()))
+        };
+        let state = self.state.borrow();
+        let label = |row: &Value| {
+            let label = state.did.labels.get(&row["call"].as_u64()?);
+            Some(label.map_or(BY_PRODUCT, String::as_str).to_owned())
+        };
+        let ends = rows.iter().filter(|row| row["event"] == "end");
+        Ok(ends.filter(says).filter_map(label).collect())
+    }
+
     /// 動いている製品がない。
     fn quiet(&self) -> Step<()> {
         let until = Instant::now() + self.settings.limits.stop();
@@ -206,6 +231,7 @@ impl<'t> Trial<'t> {
             mut args,
             env: added,
             input,
+            stdin,
         } = request;
         let mut state = self.state.borrow_mut();
         let banned = |c: char| c.is_control() || "<>:\"/\\|?*".contains(c);
@@ -241,6 +267,7 @@ impl<'t> Trial<'t> {
             &args,
             &env,
             &self.place.work(),
+            stdin.as_deref(),
         )?;
         let end = Instant::now() + self.settings.limits.call();
         let call = loop {

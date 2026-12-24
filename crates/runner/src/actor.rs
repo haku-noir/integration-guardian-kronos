@@ -28,6 +28,7 @@ pub struct Ask<'t> {
     args: Vec<String>,
     env: BTreeMap<String, OsString>,
     input: Option<Value>,
+    stdin: Option<String>,
 }
 
 impl<'t> Ask<'t> {
@@ -46,6 +47,7 @@ impl<'t> Ask<'t> {
             args: args.map(|word| (*word).to_owned()).collect(),
             env,
             input: None,
+            stdin: None,
         }
     }
 
@@ -57,6 +59,12 @@ impl<'t> Ask<'t> {
 
     pub fn input(mut self, input: Value) -> Ask<'t> {
         self.input = Some(input);
+        self
+    }
+
+    /// 標準入力に渡す、短い文字列。
+    pub fn stdin(mut self, text: &str) -> Ask<'t> {
+        self.stdin = Some(text.to_owned());
         self
     }
 
@@ -74,6 +82,7 @@ impl<'t> Ask<'t> {
             args: self.args,
             env: self.env,
             input: self.input,
+            stdin: self.stdin,
         })
     }
 
@@ -105,7 +114,8 @@ impl<'t> Person<'t> {
     /// 書き出しの形は約束にないので、そこからはIDだけを集め、中身は公開操作で読む。約束の `show`
     /// には発端がないので、`links` で読む。
     pub fn entries(&self, label: &str, source: &str) -> Step<Entries> {
-        let exported = self.export(&format!("{label}（書き出し）"), "entry")?;
+        let exported = self.export("kbp", &format!("{label}（書き出し）"))?;
+        let exported = refs(&exported, "kbp:entry/");
         let ask = |what: &str, words: &[&str]| {
             let label = format!("{label}（{what}）");
             self.ask("kbp", &label, words).run()?.succeeded()
@@ -120,7 +130,7 @@ impl<'t> Person<'t> {
         };
         let extra = listed.iter().filter(|entry| !exported.contains(entry));
         let asked: Vec<&String> = exported.iter().chain(extra).collect();
-        let read = |op| self.opened(label, op, &asked);
+        let read = |op| self.opened("kbp", label, op, &asked);
         let (mut saved, mut split) = (BTreeMap::new(), BTreeSet::new());
         let mut sources_differ = BTreeSet::new();
         let answers = read("resolve")?.into_iter().zip(read("show")?);
@@ -155,25 +165,42 @@ impl<'t> Person<'t> {
         })
     }
 
-    /// KBPの `op`（`resolve` か `show`）の返事の、聞いた参照ごとの項目。50件ずつ聞く。
-    pub(crate) fn opened(&self, label: &str, op: &str, asked: &[&String]) -> Step<Vec<Value>> {
+    /// `op`（`resolve` か `show`）の返事の、聞いた参照ごとの項目。50件ずつ聞く。
+    pub(crate) fn opened(
+        &self,
+        product: &'static str,
+        label: &str,
+        op: &str,
+        asked: &[&String],
+    ) -> Step<Vec<Value>> {
         let mut items = Vec::new();
         for (index, part) in asked.chunks(50).enumerate() {
             let refs = part.iter().map(|entry| entry.as_str());
             let words: Vec<&str> = [op].into_iter().chain(refs).collect();
             let label = format!("{label}（{op}{}）", index + 1);
-            let call = self.ask("kbp", &label, &words).run()?.succeeded()?;
+            let call = self.ask(product, &label, &words).run()?.succeeded()?;
             items.extend(in_order(&call.whole()?["data"]["items"], part)?);
         }
         Ok(items)
     }
 
-    /// 全部を書き出し、その中のIDを、`kind`（`entry` など）の参照の形にする。
-    pub(crate) fn export(&self, label: &str, kind: &str) -> Step<Vec<String>> {
+    /// 全部を書き出し、その中のIDを、重なりを除いて返す。何のIDかは、分からない。
+    pub(crate) fn export(&self, product: &'static str, label: &str) -> Step<Vec<String>> {
+        let mut found: Vec<String> = Vec::new();
+        for id in ulid::all(&self.written(product, label)?) {
+            if !found.iter().any(|known| known == id) {
+                found.push(id.to_owned());
+            }
+        }
+        Ok(found)
+    }
+
+    /// 全部を書き出し、読み解いてから書き直した文。文字列とキーは、元の書き方によらず、そのまま出る。
+    pub(crate) fn written(&self, product: &'static str, label: &str) -> Step<String> {
         let trial = self.trial;
         // 入力のファイル（`<名前>.json`）と重ならない名前にする。製品は、上書きを断る。
         let to = trial.place.dir.join(format!("turn/{label}.out"));
-        let ask = self.ask("kbp", label, &["export"]).op(&trial.id());
+        let ask = self.ask(product, label, &["export"]).op(&trial.id());
         let call = ask.input(json!({"to": to})).run()?.succeeded()?;
         let text = trial.place.read_file(&to)?;
         let sum = digest_of(&text);
@@ -186,17 +213,13 @@ impl<'t> Person<'t> {
         let values = serde_json::Deserializer::from_slice(&text).into_iter::<Value>();
         let values: Result<Vec<Value>, _> = values.collect();
         let values = values.map_err(|e| format!("書き出したものを読み解けない: {e}"))?;
-        // 読み解いてから書き直すので、文字列とキーのIDは、元の書き方によらず、そのまま出る。
-        let text = json!(values).to_string();
-        let mut found: Vec<String> = Vec::new();
-        for id in ulid::all(&text) {
-            let entry = format!("kbp:{kind}/{id}");
-            if !found.contains(&entry) {
-                found.push(entry);
-            }
-        }
-        Ok(found)
+        Ok(json!(values).to_string())
     }
+}
+
+/// `prefix`（`kbp:entry/` など）の参照の形にしたID。
+pub(crate) fn refs(ids: &[String], prefix: &str) -> Vec<String> {
+    ids.iter().map(|id| format!("{prefix}{id}")).collect()
 }
 
 /// 保存された投入と、発端から引いた一覧。
