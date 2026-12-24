@@ -239,6 +239,11 @@ impl Left {
                         *place = json!("<控えの場所>");
                     }
                 }
+                // 書き出しには、控えの名前が入る。照合値と同じく、大きさも毎回変わる。
+                let data = row.pointer_mut(&format!("{reply}/data"));
+                if let Some(data) = data.filter(|data| data["sha256"].is_string()) {
+                    data["bytes"] = json!("<書き出しの大きさ>");
+                }
             }
             if did.labels.contains_key(&call) {
                 calls.push(row);
@@ -525,6 +530,11 @@ mod tests {
         assert_eq!(trace(reply("b-1")), trace(reply("b-2")));
         let text = |at: &str| json!({"data": {"place": at}, "warnings": [at]});
         assert_ne!(trace(text("b-1")), trace(text("b-2")));
+        // 大きさをそろえるのは、照合値のある書き出しだけ。
+        let written = |bytes: u64| json!({"data": {"sha256": "ab", "bytes": bytes}});
+        assert_eq!(trace(written(7866)), trace(written(7864)));
+        let shown = |bytes: u64| json!({"data": {"bytes": bytes}});
+        assert_ne!(trace(shown(7866)), trace(shown(7864)));
     }
 
     /// 守りを外す前に、製品が自分から行った呼び出しも、比べるものに入る。
