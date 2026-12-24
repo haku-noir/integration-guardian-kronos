@@ -17,6 +17,7 @@ use crate::versions;
 pub fn all() -> Vec<Scenario> {
     use Sent::{
         Capture, ProposalAccept, ProxyAccept, ReviewCancel, RunReport, TaskAccept, TaskAdd,
+        TaskCancel,
     };
     let mut all = outage::all();
     all.extend([
@@ -38,6 +39,10 @@ pub fn all() -> Vec<Scenario> {
         ReviewCancel.reply_lost(
             "S7-review-cancel-kbp",
             "代理で採用した改訂を、利用者が取り消す。返事の前に落ちて、送り直す",
+        ),
+        TaskCancel.reply_lost(
+            "S7-review-cancel-wmh",
+            "代理の受入を、利用者が取り消す。返事の前に落ちて、送り直す",
         ),
         Capture.stopped_before("S7-before-capture", "投入の、保存の前に落ちて、送り直す"),
         TaskAdd.stopped_before("S7-before-task-add", "起票の、保存の前に落ちて、送り直す"),

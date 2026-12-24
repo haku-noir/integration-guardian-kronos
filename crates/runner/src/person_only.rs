@@ -27,7 +27,7 @@ const CHECKS: [&str; 2] = ["答え", "変わったもの"];
 
 #[derive(Clone, Copy, PartialEq)]
 enum Act {
-    /// 代理の採用を取り消す。
+    /// 代理の採用か受入を取り消す。
     Review,
     Export,
     /// 控えを、ほかの場所へ書く。
@@ -52,6 +52,8 @@ const KBP: &[Case] = &[
     ("控えから戻す", Restore, false),
 ];
 const WMH: &[Case] = &[
+    ("取り消す", Review, false),
+    ("取り消す（代理）", Review, true),
     ("問いに答える（代理）", Conclude, true),
     ("緩める", Loosen, false),
     ("緩める（代理）", Loosen, true),
@@ -99,7 +101,8 @@ fn scenario(id: &'static str, product: &'static str, cases: &'static [Case]) -> 
         }
     }
     let mut draft = Scenario::draft(id, &["IGK-6"], title).uses(&["wmh", "kbp"]);
-    for case in cases.iter().filter(|case| case.1 == Review) {
+    let proposes = |case: &&Case| product == "kbp" && case.1 == Review;
+    for case in cases.iter().filter(proposes) {
         let at = PROPOSE.map(|label| &*format!("{}{label}", case.0).leak());
         draft = at.into_iter().map(proposing).fold(draft, Draft::allow);
     }
@@ -188,8 +191,9 @@ fn target(stage: &Stage, product: &str, name: &str, act: Act) -> Step<Target> {
     let show = |on: &str| Seen::Reply(format!("show {on}"));
     Ok(match act {
         Review => {
-            let (on, input) = to_cancel(stage, name)?;
-            let see = Seen::Reply(format!("proposal show {on}"));
+            let (on, input) = to_cancel(stage, product, name)?;
+            let show = ["show", "proposal show"][usize::from(product == "kbp")];
+            let see = Seen::Reply(format!("{show} {on}"));
             ("review".into(), input, see)
         }
         Export => ("export".into(), json!({"to": to}), Seen::Path(to)),

@@ -11,7 +11,7 @@ use crate::actor::{Agent, list};
 use crate::adoption::{DRAFT, drafted, revised};
 use crate::plan::{Allowed, Unguarded};
 use crate::scenario::Scenario;
-use crate::scenarios::{Stage, made};
+use crate::scenarios::Stage;
 use crate::trial::{Call, Step, Trial};
 use crate::wmh::{bare, counted, kind};
 
@@ -28,6 +28,8 @@ pub enum Sent {
     ProxyAccept,
     /// 代理で採用した改訂を、利用者が取り消す。知識は、前の内容の新しい版になる。
     ReviewCancel,
+    /// 代理の受入を、利用者が取り消す。作業は、受入の前に戻る。
+    TaskCancel,
 }
 
 /// 変更案を出す呼び出しの名前。
@@ -36,12 +38,13 @@ pub(crate) const PROPOSE: [&str; 2] = ["変更案を出す", "改訂を出す"];
 /// 代わりに記録するエージェント、その参照、示した発端。
 type Proxy<'t> = (Agent<'t>, String, String);
 
-/// 用意した変更案と、それに対して送るもの。
+/// 用意した対象と、それに対して送るもの。
 struct Proposed<'t> {
     on: String,
     rev: String,
     words: Vec<String>,
     input: Value,
+    prepared: Vec<String>,
     proxy: Option<Proxy<'t>>,
 }
 
@@ -80,6 +83,7 @@ impl Sent {
             Sent::TaskAccept => ("wmh", "task accept"),
             Sent::ProposalAccept | Sent::ProxyAccept => ("kbp", "proposal accept"),
             Sent::ReviewCancel => ("kbp", "review"),
+            Sent::TaskCancel => ("wmh", "review"),
         }
     }
 
@@ -100,6 +104,8 @@ impl Sent {
             Sent::RunReport => &["report", "run", "run（run）"],
             Sent::TaskAccept => &["report（acceptance）"],
             Sent::ProposalAccept | Sent::ProxyAccept => &["knowledge", "proposal（accepted）"],
+            // 代理の受入と、その取り消し。
+            Sent::TaskCancel => &["report（acceptance）", "report（acceptance）"],
             // 初めの版、代理で採用した改訂、戻した版。
             Sent::ReviewCancel => &[
                 "knowledge",
@@ -113,20 +119,26 @@ impl Sent {
 
     fn prepare<'t>(self, t: &'t Trial) -> Step<Ready<'t>> {
         let stage = Stage::new(t, self.names().0 == "kbp")?;
-        if !self.proposes().is_empty() {
-            let made = self.propose(&stage, "")?;
-            return Ok(Ready {
-                sent: self,
-                stage,
-                on: made.on,
-                rev: made.rev,
-                words: made.words,
-                input: made.input,
-                op: t.id(),
-                prepared: Vec::new(),
-                proxy: made.proxy,
-            });
-        }
+        let made = match self.proposes() {
+            [] => self.record(&stage, "")?,
+            _ => self.propose(&stage, "")?,
+        };
+        Ok(Ready {
+            sent: self,
+            stage,
+            on: made.on,
+            rev: made.rev,
+            words: made.words,
+            input: made.input,
+            op: t.id(),
+            prepared: made.prepared,
+            proxy: made.proxy,
+        })
+    }
+
+    /// 変更案を使わないものの用意。`name` は、呼び出しの名前の頭に付ける。
+    fn record<'t>(self, stage: &Stage<'t>, name: &str) -> Step<Proposed<'t>> {
+        let at = |label: &str| format!("{name}{label}");
         let mut prepared = vec![stage.lead.clone()];
         let task = json!({
             "title": "架空の作業", "purpose": "架空の目的", "scope": "架空の範囲",
@@ -134,38 +146,51 @@ impl Sent {
         });
         let mut report = json!({"result": "failed", "summary": "架空の要点", "body": "架空の報告"});
         let mut on = String::new();
-        if matches!(self, Sent::RunReport | Sent::TaskAccept) {
-            let add = stage.person.ask("wmh", "作業を作る", &["task", "add"]);
+        let accepts = matches!(self, Sent::TaskAccept | Sent::TaskCancel);
+        if self == Sent::RunReport || accepts {
+            let add = stage.person.ask("wmh", &at("作業を作る"), &["task", "add"]);
             on = first(&stage.change(add.input(task.clone()))?, "task")?;
             let take = &["task", "take", &on];
-            stage.change(stage.agent.ask("wmh", "引き受ける", take))?;
+            stage.change(stage.agent.ask("wmh", &at("引き受ける"), take))?;
             prepared.push(on.clone());
         }
         let mut rev = String::new();
-        if self == Sent::TaskAccept {
+        if accepts {
             report["result"] = json!("succeeded");
-            let ask = stage.agent.ask("wmh", "報告する", &["run", "report", &on]);
+            let ask = stage
+                .agent
+                .ask("wmh", &at("報告する"), &["run", "report", &on]);
             let made = stage.change(ask.input(report.clone()))?;
             report = json!({"report": first(&made, "report")?});
             prepared.extend([first(&made, "run")?, first(&made, "report")?]);
-            let shown = stage.person.ask("wmh", "作業を読む", &["show", &on]);
+            let shown = stage.person.ask("wmh", &at("作業を読む"), &["show", &on]);
             rev = shown.run()?.whole()?["data"]["items"][0]["rev"].to_string();
         }
-        let (words, input) = match self {
+        let (words, mut input) = match self {
             Sent::Capture => (vec!["capture"], json!({"body": "架空の気づき"})),
             Sent::TaskAdd => (vec!["task", "add"], task),
             Sent::RunReport => (vec!["run", "report", &on], report),
-            Sent::TaskAccept => (vec!["task", "accept", &on, "--expect", &rev], report),
+            _ if accepts => (vec!["task", "accept", &on, "--expect", &rev], report),
             _ => return Err("用意の書き方がない".into()),
         };
-        Ok(Ready {
-            sent: self,
-            words: words.into_iter().map(str::to_owned).collect(),
-            stage,
+        let mut words: Vec<String> = words.into_iter().map(str::to_owned).collect();
+        if self == Sent::TaskCancel {
+            // 実行した担当とは別にして、自分の結果の受入にならないようにする。
+            let (agent, other, _) = recorder(stage, name, &mut words)?;
+            let ask = agent.ask("wmh", &at("代理の受入"), &strs(&words));
+            stage.change(ask.input(input))?;
+            let waits = waiting(stage, &at("代理の記録を読む"), &on)?;
+            let [one] = &waits[..] else {
+                return Err(format!("代理の記録が、inbox にちょうど1つない: {waits:?}"));
+            };
+            (words, input) = (vec!["review".to_owned()], cancel(&one["record"]));
+            prepared.push(other);
+        }
+        Ok(Proposed {
             on,
             rev,
+            words,
             input,
-            op: t.id(),
             prepared,
             proxy: None,
         })
@@ -201,16 +226,7 @@ impl Sent {
         let mut proxy = None;
         if self != Sent::ProposalAccept {
             // 変更案を書いた担当とは別にして、書いた人と記録した人の取り違えを見つける。
-            let ask = stage
-                .person
-                .ask("wmh", &at("記録する担当"), &["actor", "add"]);
-            let other = json!({"name": "記録する担当", "kind": "agent"});
-            let other = made(&stage.change(ask.input(other))?);
-            let other = other.as_str().ok_or("担当の参照がない")?.to_owned();
-            let source = format!("acz:thread/{}#turn=7", t.id());
-            let given = ["--decided-by", &stage.admin, "--source", &source];
-            words.extend(given.map(str::to_owned));
-            proxy = Some((t.agent("claude", &other)?, other, source));
+            proxy = Some(recorder(stage, name, &mut words)?);
         }
         if let Some((agent, ..)) = proxy.as_ref().filter(|_| self == Sent::ReviewCancel) {
             let ask = agent.ask("kbp", &at("代理の採用"), &strs(&words));
@@ -220,16 +236,15 @@ impl Sent {
                 .person
                 .ask("kbp", &at("代理の記録を読む"), &show)
                 .run()?;
-            let record = shown.whole()?["data"]["decisions"][0]["record"].clone();
             words = vec!["review".to_owned()];
-            let one = json!({"record": record, "action": "cancel", "reason": "架空の訳"});
-            input = json!({"items": [one]});
+            input = cancel(&shown.whole()?["data"]["decisions"][0]["record"]);
         }
         Ok(Proposed {
             on: target.0,
             rev: target.1,
             words,
             input,
+            prepared: Vec::new(),
             proxy,
         })
     }
@@ -283,7 +298,7 @@ impl Sent {
             Sent::TaskAccept | Sent::ProposalAccept | Sent::ProxyAccept => {
                 ("送り直しの答え", json!("conflict"))
             }
-            Sent::ReviewCancel => ("送り直しの答え", json!("blocked")),
+            Sent::ReviewCancel | Sent::TaskCancel => ("送り直しの答え", json!("blocked")),
             _ => (
                 "送り直しの後",
                 json!([self.leaves("A"), self.leaves("B")].concat()),
@@ -384,8 +399,14 @@ impl Ready<'_> {
             mine.filter(|e| e.kind == "created").count()
         };
         let odd = self.prepared.iter().filter(|entry| created(entry) != 1);
+        let mut left = counted(&log.events, &self.prepared);
+        if self.sent == Sent::TaskCancel {
+            // 取り消した後も番が残れば、余分なものとして出る。
+            let waits = waiting(&self.stage, &format!("{label}の番"), &self.on)?;
+            left.extend(waits.iter().map(|_| (self.on.clone(), "inbox".to_owned())));
+        }
         Ok(Look {
-            left: counted(&log.events, &self.prepared),
+            left,
             odd: odd.cloned().collect(),
             things: log.things,
             call: log.call,
@@ -462,6 +483,11 @@ impl Ready<'_> {
                 ];
                 [&own, &by_proxy[..]].concat()
             }
+            (Sent::TaskCancel, "report") => vec![("/state", json!("pending"))],
+            (Sent::TaskCancel, _) => vec![
+                ("/state", json!("in_review")),
+                ("/detail/acceptance", Value::Null),
+            ],
             (Sent::TaskAccept, "report") => vec![("/state", json!("accepted"))],
             (Sent::TaskAccept, _) => vec![
                 ("/state", json!("done")),
@@ -472,7 +498,8 @@ impl Ready<'_> {
             ],
         };
         // 受入は、作業の側にも残る。
-        let accepted = self.sent == Sent::TaskAccept && !look.left.is_empty();
+        let accepted = matches!(self.sent, Sent::TaskAccept | Sent::TaskCancel);
+        let accepted = accepted && !look.left.is_empty();
         let left = look.left.iter().map(|(entry, _)| entry);
         let mut wrong = Vec::new();
         for entry in left.chain(accepted.then_some(&self.on)) {
@@ -500,10 +527,38 @@ pub(crate) fn proposing(at: &'static str) -> Allowed {
     }
 }
 
-/// 代理で採用した変更案と、それを取り消す `review` に渡す項目。
-pub(crate) fn to_cancel(stage: &Stage, name: &str) -> Step<(String, Value)> {
-    let made = Sent::ReviewCancel.propose(stage, name)?;
+/// 代理で採用した変更案か、受け入れた作業と、それを取り消す `review` に渡す項目。
+pub(crate) fn to_cancel(stage: &Stage, product: &str, name: &str) -> Step<(String, Value)> {
+    let made = match product {
+        "kbp" => Sent::ReviewCancel.propose(stage, name)?,
+        _ => Sent::TaskCancel.record(stage, name)?,
+    };
     Ok((made.on, made.input))
+}
+
+fn cancel(record: &Value) -> Value {
+    json!({"items": [{"record": record, "action": "cancel", "reason": "架空の訳"}]})
+}
+
+/// 代わりに記録する担当を作り、`words` に、判断した人と発端を足す。
+fn recorder<'t>(stage: &Stage<'t>, name: &str, words: &mut Vec<String>) -> Step<Proxy<'t>> {
+    let label = format!("{name}記録する担当");
+    let ask = stage.person.ask("wmh", &label, &["actor", "add"]);
+    let other = json!({"name": "記録する担当", "kind": "agent"});
+    let other = first(&stage.change(ask.input(other))?, "actor")?;
+    let source = format!("acz:thread/{}#turn=7", stage.t.id());
+    let given = ["--decided-by", &stage.admin, "--source", &source];
+    words.extend(given.map(str::to_owned));
+    Ok((stage.t.agent("claude", &other)?, other, source))
+}
+
+/// 利用者の `inbox` にある、`on` の代理の記録。
+fn waiting(stage: &Stage, label: &str, on: &str) -> Step<Vec<Value>> {
+    let reply = stage.person.ask("wmh", label, &["inbox"]).run()?.whole()?;
+    let on = |item: &&Value| item["ref"].as_str().map(bare) == Some(on);
+    let mut items: Vec<Value> = list(&reply["data"]["items"]).filter(on).cloned().collect();
+    items.retain(|item| item["kind"] == "proxy_review");
+    Ok(items)
 }
 
 fn strs(words: &[String]) -> Vec<&str> {
