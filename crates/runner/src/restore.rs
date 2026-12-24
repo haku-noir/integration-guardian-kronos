@@ -5,6 +5,7 @@
 
 use serde_json::{Value, json};
 
+use crate::actor::{Agent, Entries};
 use crate::plan::Unguarded;
 use crate::scenario::Scenario;
 use crate::scenarios::{Stage, made};
@@ -18,7 +19,7 @@ const THIRD: &str = "架空の目的、戻した後";
 const NONE: &str = "返事なし";
 
 pub fn all() -> Vec<Scenario> {
-    vec![version(), broken()]
+    vec![version(), broken(), actor(), kbp_only(), tighten()]
 }
 
 fn stopped(about: &'static str, at: &'static str, product: &str, op: &str) -> Unguarded {
@@ -78,10 +79,7 @@ fn broken() -> Scenario {
 fn versions(t: &Trial, broken: bool) -> Step<()> {
     let stage = Stage::new(t, true)?;
     let Stage { person, agent, .. } = &stage;
-    let add = person.ask("wmh", "作業を作る", &["task", "add"]);
-    let task = json!({"title": "架空の作業", "purpose": "架空の目的", "scope": "架空の範囲",
-                      "conditions": ["架空の条件"], "assignee": stage.lead, "ready": true});
-    let task = text(&made(&stage.change(add.input(task))?))?;
+    let task = stage.task()?;
     let (task, second) = (bare(&task), format!("{}@2", bare(&task)));
     let edit = |label, purpose| {
         let ask = person.ask("wmh", label, &["task", "edit", task]);
@@ -103,16 +101,8 @@ fn versions(t: &Trial, broken: bool) -> Step<()> {
     }
 
     let restored = stage.restore("wmh", &backup)?;
-    let numbers = restored
-        .reply()
-        .map_or(Value::Null, |r| r["data"]["numbers"].clone());
     let expected = json!(["ok", if broken { "skipped" } else { "carried" }]);
-    t.check(
-        VERSION[2],
-        &restored,
-        json!([told(&restored), numbers]),
-        expected,
-    );
+    t.check(VERSION[2], &restored, numbers(&restored), expected);
     let lost = open("戻した直後", &second)?;
     t.check(VERSION[3], &lost, status(&lost)?, "lost");
 
@@ -144,7 +134,190 @@ fn versions(t: &Trial, broken: bool) -> Step<()> {
     Ok(())
 }
 
+const ACTOR: [&str; 7] = [
+    "1回目の投入の答え",
+    "戻した答え",
+    "戻した後の担当",
+    "2回目の投入の答え",
+    "登録し直した担当が、別のID",
+    "残った投入",
+    "1回目の投入の、担当と発端",
+];
+
+/// 戻して失われた担当は、変更できない。同じ名前で登録し直しても、別の担当になる。
+fn actor() -> Scenario {
+    let title = "控えの後に足した担当が投入し、WMHを控えから戻してから、もう一度投入する";
+    let unguarded = stopped("控えから戻さない", "戻す", "wmh", "backup restore")
+        .falls(ACTOR[1], json!([NONE, null]))
+        .falls(ACTOR[2], "ok")
+        .falls(ACTOR[3], "ok")
+        .falls(ACTOR[5], json!(["1回目", "2回目"]));
+    let draft = Scenario::draft("S8-wmh-actor", &["IGK-1"], title).uses(&["wmh", "kbp"]);
+    draft.checks(&ACTOR).unguarded(unguarded).steps(|t| {
+        let stage = Stage::new(t, true)?;
+        let person = &stage.person;
+        let add = |label| {
+            let ask = person.ask("wmh", label, &["actor", "add"]);
+            let ask = ask.input(json!({"name": "足した担当", "kind": "agent"}));
+            text(&made(&stage.change(ask)?))
+        };
+        let backup = stage.backup("wmh")?;
+        let actor = add("担当を足す")?;
+        let agent = t.agent("claude", &actor)?;
+        let first = stage.capture(&agent, "1回目")?;
+        t.check(ACTOR[0], &first, told(&first), "ok");
+        let restored = stage.restore("wmh", &backup)?;
+        t.check(
+            ACTOR[1],
+            &restored,
+            numbers(&restored),
+            json!(["ok", "carried"]),
+        );
+        let gone = person
+            .ask("wmh", "戻した後の担当", &["resolve", &actor])
+            .run()?;
+        t.check(ACTOR[2], &gone, status(&gone)?, "not_found");
+        let second = stage.capture(&agent, "2回目")?;
+        t.check(ACTOR[3], &second, told(&second), "not_found");
+        let again = add("登録し直す")?;
+        t.check(ACTOR[4], &gone, again != actor, true);
+
+        let entries = person.entries("残った投入", &agent.source())?;
+        t.check(ACTOR[5], &entries.links, bodies(&entries), json!(["1回目"]));
+        let first = text(&made(&first.reply()?))?;
+        let source = entries.saved.get(&first).map(|(_, source)| source);
+        let shown = person
+            .ask("kbp", "1回目の投入を読む", &["show", &first])
+            .run()?;
+        let by = &shown.whole()?["data"]["items"][0]["detail"]["created_by"];
+        let expected = json!([actor, agent.source()]);
+        t.check(ACTOR[6], &shown, json!([by, source]), expected);
+        Ok(())
+    })
+}
+
+const KBP_ONLY: [&str; 6] = [
+    "投入の答え",
+    "戻した答え",
+    "戻した後の投入2",
+    "投入3が、投入2と別のID",
+    "残った投入",
+    "WMHの位置が同じ",
+];
+
+/// KBPだけを戻す。失われた投入の参照は、後の投入を指さず、WMHの記録は変わらない。
+fn kbp_only() -> Scenario {
+    let title = "控えの後に投入し、KBPだけを控えから戻して、もう一度投入する";
+    let unguarded = stopped("控えから戻さない", "戻す", "kbp", "backup restore")
+        .falls(KBP_ONLY[1], json!([NONE, null]))
+        .falls(KBP_ONLY[2], "ok")
+        .falls(KBP_ONLY[4], json!(["投入1", "投入2", "投入3"]));
+    let draft = Scenario::draft("S8-kbp-only", &["IGK-1"], title).uses(&["wmh", "kbp"]);
+    draft.checks(&KBP_ONLY).unguarded(unguarded).steps(|t| {
+        let stage = Stage::new(t, true)?;
+        let Stage { person, agent, .. } = &stage;
+        let first = stage.capture(agent, "投入1")?;
+        let backup = stage.backup("kbp")?;
+        let second = stage.capture(agent, "投入2")?;
+        let before = person.position("戻す前の位置")?;
+        let restored = stage.restore("kbp", &backup)?;
+        t.check(
+            KBP_ONLY[1],
+            &restored,
+            numbers(&restored),
+            json!(["ok", "carried"]),
+        );
+        let same = person.position("戻した後の位置")? == before;
+        t.check(KBP_ONLY[5], &restored, same, true);
+
+        let lost = text(&made(&second.reply()?))?;
+        let gone = person
+            .ask("kbp", "戻した後の投入2", &["resolve", &lost])
+            .run()?;
+        t.check(KBP_ONLY[2], &gone, status(&gone)?, "not_found");
+        let third = stage.capture(agent, "投入3")?;
+        let answers = [&first, &second, &third].map(told);
+        t.check(
+            KBP_ONLY[0],
+            &third,
+            json!(answers),
+            json!(["ok", "ok", "ok"]),
+        );
+        t.check(KBP_ONLY[3], &third, made(&third.reply()?) != lost, true);
+        let entries = person.entries("残った投入", &agent.source())?;
+        t.check(
+            KBP_ONLY[4],
+            &entries.links,
+            bodies(&entries),
+            json!(["投入1", "投入3"]),
+        );
+        Ok(())
+    })
+}
+
+const TIGHTEN: [&str; 5] = [
+    "厳しくした答え",
+    "戻した答え",
+    "当て直した数",
+    "戻した後の公開範囲",
+    "前の位置からの変化",
+];
+
+/// 控えの後に厳しくした公開範囲は、戻しても緩まない。
+fn tighten() -> Scenario {
+    let title = "控えの後に作業の公開範囲を厳しくし、WMHを控えから戻す";
+    let ai = |except: Value| json!({"all": "allow", "except": except});
+    let strict = ai(json!({"codex": "deny"}));
+    let unguarded = stopped("公開範囲を厳しくしない", "厳しくする", "wmh", "visibility")
+        .falls(TIGHTEN[0], NONE)
+        .falls(TIGHTEN[2], 0)
+        .falls(TIGHTEN[3], ai(json!({})));
+    let draft = Scenario::draft("S8-wmh-tighten", &["IGK-5"], title).uses(&["wmh"]);
+    draft.checks(&TIGHTEN).unguarded(unguarded).steps(move |t| {
+        let stage = Stage::new(t, false)?;
+        let person = &stage.person;
+        let task = stage.task()?;
+        let backup = stage.backup("wmh")?;
+        let before = person.position("厳しくする前の位置")?;
+        let ask = person.ask("wmh", "厳しくする", &["visibility", bare(&task)]);
+        let set = ask.op(&t.id()).input(json!({ "ai": strict })).run()?;
+        t.check(TIGHTEN[0], &set, told(&set), "ok");
+        let restored = stage.restore("wmh", &backup)?;
+        t.check(
+            TIGHTEN[1],
+            &restored,
+            numbers(&restored),
+            json!(["ok", "carried"]),
+        );
+        let again = restored.reply()?["data"]["reapplied"]["visibility"].clone();
+        t.check(TIGHTEN[2], &restored, again, 1);
+        let shown = person
+            .ask("wmh", "戻した後の作業", &["resolve", &task])
+            .run()?;
+        let ai = shown.whole()?["data"]["items"][0]["ai"].clone();
+        t.check(TIGHTEN[3], &shown, ai, strict.clone());
+        let changes = person.ask("wmh", "前の位置から", &["changes", "--after", &before]);
+        let changes = changes.run()?;
+        t.check(TIGHTEN[4], &changes, told(&changes), "resync");
+        Ok(())
+    })
+}
+
 impl Stage<'_> {
+    /// 版1の作業を作り、その参照を返す。
+    fn task(&self) -> Step<String> {
+        let add = self.person.ask("wmh", "作業を作る", &["task", "add"]);
+        let task = json!({"title": "架空の作業", "purpose": "架空の目的", "scope": "架空の範囲",
+                          "conditions": ["架空の条件"], "assignee": self.lead, "ready": true});
+        text(&made(&self.change(add.input(task))?))
+    }
+
+    /// 呼び出しの名前と同じ本文で、投入する。
+    fn capture(&self, agent: &Agent, name: &str) -> Step<Call> {
+        let ask = agent.ask("kbp", name, &["capture"]).op(&self.t.id());
+        ask.input(json!({ "body": name })).run()
+    }
+
     /// 控えを作り、その番号を返す。
     fn backup(&self, product: &'static str) -> Step<String> {
         let ask = self
@@ -169,6 +342,19 @@ fn text(value: &Value) -> Step<String> {
 /// `ok` か、断りの記号。台本で止めたときは、返事がない。
 fn told(call: &Call) -> Value {
     call.reply().map_or(json!(NONE), |reply| answer(&reply))
+}
+
+/// 戻した答えと、番号を引き継いだか。
+fn numbers(restored: &Call) -> Value {
+    let numbers = restored.reply().map(|r| r["data"]["numbers"].clone());
+    json!([told(restored), numbers.unwrap_or_default()])
+}
+
+/// 残った投入の全部の本文。
+fn bodies(entries: &Entries) -> Value {
+    let mut bodies: Vec<_> = entries.saved.values().map(|(body, _)| body).collect();
+    bodies.sort();
+    json!(bodies)
 }
 
 /// 開いた対象の状態。開けなければ、断りの記号。

@@ -133,6 +133,13 @@ fn a_hanging_product_is_a_timeout_and_is_stopped() {
 fn a_child_left_by_a_call_is_reported_with_the_call() {
     let (seen, _folder) = play("leave", json!({"leave": "version"}), LONG, &|t| {
         t.run(call("版", &["version"]))?.succeeded()?;
+        // 残っている間は、WMHのDBを壊さない。
+        let folder = t.place.dir.join("data/cosmos/main/underworld");
+        let (file, good) = (folder.join("wmh.sqlite3"), "SQLite format 3\0");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(&file, good).unwrap();
+        assert!(t.break_wmh().unwrap_err().contains("「版」が残っている"));
+        assert_eq!(fs::read_to_string(&file).unwrap(), good);
         Ok(())
     });
     assert!(seen.problems.is_empty(), "{:?}", seen.problems);
