@@ -657,6 +657,17 @@ impl Call {
         })
     }
 
+    /// 呼ぶ側に届いた、標準出力と標準エラー。
+    pub fn text(&self) -> String {
+        let from = match &self.end["sent"] {
+            Value::Null => &self.end,
+            sent => sent,
+        };
+        ["stdout", "stderr"]
+            .map(|key| decoded(&from[key]).to_string())
+            .concat()
+    }
+
     /// 製品が出した返事。台本で捨てたり替えたりする前のもの。
     pub fn real_reply(&self) -> Step<Value> {
         self.parse(&self.end["stdout"])

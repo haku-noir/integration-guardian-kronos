@@ -11,6 +11,7 @@ use crate::outage;
 use crate::person_only;
 use crate::plan::Unguarded;
 use crate::redact;
+use crate::refusal;
 use crate::restore;
 use crate::round;
 use crate::scenario::Scenario;
@@ -62,6 +63,7 @@ pub fn all() -> Vec<Scenario> {
     all.extend(restore::all());
     all.extend(visibility::all());
     all.extend(hidden::all());
+    all.extend(refusal::all());
     all.extend(copies::all());
     all.extend(redact::all());
     all.extend(round::all());

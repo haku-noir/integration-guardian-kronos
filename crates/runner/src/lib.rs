@@ -20,6 +20,7 @@ pub mod place;
 pub mod plan;
 pub mod process;
 pub mod redact;
+pub mod refusal;
 pub mod report;
 pub mod restore;
 pub mod round;
