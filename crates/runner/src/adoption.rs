@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 
-use crate::actor::Person;
+use crate::actor::{Person, refs};
 use crate::trial::{Call, Step};
 use crate::wmh::bare;
 
@@ -80,10 +80,11 @@ pub struct Adopted {
 impl Person<'_> {
     /// `rev` は、変更案を出したときの更新番号。
     pub fn adopted(&self, label: &str, proposal: &str, rev: &str) -> Step<Adopted> {
-        let found = self.export(&format!("{label}（書き出し）"), "knowledge")?;
+        let found = self.export("kbp", &format!("{label}（書き出し）"))?;
+        let found = refs(&found, "kbp:knowledge/");
         let asked: Vec<&String> = found.iter().collect();
-        let shown = self.opened(label, "show", &asked)?;
-        let resolved = self.opened(label, "resolve", &asked)?;
+        let shown = self.opened("kbp", label, "show", &asked)?;
+        let resolved = self.opened("kbp", label, "resolve", &asked)?;
         let label = format!("{label}（変更案）");
         let words = ["proposal", "show", proposal];
         let call = self.ask("kbp", &label, &words).run()?;

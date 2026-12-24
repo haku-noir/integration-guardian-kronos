@@ -1,12 +1,11 @@
-//! WMHに残ったもの。`changes` と `history` の両方で数え、中身は `show` で読む。
-//!
-//! 両方から漏れた記録は、見つけられない。`export` ができたら、KBPと同じように書き出しから数える。
+//! WMHに残ったもの。`changes` と `history` の両方で数え、中身は `show` で読む。両方から漏れたものは、
+//! 書き出しから見つける。
 
 use std::collections::BTreeMap;
 
 use serde_json::Value;
 
-use crate::actor::{Person, in_order, list};
+use crate::actor::{Person, in_order, list, refs};
 use crate::trial::{Call, Step};
 
 /// 起きたこと。1つの操作が、いくつも残すことがある。
@@ -18,6 +17,13 @@ pub struct Event {
     pub kind: String,
     pub op: String,
 }
+
+/// 書き出しにあり、`changes` にないもの。
+const HIDDEN: &str = "書き出しだけ";
+/// 参照の種類の全部。
+const KINDS: [&str; 9] = [
+    "goal", "question", "task", "run", "report", "artifact", "doc", "project", "actor",
+];
 
 /// 位置を控えてから、今までに残ったもの。
 pub struct Log {
@@ -49,7 +55,10 @@ impl Person<'_> {
     }
 
     /// `since` の後に残ったもの。`changes` と `history` が食い違えば、数えられないので誤りにする。
-    pub fn log(&self, label: &str, since: &str) -> Step<Log> {
+    ///
+    /// `before` は、`since` より前からあるものの全部。どちらにもないものが書き出しにあれば、
+    /// [`HIDDEN`] の変化として足す。
+    pub fn log(&self, label: &str, since: &str, before: &[String]) -> Step<Log> {
         let (mut events, mut at) = (Vec::new(), since.to_owned());
         for page in 1.. {
             let label = format!("{label}（changes{page}）");
@@ -91,12 +100,50 @@ impl Person<'_> {
         let items = in_order(&call.whole()?["data"]["items"], &asked)?;
         let things: BTreeMap<String, Value> = asked.into_iter().cloned().zip(items).collect();
         whole(&things)?;
+        let known: Vec<&String> = things.keys().chain(before).collect();
+        events.extend(self.hidden(label, &known)?);
         Ok(Log {
             call,
             events,
             things,
         })
     }
+
+    /// 書き出しにあって、`known` にないもの。書き出しの形は約束にないので、IDだけを集めて開く。
+    fn hidden(&self, label: &str, known: &[&String]) -> Step<Vec<Event>> {
+        let ids = self.export("wmh", &format!("{label}（書き出し）"))?;
+        let asked = unknown(&ids, known)?;
+        let asked: Vec<&String> = asked.iter().collect();
+        let items = self.opened("wmh", label, "resolve", &asked)?;
+        let there = asked
+            .iter()
+            .zip(items)
+            .filter(|(_, item)| item["status"] != "not_found");
+        let event = |(on, _): (&&String, Value)| Event {
+            on: (*on).clone(),
+            kind: HIDDEN.to_owned(),
+            op: String::new(),
+        };
+        Ok(there.map(event).collect())
+    }
+}
+
+/// 書き出しのIDのうち、`known` にないものを、全部の種類の参照にする。
+fn unknown(ids: &[String], known: &[&String]) -> Step<Vec<String>> {
+    let id = |entry: &String| entry.rsplit('/').next().unwrap_or(entry).to_owned();
+    let known: Vec<String> = known.iter().map(|entry| id(entry)).collect();
+    if let Some(lost) = known.iter().find(|one| !ids.contains(one)) {
+        return Err(format!("書き出しに、ほかの操作で見えるものがない: {lost}"));
+    }
+    let left: Vec<String> = ids
+        .iter()
+        .filter(|id| !known.contains(id))
+        .cloned()
+        .collect();
+    let kinds = KINDS
+        .iter()
+        .map(|kind| refs(&left, &format!("wmh:{kind}/")));
+    Ok(kinds.flatten().collect())
 }
 
 fn events_of(items: &Value) -> Step<Vec<Event>> {
@@ -153,7 +200,7 @@ fn whole(things: &BTreeMap<String, Value>) -> Step<()> {
 /// 二重を見逃さないように、同じものが2回あれば、2つ返す。
 pub fn counted(events: &[Event], prepared: &[String]) -> Vec<(String, String)> {
     let counts = |event: &&Event| match event.kind.as_str() {
-        "acceptance" => true,
+        "acceptance" | HIDDEN => true,
         "created" | "run" => !prepared.contains(&event.on),
         _ => false,
     };
@@ -190,6 +237,20 @@ mod tests {
         events.push(event("wmh:artifact/B", "created", "3"));
         assert_eq!(counted(&events, &prepared).len(), 3);
         assert_eq!(counted(&events, &[]).len(), 5);
+    }
+
+    /// 知らないIDは、どの種類でも尋ねる。見えているものが書き出しになければ、書き出しを信じない。
+    #[test]
+    fn unknown_ids_are_asked_as_every_kind() {
+        let own = |text: &str| text.to_owned();
+        let (ids, known) = ([own("A"), own("B")], own("wmh:task/A"));
+        let asked = unknown(&ids, &[&known]).unwrap();
+        assert_eq!(asked.len(), KINDS.len());
+        assert!(asked.contains(&own("wmh:report/B")) && asked.iter().all(|r| r.ends_with("/B")));
+        assert!(unknown(&ids[1..], &[&known]).is_err());
+        // 用意したものとは別に、いつも数える。
+        let hidden = event("wmh:task/B", HIDDEN, "");
+        assert_eq!(counted(&[hidden], &[own("wmh:task/B")]).len(), 1);
     }
 
     #[test]

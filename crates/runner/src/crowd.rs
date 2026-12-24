@@ -77,6 +77,9 @@ fn one_turn(t: &Trial) -> Step<()> {
         ask.op(&ops[kind * 10 + n]).input(input)
     };
     let since = person.position("初めの位置")?;
+    let actors = person.ask("wmh", "担当の一覧", &["actor", "list"]).run()?;
+    let actors = actors.whole()?["data"]["items"].clone();
+    let actors: Step<Vec<String>> = list(&actors).map(|one| text(&one["ref"])).collect();
 
     // 半分ずつ、起票と投入に分かれ、次に入れ替わる。台本でそろえてから、一度に放す。
     let (mut replies, mut most) = (vec![Value::Null; 20], Vec::new());
@@ -121,7 +124,7 @@ fn one_turn(t: &Trial) -> Step<()> {
         owner.extend(own.chain(refs).map(|value| (value, n)));
     }
     let row = |item: &Value, at: &[&str]| owners(&owner, item, at);
-    let log = person.log("残ったもの", &since)?;
+    let log = person.log("残ったもの", &since, &actors?)?;
     let changes = log.events.iter().map(|e| json!([e.op, e.on]));
     let changes = changes.map(|event| row(&event, &["/0", "/1"]));
     let at = ["/title", "/detail/purpose", "/detail/created_by", "/ref"];
