@@ -6,6 +6,7 @@ use crate::actor::{Agent, Ask, Entries, Person, named};
 use crate::copies;
 use crate::init::one_after_another;
 use crate::outage;
+use crate::person_only;
 use crate::plan::Unguarded;
 use crate::restore;
 use crate::scenario::Scenario;
@@ -47,6 +48,7 @@ pub fn all() -> Vec<Scenario> {
         one_after_another("S10-init-kbp-first", ["kbp", "wmh"]),
     ]);
     all.push(versions::init());
+    all.extend(person_only::all());
     all.extend(restore::all());
     all.extend(copies::all());
     all

@@ -500,6 +500,12 @@ pub(crate) fn proposing(at: &'static str) -> Allowed {
     }
 }
 
+/// 代理で採用した変更案と、それを取り消す `review` に渡す項目。
+pub(crate) fn to_cancel(stage: &Stage, name: &str) -> Step<(String, Value)> {
+    let made = Sent::ReviewCancel.propose(stage, name)?;
+    Ok((made.on, made.input))
+}
+
 fn strs(words: &[String]) -> Vec<&str> {
     words.iter().map(String::as_str).collect()
 }

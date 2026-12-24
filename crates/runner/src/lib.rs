@@ -9,6 +9,7 @@ pub mod init;
 pub mod marks;
 pub mod order;
 pub mod outage;
+pub mod person_only;
 pub mod place;
 pub mod plan;
 pub mod process;
