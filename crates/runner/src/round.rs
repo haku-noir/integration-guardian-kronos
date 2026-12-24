@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use crate::actor::{Agent, list};
 use crate::plan::Unguarded;
-use crate::restore::{NONE, told};
+use crate::restore::{NONE, stopped, told};
 use crate::scenario::Scenario;
 use crate::scenarios::Stage;
 use crate::sends::first;
@@ -19,7 +19,7 @@ use crate::wmh::bare;
 const CONDITIONS: [&str; 2] = ["架空の条件の一", "架空の条件の二"];
 
 pub fn all() -> Vec<Scenario> {
-    vec![round(), changed()]
+    vec![round(), changed(), withdrawn()]
 }
 
 /// 条件が初めの `count` 個の依頼。
@@ -469,4 +469,124 @@ fn changed() -> Scenario {
         t.check(CHANGED[5], &opened, pointed, expected);
         Ok(())
     })
+}
+
+const WITHDRAWN: [&str; 7] = [
+    "取り消した答えと、知らせ",
+    "報告",
+    "作業と受入",
+    "目標の条件と、確かめ直す訳",
+    "利用者の番",
+    "担当の番",
+    "報告の履歴",
+];
+
+/// [`WITHDRAWN`] の値。取り消した答え、見る所ごとの前と後、報告の履歴。
+fn withdrawal(done: bool) -> [Value; 7] {
+    let (accepted, taken) = (["pending", "accepted"], ["accepted", "returned"]);
+    let before = [
+        json!(["accepted", null, null]),
+        json!(["done", "報告"]),
+        json!(["met", []]),
+        json!([["goal_judge", "目標@1", null]]),
+        json!([]),
+    ];
+    let after = [
+        json!(["returned", "withdrawn", "架空の訳"]),
+        json!(["in_progress", null]),
+        json!(["met", [["report_not_accepted", "報告"]]]),
+        json!([]),
+        json!([["作業@1", "in_progress", true, []]]),
+    ];
+    let after = [before.clone(), after][usize::from(done)].clone();
+    let [report, task, criterion, user, worker] =
+        [0, 1, 2, 3, 4].map(|at| json!([before[at], after[at]]));
+    let (told, history) = match done {
+        true => (
+            json!(["ok", [["used_by", "目標@1"]]]),
+            json!([accepted, taken]),
+        ),
+        false => (json!([NONE, []]), json!([accepted])),
+    };
+    [told, report, task, criterion, user, worker, history]
+}
+
+/// 受け入れた報告を目標の根拠にした後、受入を取り消す。達成の番は消え、条件は確かめ直しになる。
+fn withdrawn() -> Scenario {
+    let title = "受け入れた報告で目標の条件を満たした後、利用者が受入を取り消す";
+    let at = "取り消す";
+    let unguarded = stopped("取り消しを、保存の前に止める", at, "wmh", "task correct");
+    let fallen = WITHDRAWN.into_iter().zip(withdrawal(false));
+    let unguarded = fallen.fold(unguarded, |all, (name, value)| all.falls(name, value));
+    let draft = Scenario::draft("S1-withdrawn", &["IGK-7"], title).uses(&["wmh"]);
+    let guarded = draft.checks(&WITHDRAWN).unguarded(unguarded);
+    guarded.steps(play_withdrawn)
+}
+
+fn play_withdrawn(t: &Trial) -> Step<()> {
+    let story = Story::new(t)?;
+    let Stage {
+        person,
+        agent,
+        lead,
+        ..
+    } = &story.stage;
+    let goal = &story.goal(lead)?;
+    let mut task = request(1);
+    (task["assignee"], task["ready"]) = (json!(lead), json!(true));
+    task["goals"] = json!([goal]);
+    let task = &story.made(&story.user("頼む", "task add", task)?, "task", "作業")?;
+    story.by(agent, "引き受ける", &format!("task take {task}"), json!({}))?;
+    let report = json!({"result": "succeeded", "summary": "架空の要点", "body": "架空の報告"});
+    let report = story.by(agent, "報告する", &format!("run report {task}"), report)?;
+    let report = &story.made(&report, "report", "報告")?;
+    let rev = story.inbox("報告の後の番")?.2;
+    let words = format!("task accept {task} --expect {rev}");
+    story.user("受け入れる", &words, json!({"report": report}))?;
+    let criterion = story.criterion(goal)?;
+    let met = json!({"criterion": criterion, "result": "met", "evidence": [report]});
+    story.user("評価する", &format!("goal assess {goal}"), met)?;
+
+    let look = |when: &str| {
+        let open = |on: &str, name| story.show(&format!("{name}を開く、{when}"), on);
+        let (one, two, three) = (
+            open(report, "報告")?.1,
+            open(task, "作業")?.1,
+            open(goal, "目標")?.1,
+        );
+        let (returned, criterion) = (&one["detail"]["returned"], &three["detail"]["criteria"][0]);
+        let again = list(&criterion["needs_recheck"]).map(|why| json!([why["code"], why["ref"]]));
+        Step::Ok([
+            json!([one["state"], returned["kind"], returned["reason"]]),
+            story.named(&json!([
+                two["state"],
+                two["detail"]["acceptance"]["report"]
+            ])),
+            story.named(&json!([criterion["result"], again.collect::<Value>()])),
+            story.inbox(&format!("利用者の番、{when}"))?.1,
+            story.next(&format!("担当の番、{when}"))?,
+        ])
+    };
+    let before = look("前")?;
+    let ask = person
+        .ask("wmh", "取り消す", &["task", "correct", task])
+        .op(&t.id());
+    let call = ask.input(json!({"reason": "架空の訳"})).run()?;
+    let after = look("後")?;
+    // 返事が届かなければ、知らせもない。
+    let reply = call.reply().unwrap_or_default();
+    let codes = list(&reply["warnings"]).map(|one| json!([one["code"], one["ref"]]));
+    let answer = story.named(&json!([told(&call), codes.collect::<Value>()]));
+    let history = person
+        .ask("wmh", "報告の履歴", &["history", report])
+        .run()?
+        .whole()?;
+    let events = list(&history["data"]["events"]).filter(|one| one["type"] == "acceptance");
+    let events: Value = events.map(|one| json!([one["from"], one["to"]])).collect();
+    let pairs = before.into_iter().zip(after).map(|(a, b)| json!([a, b]));
+    let seen = [answer].into_iter().chain(pairs).chain([events]);
+    for ((name, seen), expected) in WITHDRAWN.iter().zip(seen).zip(withdrawal(true)) {
+        t.check(name, &call, seen, expected);
+    }
+    Ok(())
 }
