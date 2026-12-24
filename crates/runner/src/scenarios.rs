@@ -3,15 +3,20 @@
 use serde_json::{Value, json};
 
 use crate::actor::{Agent, Ask, Entries, Person, named};
+use crate::copies;
 use crate::init::one_after_another;
+use crate::outage;
 use crate::plan::Unguarded;
+use crate::restore;
 use crate::scenario::Scenario;
 use crate::sends::Sent;
 use crate::trial::{Step, Trial};
+use crate::versions;
 
 pub fn all() -> Vec<Scenario> {
-    use Sent::{Capture, RunReport, TaskAccept, TaskAdd};
-    vec![
+    use Sent::{Capture, ProposalAccept, RunReport, TaskAccept, TaskAdd};
+    let mut all = outage::all();
+    all.extend([
         capture_reply_lost(),
         TaskAdd.reply_lost("S7-task-add", "起票を保存した後、返事の前に落ちて、送り直す"),
         RunReport.reply_lost("S7-run-report", "報告を保存した後、返事の前に落ちて、送り直す"),
@@ -19,23 +24,32 @@ pub fn all() -> Vec<Scenario> {
             "S7-task-accept",
             "受入を保存した後、返事の前に落ちて、送り直す。守りを外しても受入は1回なので、答えで見る",
         ),
+        ProposalAccept.reply_lost(
+            "S7-accept",
+            "採用を保存した後、返事の前に落ちて、送り直す。守りを外しても採用は1回なので、答えで見る",
+        ),
         Capture.stopped_before("S7-before-capture", "投入の、保存の前に落ちて、送り直す"),
         TaskAdd.stopped_before("S7-before-task-add", "起票の、保存の前に落ちて、送り直す"),
         RunReport.stopped_before("S7-before-run-report", "報告の、保存の前に落ちて、送り直す"),
         TaskAccept.stopped_before("S7-before-task-accept", "受入の、保存の前に落ちて、送り直す"),
+        ProposalAccept.stopped_before("S7-before-accept", "採用の、保存の前に落ちて、送り直す"),
         one_after_another("S10-init-wmh-first", ["wmh", "kbp"]),
         one_after_another("S10-init-kbp-first", ["kbp", "wmh"]),
-    ]
+    ]);
+    all.push(versions::init());
+    all.extend(restore::all());
+    all.extend(copies::all());
+    all
 }
 
 /// 変更の返事にある、初めの対象の参照。
-fn made(reply: &Value) -> Value {
+pub(crate) fn made(reply: &Value) -> Value {
     reply["data"]["items"][0]["ref"].clone()
 }
 
 /// 用意のできた場所。
 pub struct Stage<'t> {
-    t: &'t Trial<'t>,
+    pub(crate) t: &'t Trial<'t>,
     /// 管理者と、エージェント。
     pub person: Person<'t>,
     pub agent: Agent<'t>,

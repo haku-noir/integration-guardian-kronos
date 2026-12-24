@@ -8,6 +8,7 @@ use std::fmt::{self, Display, Formatter};
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::marks::Marked;
 use crate::plan::{Allowed, Plan};
 use crate::same;
 
@@ -69,6 +70,8 @@ pub struct Seen {
     /// 止まらなかったプロセス。
     pub leftovers: Vec<String>,
     pub checks: Vec<Check>,
+    /// 台本の印を替えたこと。
+    pub marks: Vec<Marked>,
     /// 毎回変わるものをそろえた記録。
     pub trace: Value,
     /// 守りを外す呼び出しが始まるまでの記録。そこまで進んでいなければ `None`。

@@ -1,13 +1,19 @@
 //! 進行役。試験の場所を用意し、製品を呼び、合否を決めて記録する。
 
 pub mod actor;
+pub mod adoption;
 pub mod calls;
+pub mod copies;
+pub mod crowd;
 pub mod init;
+pub mod marks;
 pub mod order;
+pub mod outage;
 pub mod place;
 pub mod plan;
 pub mod process;
 pub mod report;
+pub mod restore;
 pub mod same;
 pub mod scenario;
 pub mod scenarios;
@@ -17,6 +23,7 @@ pub mod suite;
 pub mod trial;
 pub mod ulid;
 pub mod verdict;
+pub mod versions;
 pub mod wmh;
 
 /// 3製品。

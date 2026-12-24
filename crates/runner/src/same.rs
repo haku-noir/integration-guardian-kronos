@@ -3,10 +3,11 @@
 //! そろえるのは、ID、時刻、場所のフォルダと、進行役が確かめた値（[`Leveler::learn`]）だけ。
 //! 文の中の日時や、JSONに見える文、件数、版、状態は、そのまま比べる。
 
+use std::cmp::Reverse;
 use std::sync::LazyLock;
 
 use regex::{NoExpand, Regex};
-use serde_json::Value;
+use serde_json::{Number, Value, json};
 
 /// 値の全体が、IDか参照か、変化の位置（`<ID>:<番号>`）のもの。
 static ID: LazyLock<Regex> = LazyLock::new(|| {
@@ -17,6 +18,20 @@ static ID: LazyLock<Regex> = LazyLock::new(|| {
 static TIME: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$").expect("決まった正規表現")
 });
+
+/// `stale_source` と `product_mismatch` の文にある、確かめた時刻。ちょうど1つでなければ、どれか
+/// 分からないので `None`。
+pub fn checked_at(warning: &Value) -> Option<&str> {
+    static AT: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z").expect("決まった正規表現")
+    });
+    let code = warning["code"].as_str()?;
+    let text = warning["message"].as_str();
+    let text = text.filter(|_| ["stale_source", "product_mismatch"].contains(&code))?;
+    let mut found = AT.find_iter(text);
+    let at = found.next()?.as_str();
+    found.next().is_none().then_some(at)
+}
 
 /// 1回の流れに、1つ使う。同じIDは同じ番号になるので、取り違えは残る。
 #[derive(Clone)]
@@ -63,6 +78,7 @@ impl Leveler {
             }
             Value::Array(items) => items.iter().for_each(|item| self.find(item)),
             Value::Object(map) => map.values().for_each(|item| self.find(item)),
+            Value::Number(n) if self.moves(n) => self.find(&json!(n.to_string())),
             _ => {}
         }
     }
@@ -75,10 +91,18 @@ impl Leveler {
             Some(place) => place.replace_all(text, NoExpand("<場所>")).into_owned(),
             None => text.to_owned(),
         };
-        for (index, id) in self.ids.iter().enumerate() {
+        // 長い方から替える。値の中に、別のIDが入っていることがある。
+        let mut ids: Vec<(usize, &String)> = self.ids.iter().enumerate().collect();
+        ids.sort_by_key(|(_, id)| Reverse(id.len()));
+        for (index, id) in ids {
             text = text.replace(id, &format!("<ID{}>", index + 1));
         }
         text
+    }
+
+    /// 進行役が知っている、毎回変わってよい番号。
+    fn moves(&self, number: &Number) -> bool {
+        self.moving.contains(&number.to_string())
     }
 
     pub fn value(&self, value: &Value) -> Value {
@@ -89,6 +113,7 @@ impl Leveler {
                 .iter()
                 .map(|(key, item)| (self.text(key), self.value(item)))
                 .collect(),
+            Value::Number(n) if self.moves(n) => Value::String(self.text(&n.to_string())),
             other => other.clone(),
         }
     }
@@ -154,6 +179,28 @@ mod tests {
                 "text": ["[1, 2]", "期限 2030-04-01T10:34:00.000Z", format!("投入{B}です")],
             })
         );
+    }
+
+    /// ほかの知らせの時刻や、2つある時刻は、そろえない。
+    #[test]
+    fn only_the_time_the_actor_was_checked_is_picked() {
+        let at = "2030-04-01T10:20:00.000Z";
+        let pick = |code, text| checked_at(&json!({"code": code, "message": text})).is_some();
+        assert!(pick("stale_source", format!("{at} に確かめた")));
+        assert!(pick("product_mismatch", format!("{at} に確かめた")));
+        assert!(!pick("other", format!("{at} に確かめた")));
+        assert!(!pick("stale_source", format!("{at} と {at}")));
+    }
+
+    /// 番号は、覚えたものだけを、数でも文の中でもそろえる。
+    #[test]
+    fn only_learned_numbers_are_leveled() {
+        let mut leveler = Leveler::new("");
+        leveler.learn("3001");
+        let row = |a, b| json!([a, 3002, 3, b, "第3002版"]);
+        let found = row(json!(3001), "第3001版");
+        leveler.find(&found);
+        assert_eq!(leveler.value(&found), row(json!("<ID1>"), "第<ID1>版"));
     }
 
     /// IDをすべて同じ印にすると、別の対象を指す誤りが見えなくなる。

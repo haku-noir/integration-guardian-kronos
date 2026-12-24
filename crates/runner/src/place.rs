@@ -13,6 +13,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use crate::PRODUCTS;
+use crate::marks::{Marked, fill};
 use crate::settings::{Settings, files, line};
 
 /// 受け継いでよい環境変数。外す名前を並べると漏れるので、要るものだけを渡す。
@@ -54,6 +55,9 @@ pub fn is_fixed(name: &str) -> bool {
     let mut names = FOLDERS.iter().map(|(name, _)| *name).chain(["PATH"]);
     names.any(|fixed| fixed.eq_ignore_ascii_case(name))
 }
+
+/// 印を替える前の台本。
+const SCRIPT: &str = "faults-marked.json";
 
 pub struct Place {
     pub dir: PathBuf,
@@ -129,7 +133,9 @@ impl Place {
         );
         fs::write(place.dir.join("config/kbp.toml"), config).map_err(failed)?;
         if !faults.is_empty() {
-            write("faults.json", json!({ "faults": faults }))?;
+            let script = json!({ "faults": faults });
+            write(SCRIPT, script.clone())?;
+            write("faults.json", script)?;
         }
 
         let made = Command::new("git")
@@ -151,6 +157,20 @@ impl Place {
 
     pub fn relay(&self, product: &str) -> PathBuf {
         self.dir.join("relay").join(executable(product))
+    }
+
+    /// 台本の印を替える。中継役が書きかけを読まないように、別の名前で書いてから置き換える。
+    pub fn fill(&self, done: &[Marked]) -> Result<(), String> {
+        let folder = self.dir.join("relay");
+        if !folder.join(SCRIPT).exists() {
+            return Ok(()); // この流れに、台本はない。
+        }
+        let script: Value = serde_json::from_slice(&self.read_file(&folder.join(SCRIPT))?)
+            .map_err(|e| format!("台本を読み解けない: {e}"))?;
+        let next = folder.join("faults.tmp");
+        fs::write(&next, fill(&script, done).to_string())
+            .and_then(|()| fs::rename(&next, folder.join("faults.json")))
+            .map_err(|e| format!("台本を置き換えられない: {e}"))
     }
 
     /// 本物の写しの場所。中継役に渡したものと同じ。
@@ -247,6 +267,38 @@ impl Place {
         }
         self.inside("読むファイル", path)?;
         fs::read(path).map_err(failed)
+    }
+
+    /// 製品のDB本体の場所と中身。触れてよいのは、この場所の中の、決まったものだけ。
+    fn database(&self, product: &str) -> Result<(PathBuf, Vec<u8>), String> {
+        let path = self.dir.join("data/cosmos/main").join(match product {
+            "wmh" => "underworld/wmh.sqlite3",
+            "kbp" => "ocean/kbp.sqlite3",
+            _ => return Err(format!("DBの場所を知らない製品: {product}")),
+        });
+        // リンクと、場所の外を指すものは、ここで断る。
+        let text = self.read_file(&path)?;
+        if !text.starts_with(b"SQLite format 3\0") {
+            return Err(format!("SQLiteのDBでない: {}", path.display()));
+        }
+        Ok((path, text))
+    }
+
+    /// WMHのDB本体を、読めない中身に替える。
+    pub fn break_wmh(&self) -> Result<(), String> {
+        let (path, text) = self.database("wmh")?;
+        fs::write(&path, vec![0xFF; text.len()]).map_err(|e| format!("DBを壊せない: {e}"))
+    }
+
+    /// 製品のデータを、フォルダごと消す。控えも、その中にある。
+    pub fn lose(&self, product: &str) -> Result<(), String> {
+        let (path, _) = self.database(product)?;
+        let failed = |e: io::Error| format!("データを消せない: {e}");
+        let folder = path.parent().ok_or("データのフォルダがない")?;
+        if !folder.symlink_metadata().map_err(failed)?.is_dir() {
+            return Err(format!("ふつうのフォルダでない: {}", folder.display()));
+        }
+        fs::remove_dir_all(folder).map_err(failed)
     }
 
     /// リンクをたどった先が、場所の中か。
