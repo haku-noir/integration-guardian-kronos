@@ -218,10 +218,10 @@ impl<'t> Desk<'t> {
 
     /// サーバーだけを強制終了する。偽のプロバイダは、自分で止まるはず（ACZ-10）。
     pub fn kill(&self) -> Step<()> {
-        let (image, limit) = (format!("{SERVER}{EXE_SUFFIX}"), self.t.limits().stop());
+        let limit = self.t.limits().stop();
         let left = self
             .t
-            .process(self.server.get(), |one| one.kill_only(&image, limit))?;
+            .process(self.server.get(), |one| one.kill_only(limit))?;
         self.t.stopped(self.server.get());
         if left.is_empty() {
             return Ok(());

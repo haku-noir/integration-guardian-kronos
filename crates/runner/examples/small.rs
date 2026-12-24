@@ -9,7 +9,6 @@
 //! | `hang` | 返らなくなる操作 |
 //! | `break` | 約束にない形で返す操作 |
 //! | `leave` | 子を残して終わる操作 |
-//! | `child` | 残す子の実行ファイルの名前（書かなければ、自分と同じもの） |
 //! | `title` | `links` の題 |
 //! | `more` | 真なら、`links` に続きがあると返す |
 //! | `call` | 投入の前に呼ぶ、ほかの製品と引数 |
@@ -36,7 +35,7 @@ fn main() {
         sleep();
     }
     if mode["leave"] == op {
-        child(&mode);
+        child();
     }
     let probe = mode["probe"].as_str().unwrap_or_default();
     // 場所の名前は `<シナリオ>-<with か sans>-<順番>-<何回目>`。
@@ -64,7 +63,7 @@ fn main() {
         // 標準入力の長さを、終了コードで返す。
         "stdin" => exit(io::copy(&mut io::stdin(), &mut io::sink()).unwrap() as i32),
         "serve" => {
-            child(&mode);
+            child();
             fs::write(root().join("serve.ready"), "").unwrap();
             sleep()
         }
@@ -155,12 +154,8 @@ fn sleep() -> ! {
 
 /// 止めない限り残る子。待たずに残すのが目的。
 #[allow(clippy::zombie_processes)]
-fn child(mode: &Value) {
-    let mut exe = env::current_exe().unwrap();
-    if let Some(name) = mode["child"].as_str() {
-        exe.set_file_name(name);
-    }
-    let mut command = Command::new(exe);
+fn child() {
+    let mut command = Command::new(env::current_exe().unwrap());
     let command = command.arg("sleep").stdin(Stdio::null());
     command.stdout(Stdio::null()).stderr(Stdio::null());
     command.spawn().unwrap();

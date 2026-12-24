@@ -107,10 +107,6 @@ fn the_output_is_heard_only_when_asked() {
 #[test]
 fn killing_only_the_server_shows_what_stays() {
     let folder = Folder::new("only");
-    for name in ["server.exe", "stays.exe"] {
-        std::fs::copy(small(), folder.0.join(name)).unwrap();
-    }
-    std::fs::write(folder.0.join("mode.json"), r#"{"child": "stays.exe"}"#).unwrap();
     let until = |process: &mut Process, count| {
         let end = Instant::now() + LIMIT;
         while process.left(Instant::now()).unwrap().len() < count {
@@ -118,17 +114,22 @@ fn killing_only_the_server_shows_what_stays() {
             thread::sleep(Duration::from_millis(5));
         }
     };
-    let mut alone = start(&folder.0.join("server.exe"), &["sleep"], &folder.0);
+    let listen = |op: &str| {
+        let mut env: BTreeMap<String, OsString> = BTreeMap::new();
+        env.insert("KBP_DATA".into(), folder.0.clone().into());
+        env.insert("SystemRoot".into(), std::env::var_os("SystemRoot").unwrap());
+        let args = [op.to_owned()];
+        Process::listen(&launcher(), &small(), &args, &env, &folder.0).unwrap()
+    };
+    let mut alone = listen("sleep");
     until(&mut alone, 2);
-    assert!(alone.kill_only("other.exe", LIMIT).is_err());
-    assert_eq!(alone.kill_only("server.exe", LIMIT), Ok(vec![]));
+    assert_eq!(alone.kill_only(LIMIT), Ok(vec![]));
+    // もう終わったものは、「途中で止めた」ことにならない。
+    assert!(alone.kill_only(LIMIT).unwrap_err().contains("終わっていた"));
 
-    let mut leaves = start(&folder.0.join("server.exe"), &["serve"], &folder.0);
+    let mut leaves = listen("serve");
     until(&mut leaves, 3);
-    let left = leaves.kill_only("server.exe", Duration::from_millis(500));
-    let left = left.unwrap();
-    assert!(
-        left.len() == 1 && left[0].starts_with("stays.exe"),
-        "{left:?}"
-    );
+    // 起動役とサーバーが終わり、子だけが残る。名前は、混んだPCで調べられないことがあるので、数で見る。
+    let left = leaves.kill_only(Duration::from_secs(2)).unwrap();
+    assert_eq!(left.len(), 1, "{left:?}");
 }

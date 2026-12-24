@@ -7,8 +7,8 @@ use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::io::{Read, Write};
 use std::path::Path;
-use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
+use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -17,6 +17,9 @@ const NOT_LAUNCHED: i32 = 96;
 /// 起動役への合図。後の方は、続きを標準入力として渡す。
 const GO: u8 = b'\n';
 const GO_WITH: u8 = b'<';
+/// 続けて [`STOP`] を送ると、起動したものだけを強制終了する合図。
+const GO_KEPT: u8 = b'!';
+const STOP: u8 = b'x';
 const PAUSE: Duration = Duration::from_millis(5);
 
 pub struct Process {
@@ -24,6 +27,8 @@ pub struct Process {
     job: job::Job,
     /// 標準出力と標準エラー。捨てるときは空。
     heard: Vec<Listener>,
+    /// 起動役に、止める合図を送る口。
+    stop: Option<ChildStdin>,
 }
 
 /// 出力を、終わりまで受け取るもの。
@@ -55,10 +60,14 @@ impl Process {
         stdin: Option<&str>,
     ) -> Result<Process, String> {
         let command = Process::command(launcher, exe, args, env, folder);
-        Process::spawn(command, stdin)
+        let sign = if stdin.is_some() { GO_WITH } else { GO };
+        let given = stdin.unwrap_or_default().as_bytes();
+        // 合図の口は、ここで閉じる。続きを読む製品が、終わりを待ち続けないように。
+        Process::spawn(command, &[&[sign], given].concat()).map(|(process, _)| process)
     }
 
     /// 出力を、ファイルに書かずに受け取る（[`Process::heard`]）。鍵に替えられるリンクが出ることがある。
+    /// 起動したものだけを、後から強制終了できる（[`Process::kill_only`]）。
     pub fn listen(
         launcher: &Path,
         exe: &Path,
@@ -68,7 +77,9 @@ impl Process {
     ) -> Result<Process, String> {
         let mut command = Process::command(launcher, exe, args, env, folder);
         command.stdout(Stdio::piped()).stderr(Stdio::piped());
-        Process::spawn(command, None)
+        let (mut process, stop) = Process::spawn(command, &[GO_KEPT])?;
+        process.stop = Some(stop);
+        Ok(process)
     }
 
     fn command(
@@ -85,7 +96,7 @@ impl Process {
         command
     }
 
-    fn spawn(mut command: Command, stdin: Option<&str>) -> Result<Process, String> {
+    fn spawn(mut command: Command, sign: &[u8]) -> Result<(Process, ChildStdin), String> {
         let job = job::Job::new()?;
         let mut child = command
             .stdin(Stdio::piped())
@@ -96,14 +107,18 @@ impl Process {
             .into_iter()
             .chain(child.stderr.take().map(Listener::new));
         let heard = heard.collect();
-        let mut process = Process { child, job, heard };
+        let stop = None;
+        let mut process = Process {
+            child,
+            job,
+            heard,
+            stop,
+        };
         process.job.add(&process.child)?;
         let mut go = process.child.stdin.take().ok_or("起動役に合図できない")?;
-        let sign = [if stdin.is_some() { GO_WITH } else { GO }];
-        let given = stdin.unwrap_or_default().as_bytes();
-        go.write_all(&[&sign, given].concat())
+        go.write_all(sign)
             .map_err(|e| format!("起動役に合図できない: {e}"))?;
-        Ok(process)
+        Ok((process, go))
     }
 
     /// 終わっていれば、終了コード。
@@ -152,24 +167,19 @@ impl Process {
         Ok((exit, heard))
     }
 
-    /// `image` という名前のプロセスだけを強制終了し、ほかが自分で止まるのを待つ。返すのは、残ったもの。
-    pub fn kill_only(&mut self, image: &str, limit: Duration) -> Result<Vec<String>, String> {
-        let ids = self.job.processes()?.into_iter();
-        let found: Vec<usize> = ids
-            .filter(|&id| image_of(id).as_deref() == Some(image))
-            .collect();
-        let [id] = found[..] else {
-            let count = found.len();
-            return Err(format!("止める {image} が、1つでない（{count}）"));
-        };
-        let killed = Command::new("taskkill")
-            .args(["/F", "/PID", &id.to_string()])
-            .stdin(Stdio::null())
-            .output();
-        if !killed.is_ok_and(|done| done.status.success()) {
-            return Err(format!("{image} を強制終了できない"));
+    /// 起動したものだけを強制終了し、その子が自分で止まるのを待つ。返すのは、残ったもの。
+    ///
+    /// 起動役に合図して止めさせる。番号を調べて外から止めると、混んだPCで、調べる道具が返らないことがある。
+    pub fn kill_only(&mut self, limit: Duration) -> Result<Vec<String>, String> {
+        let end = Instant::now() + limit;
+        if let Some(exit) = self.exit()? {
+            return Err(format!("止める前に終わっていた（終了コード {exit}）"));
         }
-        self.left(Instant::now() + limit)
+        let mut stop = self.stop.take().ok_or("起動役に、止める合図を送れない")?;
+        stop.write_all(&[STOP])
+            .map_err(|e| format!("起動役に、止める合図を送れない: {e}"))?;
+        self.wait(limit)?.ok_or("時間切れ: 強制終了が終わらない")?;
+        self.left(end)
     }
 
     /// 製品ごと止め、すべてなくなるまで待つ。
@@ -209,11 +219,6 @@ fn code(status: &ExitStatus) -> i32 {
 
 /// 番号だけでは、何が残ったか分からない。
 fn name(id: usize) -> String {
-    image_of(id).map_or_else(|| id.to_string(), |image| format!("{image}（{id}）"))
-}
-
-/// 実行ファイルの名前。もう終わっていれば `None`。
-fn image_of(id: usize) -> Option<String> {
     let listed = Command::new("tasklist")
         .args(["/NH", "/FO", "CSV", "/FI", &format!("PID eq {id}")])
         .stdin(Stdio::null())
@@ -222,8 +227,35 @@ fn image_of(id: usize) -> Option<String> {
         |_| String::new(),
         |o| String::from_utf8_lossy(&o.stdout).into(),
     );
-    let (name, _) = text.trim().strip_prefix('"')?.split_once('"')?;
-    Some(name.to_owned())
+    match text
+        .trim()
+        .strip_prefix('"')
+        .and_then(|t| t.split_once('"'))
+    {
+        Some((name, _)) => format!("{name}（{id}）"),
+        None => id.to_string(),
+    }
+}
+
+/// 終わるか、止める合図が来るまで待つ。合図が来たら、起動したものだけを止める。
+fn until_told(child: &mut Child) -> std::io::Result<ExitStatus> {
+    let (tell, told) = mpsc::channel();
+    thread::spawn(move || {
+        let mut sign = [0];
+        if std::io::stdin().read_exact(&mut sign).is_ok() && sign == [STOP] {
+            let _ = tell.send(());
+        }
+    });
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok(status);
+        }
+        if told.try_recv().is_ok() {
+            child.kill()?;
+            return child.wait();
+        }
+        thread::sleep(PAUSE);
+    }
 }
 
 /// 起動役。合図を待ってから起動し、終わりを待って、同じ終了コードで終わる。
@@ -244,7 +276,12 @@ pub fn launch(args: &[OsString]) -> i32 {
             // 読まずに終わる相手には、書けなくてよい。何を読んだかは、中継役が記録する。
             let _ = std::io::copy(&mut from, &mut to);
         }
-        let status = child.wait().map_err(|e| e.to_string())?;
+        let status = if sign == [GO_KEPT] {
+            until_told(&mut child)
+        } else {
+            child.wait()
+        };
+        let status = status.map_err(|e| e.to_string())?;
         own.leave()?;
         Ok(code(&status))
     };
