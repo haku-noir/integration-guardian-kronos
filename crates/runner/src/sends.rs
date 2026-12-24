@@ -329,7 +329,13 @@ impl Ready<'_> {
                 [&own, &by_agent[..]].concat()
             }
             (Sent::ProposalAccept, "knowledge") => drafted(),
-            (Sent::ProposalAccept, _) => vec![("/state", json!("accepted"))],
+            (Sent::ProposalAccept, _) => vec![
+                ("/state", json!("accepted")),
+                ("/decisions/0/op", json!(self.op)),
+                ("/decisions/0/decided_by", json!(admin)),
+                ("/decisions/0/reason", given("note")),
+                ("/decisions/0/withdrawn", Value::Null),
+            ],
             (Sent::TaskAccept, "report") => vec![("/state", json!("accepted"))],
             (Sent::TaskAccept, _) => vec![
                 ("/state", json!("done")),

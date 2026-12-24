@@ -159,7 +159,7 @@ fn the_product_to_update_is_read_from_its_clause() {
     let warned = |text: &str| to_update(&json!({"warnings": [{"message": text}]}));
     let example = "wmh の約束は0.8で、この kbp（0.9）とつながらない。wmh を更新してください";
     assert_eq!(warned(example), json!(["WMH"]));
-    let refused = "WMHと約束の版が合わないので、KBP を更新する。同じ操作IDで、後から送り直せる";
+    let refused = "WMHと約束の版が合わないので、担当を確かめられない。KBP を更新する";
     let refused = json!({"error": {"message": refused}});
     assert_eq!(to_update(&refused), json!(["KBP"]));
     assert_eq!(warned("WMHと約束の版が合わない"), json!([]));

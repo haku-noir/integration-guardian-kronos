@@ -1,7 +1,4 @@
-//! KBPの変更案と、採用の後に残ったもの。
-//!
-//! 採用の記録の件数は、直接には数えられない。変更案の状態と更新番号、知識とその版の数で見る。
-//! `proposal show`（`decisions`）と `changes` を製品が扱えるようになったら、そこから数える形に直す。
+//! KBPの変更案と、採用の後に残ったもの。採用は、`proposal show` の判断の記録で数える。
 
 use std::collections::BTreeMap;
 
@@ -66,7 +63,7 @@ pub fn drafted() -> Vec<(&'static str, Value)> {
 pub struct Adopted {
     /// 変更案を読んだ呼び出し。
     pub call: Call,
-    /// 知識は、版ごとに `created`。変更案は、出したときから変わっていれば、今の状態。
+    /// 知識は、版ごとに `created`。変更案は、判断の記録ごとに、その結果。
     pub left: Vec<(String, String)>,
     pub things: BTreeMap<String, Value>,
     /// `resolve` と `show` で、あるかないかの答えが違う知識。
@@ -74,19 +71,20 @@ pub struct Adopted {
 }
 
 impl Person<'_> {
-    /// `rev` は、変更案を出したときの更新番号。変更案の `show` は、まだ扱えないので `resolve` で読む。
+    /// `rev` は、変更案を出したときの更新番号。
     pub fn adopted(&self, label: &str, proposal: &str, rev: &str) -> Step<Adopted> {
         let found = self.export(&format!("{label}（書き出し）"), "knowledge")?;
         let asked: Vec<&String> = found.iter().collect();
         let shown = self.opened(label, "show", &asked)?;
         let resolved = self.opened(label, "resolve", &asked)?;
         let label = format!("{label}（変更案）");
-        let call = self.ask("kbp", &label, &["resolve", proposal]).run()?;
-        let item = call.whole()?["data"]["items"][0].clone();
-        if item["status"] != "ok" || item["ref"].as_str().map(bare) != Some(proposal) {
+        let words = ["proposal", "show", proposal];
+        let call = self.ask("kbp", &label, &words).run()?;
+        let item = call.whole()?["data"].clone();
+        if item["ref"].as_str().map(bare) != Some(proposal) {
             return Err(format!("変更案を開けない: {item}"));
         }
-        let mut left = changed(proposal, &item, rev);
+        let mut left = decided(proposal, &item, rev)?;
         let mut things = BTreeMap::from([(proposal.to_owned(), item)]);
         let mut split = Vec::new();
         for ((entry, shown), resolved) in found.iter().zip(shown).zip(resolved) {
@@ -107,12 +105,19 @@ impl Person<'_> {
     }
 }
 
-/// 状態か更新番号が、出したときと違えば、今の状態。
-fn changed(proposal: &str, item: &Value, rev: &str) -> Vec<(String, String)> {
+/// 判断の記録の結果。記録がないのに、状態か更新番号が、出したときと違えば、今の状態。
+fn decided(proposal: &str, item: &Value, rev: &str) -> Step<Vec<(String, String)>> {
     let state = item["state"].as_str().unwrap_or("読めない");
     let same = state == "open" && rev.parse().is_ok_and(|rev: u64| item["rev"] == rev);
-    let now = (!same).then(|| (proposal.to_owned(), state.to_owned()));
-    now.into_iter().collect()
+    let made = item["decisions"].as_array();
+    let made = made.ok_or_else(|| format!("判断の記録がない: {item}"))?;
+    let result = |one: &Value| one["result"].as_str().unwrap_or("読めない").to_owned();
+    let mut found: Vec<String> = made.iter().map(result).collect();
+    if found.is_empty() && !same {
+        found.push(format!("{state}、記録なし"));
+    }
+    let row = |what| (proposal.to_owned(), what);
+    Ok(found.into_iter().map(row).collect())
 }
 
 /// 知識の版の数だけ、`created` を並べる。知識でないIDなら、空。
@@ -126,17 +131,22 @@ fn versions(entry: &str, shown: &Value) -> Step<Vec<(String, String)>> {
     Ok((0..count).map(|_| one.clone()).collect())
 }
 
-/// 余分な版と、変更案の変化は、見えるまま残る。
+/// 余分な版、二重の採用、記録のない変化は、見えるまま残る。
 #[test]
-fn extra_versions_and_changed_proposals_are_seen() {
+fn extra_versions_and_doubled_decisions_are_seen() {
     let count = |item: Value| versions("k", &item).map(|rows| rows.len());
     assert_eq!(count(json!({"status": "ok", "current_version": 1})), Ok(1));
     assert_eq!(count(json!({"status": "ok", "current_version": 2})), Ok(2));
     assert_eq!(count(json!({"status": "not_found"})), Ok(0));
     assert!(count(json!({"status": "withheld"})).is_err());
     assert!(count(json!({"status": "ok"})).is_err());
-    let told = |state: &str, rev: u64| changed("p", &json!({"state": state, "rev": rev}), "1");
-    assert!(told("open", 1).is_empty());
-    assert_eq!(told("open", 2), [("p".to_owned(), "open".to_owned())]);
-    assert_eq!(told("accepted", 2)[0].1, "accepted");
+    let told = |rev: u64, times: usize| {
+        let made = vec![json!({"result": "accepted"}); times];
+        let item = json!({"state": "open", "rev": rev, "decisions": made});
+        let rows = decided("p", &item, "1").unwrap().into_iter();
+        rows.map(|(_, what)| what).collect::<Vec<_>>()
+    };
+    assert!(told(1, 0).is_empty());
+    assert_eq!(told(2, 0), ["open、記録なし"]);
+    assert_eq!(told(2, 2), ["accepted", "accepted"]);
 }
