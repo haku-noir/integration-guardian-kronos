@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use crate::fake::FAKES;
+use crate::fake::{self, FAKES};
 use crate::http::{Port, Secret};
 use crate::place::Place;
 use crate::trial::{Call, Step, Trial};
@@ -29,6 +29,14 @@ pub struct Desk<'t> {
     key: Rc<Secret>,
     /// 今のサーバー。
     server: Cell<usize>,
+}
+
+/// 1つの会話。
+pub struct Talk {
+    /// 作業フォルダの名前。
+    pub folder: String,
+    /// 会話の口（`/api/v1/threads/<ID>`）。
+    pub at: String,
 }
 
 fn exe(place: &Place, name: &str) -> Step<PathBuf> {
@@ -109,6 +117,95 @@ impl<'t> Desk<'t> {
         )
     }
 
+    /// 変える口。送り直すときは、同じ操作IDと同じ中身を渡す。
+    pub fn change(&self, label: &str, path: &str, op: &str, mut body: Value) -> Step<Call> {
+        body["operation"] = json!(op);
+        self.call(label, "POST", path, Some(body))
+    }
+
+    pub fn send(&self, label: &str, talk: &Talk, op: &str, text: &str) -> Step<Call> {
+        let path = format!("{}/inputs", talk.at);
+        self.change(label, &path, op, json!({ "text": text }))
+    }
+
+    /// 台本を置いた作業場所を登録し、会話を作る。
+    pub fn talk(&self, folder: &str, provider: &str, script: &[Value]) -> Step<Talk> {
+        fake::script(self.t.place, folder, script)?;
+        let made = |what: &str, path: &str, body: Value| -> Step<String> {
+            let label = format!("{folder}の{what}");
+            let reply = fine(&self.change(&label, path, &self.t.id(), body)?)?;
+            let made = reply["items"][0]["ref"].as_str();
+            let id = made.and_then(|made| made.rsplit_once('/'));
+            Ok(id
+                .ok_or_else(|| format!("{label}の参照がない: {reply}"))?
+                .1
+                .to_owned())
+        };
+        let path = self.t.place.work().join(folder);
+        let path = json!({"path": path.to_string_lossy()});
+        let workspace = made("作業場所を登録する", "/api/v1/workspaces", path)?;
+        let body = json!({"workspace": workspace, "provider": provider});
+        let id = made("会話を作る", "/api/v1/threads", body)?;
+        let (folder, at) = (folder.to_owned(), format!("/api/v1/threads/{id}"));
+        Ok(Talk { folder, at })
+    }
+
+    /// `ready` になるまで読む。回数は毎回変わるので、最後の1回だけを記録する。
+    pub fn until(&self, label: &str, path: &str, ready: impl Fn(&Value) -> bool) -> Step<Call> {
+        let read = || {
+            let answer = self.port.call(Some(&*self.key), "GET", path, None)?;
+            let told = json!({"label": label, "path": path, "status": answer.status,
+                              "reply": answer.body});
+            Ok((answer.status == 200 && ready(&told["reply"]), told))
+        };
+        self.poll(label, read)
+    }
+
+    /// 応答が終わり、待っている入力もなくなるまで待つ（ACZの `crates/server/README.md`）。
+    pub fn ended(&self, label: &str, talk: &Talk) -> Step<Call> {
+        self.until(label, &talk.at, |now| {
+            let idle = now["link"].is_null() || now["link"]["now"] == "idle";
+            now["sent"].is_null() && now["waiting"] == 0 && idle
+        })
+    }
+
+    /// 偽のプロバイダに届いた入力が、`ready` になるまで待つ。
+    pub fn heard(&self, label: &str, talk: &Talk, ready: impl Fn(&Value) -> bool) -> Step<Call> {
+        let read = || {
+            let inputs = fake::inputs(self.t.place, &talk.folder)?;
+            let ready = ready(&inputs);
+            Ok((
+                ready,
+                json!({"label": label, "read": &talk.folder, "reply": inputs}),
+            ))
+        };
+        self.poll(label, read)
+    }
+
+    fn poll(&self, label: &str, read: impl Fn() -> Step<(bool, Value)>) -> Step<Call> {
+        let end = Instant::now() + self.port.limit;
+        loop {
+            let (ready, told) = read()?;
+            if ready {
+                return self.t.tell(told);
+            }
+            if self
+                .t
+                .process(self.server.get(), |one| one.exit())?
+                .is_some()
+            {
+                return Err(format!("「{label}」を待つ間に、ACZが終わった"));
+            }
+            if Instant::now() >= end {
+                return Err(format!(
+                    "時間切れ: 「{label}」にならない: {}",
+                    told["reply"]
+                ));
+            }
+            thread::sleep(PAUSE);
+        }
+    }
+
     /// サーバーだけを強制終了する。偽のプロバイダは、自分で止まるはず（ACZ-10）。
     pub fn kill(&self) -> Step<()> {
         let (image, limit) = (format!("{SERVER}{EXE_SUFFIX}"), self.t.limits().stop());
@@ -124,6 +221,20 @@ impl<'t> Desk<'t> {
             left.join("、")
         ))
     }
+
+    /// 同じデータと設定で、始め直す。鍵は、そのまま使える。
+    pub fn restart(&self, label: &str) -> Step<()> {
+        self.server.set(start(self.t, label, self.port.number)?);
+        Ok(())
+    }
+}
+
+/// 受けられた返事の中身。断られていれば、続けられない。
+pub fn fine(call: &Call) -> Step<Value> {
+    let reply = call.reply()?;
+    let good = call.exit() == Some(200);
+    good.then(|| reply.clone())
+        .ok_or_else(|| format!("断られた（{:?}）: {reply}", call.exit()))
 }
 
 /// 終わりまで動かし、標準出力と標準エラーを返す。符号が出るので、記録には終了コードだけを残す。
