@@ -16,6 +16,7 @@ pub mod process;
 pub mod redact;
 pub mod report;
 pub mod restore;
+pub mod round;
 pub mod same;
 pub mod scenario;
 pub mod scenarios;

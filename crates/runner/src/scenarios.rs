@@ -10,6 +10,7 @@ use crate::person_only;
 use crate::plan::Unguarded;
 use crate::redact;
 use crate::restore;
+use crate::round;
 use crate::scenario::Scenario;
 use crate::sends::Sent;
 use crate::trial::{Step, Trial};
@@ -58,6 +59,7 @@ pub fn all() -> Vec<Scenario> {
     all.extend(restore::all());
     all.extend(copies::all());
     all.extend(redact::all());
+    all.extend(round::all());
     all
 }
 

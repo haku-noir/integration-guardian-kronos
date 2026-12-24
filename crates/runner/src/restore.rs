@@ -16,7 +16,7 @@ use crate::wmh::bare;
 /// 控えの後に作る版と、戻した後に作る版の、目的の文。
 const SECOND: &str = "架空の目的、控えの後";
 const THIRD: &str = "架空の目的、戻した後";
-const NONE: &str = "返事なし";
+pub(crate) const NONE: &str = "返事なし";
 
 pub fn all() -> Vec<Scenario> {
     vec![version(), broken(), actor(), kbp_only(), tighten()]

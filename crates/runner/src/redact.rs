@@ -2,9 +2,7 @@
 //!
 //! 消えたことは、返事（`Trial::saying`）と、製品が書いたファイルの中身（`Trial::holding`）の両方で見る。
 //!
-//! - **当て直しだけを外すことは、できない。** 代わりに、戻す写しに秘密が残っていたことを見る。
-//! - **中の控えから戻した後の `redacted` は、見ていない。** 約束は、変化に残すと決めているが、WMHがまだ残さない。
-//! - **何も当たらなかった消去の送り直しは、見ていない。** 約束は、操作IDを覚えると決めているが、WMHがまだ覚えない。
+//! **当て直しだけを外すことは、できない。** 代わりに、戻す写しに秘密が残っていたことを見る。
 
 use serde_json::{Value, json};
 
@@ -22,7 +20,7 @@ const DB: &str = "data/cosmos/main/underworld/wmh.sqlite3";
 const BACKUP: &str = "data/cosmos/main/underworld/backups/wmh-*.sqlite3";
 const COPY: &str = "copies/1/wmh-*.sqlite3";
 
-const CHECKS: [&str; 14] = [
+const CHECKS: [&str; 15] = [
     "消す前に残るファイル",
     "消した答え",
     "消した所と数",
@@ -38,10 +36,12 @@ const CHECKS: [&str; 14] = [
     "当て直した変化",
     "外の写しから戻した後の返事",
     "外の写しから戻した後に残るファイル",
+    // 控えの中も消してあり、当て直すものはない。それでも、消したことは知らせる。
+    "中の控えから戻した後の変化",
 ];
 
 pub fn all() -> Vec<Scenario> {
-    vec![restored(), counted(), resent()]
+    vec![restored(), counted(), resent(), missed()]
 }
 
 /// 控えの後に消した本文は、戻しても出てこない。
@@ -57,7 +57,8 @@ fn restored() -> Scenario {
         .falls(CHECKS[1], "返事なし")
         .falls(CHECKS[2], none())
         .falls(CHECKS[3], none())
-        .falls(CHECKS[11], none());
+        .falls(CHECKS[11], none())
+        .falls(CHECKS[14], none());
     for (reply, file) in [(4, 5), (7, 8), (12, 13)] {
         unguarded = unguarded.falls(CHECKS[reply], seen.clone());
         unguarded = unguarded.falls(CHECKS[file], left.clone());
@@ -109,6 +110,8 @@ fn restored() -> Scenario {
         let restored = stage.restore("wmh", &backup)?;
         let carried = json!(["ok", "carried"]);
         t.check(CHECKS[6], &restored, numbers(&restored), carried.clone());
+        let changes = redacted(&stage, "中から戻した後の変化", &continued(&restored)?)?;
+        t.check(CHECKS[14], &changes.0, changes.1, both.clone());
         look("中から戻した後", &restored, 7)?;
 
         let held = t.holding(SECRET)?;
@@ -251,6 +254,34 @@ fn resent() -> Scenario {
         let (changes, refs) = erasures(&stage, "消した変化", &before)?;
         let found = named(&refs, &[("A", &json!(old)), ("B", &json!(new))]);
         t.check(RESENT[5], &changes, found, json!(["A"]));
+        Ok(())
+    })
+}
+
+/// 何も当たらなかった消去も、操作IDを覚える。覚えないと、後から書いた文章を、送り直しが消す。
+fn missed() -> Scenario {
+    let title = "何も当たらない消去の返事が届かない。その文字列を書いてから、送り直す";
+    let checks = [&["1回目に消した数"], &RESENT[2..]].concat();
+    let unguarded = Unguarded::new("送り直しの操作IDを新しくする")
+        .fault(&["送り直し"], fresh_op(1))
+        .falls(RESENT[2], json!(["ok", 0]))
+        .falls(RESENT[4], false)
+        .falls(RESENT[5], json!(["B"]));
+    let draft = Scenario::draft("S7-redact-none", &["IGK-3"], title).uses(&["wmh"]);
+    let draft = draft.fault(&["1回目"], lose_reply());
+    draft.checks(&checks).unguarded(unguarded).steps(move |t| {
+        let stage = Stage::new(t, false)?;
+        let before = stage.person.position("書く前の位置")?;
+        let op = t.id();
+        let first = erase_as(&stage, "1回目", &op, &[], SECRET)?;
+        let found = first.real_reply()?["data"]["found"].clone();
+        t.check("1回目に消した数", &first, list(&found).count(), 0);
+        let new = stage.task_for("新しく作る", SECRET)?;
+        let last = erase_as(&stage, "送り直し", &op, &[], SECRET)?;
+        refused(&stage, &last, &new)?;
+        let (changes, refs) = erasures(&stage, "消した変化", &before)?;
+        let found = named(&refs, &[("B", &json!(new))]);
+        t.check(RESENT[5], &changes, found, json!([]));
         Ok(())
     })
 }
