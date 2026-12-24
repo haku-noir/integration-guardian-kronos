@@ -186,6 +186,17 @@ impl<'t> Person<'t> {
 
     /// 全部を書き出し、その中のIDを、重なりを除いて返す。何のIDかは、分からない。
     pub(crate) fn export(&self, product: &'static str, label: &str) -> Step<Vec<String>> {
+        let mut found: Vec<String> = Vec::new();
+        for id in ulid::all(&self.written(product, label)?) {
+            if !found.iter().any(|known| known == id) {
+                found.push(id.to_owned());
+            }
+        }
+        Ok(found)
+    }
+
+    /// 全部を書き出し、読み解いてから書き直した文。文字列とキーは、元の書き方によらず、そのまま出る。
+    pub(crate) fn written(&self, product: &'static str, label: &str) -> Step<String> {
         let trial = self.trial;
         // 入力のファイル（`<名前>.json`）と重ならない名前にする。製品は、上書きを断る。
         let to = trial.place.dir.join(format!("turn/{label}.out"));
@@ -202,15 +213,7 @@ impl<'t> Person<'t> {
         let values = serde_json::Deserializer::from_slice(&text).into_iter::<Value>();
         let values: Result<Vec<Value>, _> = values.collect();
         let values = values.map_err(|e| format!("書き出したものを読み解けない: {e}"))?;
-        // 読み解いてから書き直すので、文字列とキーのIDは、元の書き方によらず、そのまま出る。
-        let text = json!(values).to_string();
-        let mut found: Vec<String> = Vec::new();
-        for id in ulid::all(&text) {
-            if !found.iter().any(|known| known == id) {
-                found.push(id.to_owned());
-            }
-        }
-        Ok(found)
+        Ok(json!(values).to_string())
     }
 }
 

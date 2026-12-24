@@ -81,15 +81,6 @@ fn copied(t: &Trial, product: &'static str) -> Step<()> {
         let words = [&["show"], refs].concat();
         person.ask(product, label, &words).run()
     };
-    let copy = |number: u8| {
-        let to = t.place.dir.join(format!("copies/{number}"));
-        fs::create_dir_all(&to).map_err(|e| format!("写す先を作れない: {e}"))?;
-        let ask = person.ask(product, &format!("写す{number}"), &["backup", "create"]);
-        let place =
-            text(&stage.change(ask.input(json!({ "to": to })))?["data"]["backup"]["place"])?;
-        t.learn(copy_name(&place));
-        Ok::<String, String>(place)
-    };
 
     let first = if product == "wmh" {
         stage.task()?
@@ -97,9 +88,9 @@ fn copied(t: &Trial, product: &'static str) -> Step<()> {
         let add = person.ask("kbp", EDITS[0], &["source", "add"]);
         text(&made(&stage.change(add.input(source("架空の版1の文")))?))?
     };
-    let older = copy(1)?;
+    let older = stage.copy(product, 1)?;
     let second = revised(&edit(EDITS[1], &first, WORDS[0])?)?.0;
-    t.mark(NEWER, Some(&copy(2)?))?;
+    t.mark(NEWER, Some(&stage.copy(product, 2)?))?;
     let third = revised(&edit(EDITS[2], &second, WORDS[1])?)?.0;
     let both = [&second, &third];
     let hold = if product == "wmh" {
@@ -114,10 +105,7 @@ fn copied(t: &Trial, product: &'static str) -> Step<()> {
     t.lose(product)?;
     let lost = show(product, "失った後", &[&second])?;
     t.check(CHECKS[0], &lost, told(&lost), "unavailable");
-    let restore = |label, input| {
-        let ask = person.ask(product, label, &["backup", "restore"]);
-        ask.op(&t.id()).input(input).run()
-    };
+    let restore = |label, input| stage.restore_from(product, label, input);
     let refused = restore("承知せずに戻す", json!({ "place": older }))?;
     t.check(CHECKS[1], &refused, told(&refused), "blocked");
     let restored = restore("戻す", json!({"place": older, "accept_loss": true}))?;
@@ -158,6 +146,23 @@ fn copied(t: &Trial, product: &'static str) -> Step<()> {
     let found = json!([states(&items), found[0], found[1]]);
     t.check(CHECKS[6], &opened, found, json!([lost, false, false]));
     Ok(())
+}
+
+impl Stage<'_> {
+    /// 控えを、場所の中の `copies/<番号>` に写し、そのファイルの場所を返す。
+    pub(crate) fn copy(&self, product: &'static str, number: u8) -> Step<String> {
+        let to = self.t.place.dir.join(format!("copies/{number}"));
+        fs::create_dir_all(&to).map_err(|e| format!("写す先を作れない: {e}"))?;
+        let label = format!("写す{number}");
+        let ask = self.person.ask(product, &label, &["backup", "create"]);
+        let made = self.change(ask.input(json!({ "to": to })))?;
+        let place = text(&made["data"]["backup"]["place"])?;
+        // 製品は、同じ場所を、違う区切りで返すことがある。
+        let name = copy_name(&place);
+        self.t.learn(name);
+        self.t.learn(&name.replace('/', r"\"));
+        Ok(place)
+    }
 }
 
 /// 直した返事にある、新しい版の参照と番号。中継役が形を見ない操作もあるので、読めなければ誤りにする。
