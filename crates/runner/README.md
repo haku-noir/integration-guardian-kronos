@@ -12,6 +12,7 @@
 runner list
 runner run --settings igk.toml --out results/one
 runner race-init --settings igk.toml --out results/race --times 20
+runner crowd --settings igk.toml --out results/crowd --times 5
 ```
 
 | 指定 | 内容 |
@@ -31,6 +32,10 @@ runner race-init --settings igk.toml --out results/race --times 20
 ### 同時の `init`（`race-init`）
 
 `wmh init` と `kbp init` を、別々のデータの根元で同時に始めることを、`--times` の回数（初めは20）だけ繰り返す。毎回、「作った」と答えたのがちょうど1つで、`cosmos.toml` がその場所を指し、負けた側が何も残さず `blocked` で断ったかを見る。どちらが勝つかは毎回変わり、守りを外した流れも作れないので、シナリオにはせず、結果は `race.json` だけに書く。中継役は通さない。
+
+### 10人の同時の操作（`crowd`）
+
+10の担当が、WMHへの起票とKBPへの投入を同時に行うことを、`--times` の回数（初めは5）だけ繰り返す。毎回、10人分が1つずつ残り、中身が入れ替わらないかを見る。`busy` なら、同じ操作IDで、60秒まで送り直す。終わる順番と `busy` の回数が毎回変わるので、シナリオにはせず、結果は `crowd.json` だけに書く。`race-init` と違い、中継役を通す。同時に動いた呼び出しが5より少ない回は、混み合いを見ていないので、無効にする。
 
 ### igk.toml
 

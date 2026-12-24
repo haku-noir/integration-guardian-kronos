@@ -8,7 +8,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::actor::SPACE;
 use crate::place::Place;
@@ -18,7 +18,7 @@ use crate::scenario::Scenario;
 use crate::settings::Settings;
 use crate::trial::{Request, Trial};
 use crate::ulid;
-use crate::verdict::{Outcome, Run, Seen, conclude, judge};
+use crate::verdict::{Judged, Outcome, Run, Seen, conclude, judge};
 
 /// 同じ流れを流す回数。
 const REPEATS: usize = 2;
@@ -123,6 +123,41 @@ pub fn run(settings: &Settings, scenarios: &[Scenario], jobs: usize) -> Report {
     // 残した場所がなければ、空になっている。
     let _ = fs::remove_dir(settings.places.join(&id));
     report
+}
+
+/// 守りありの流れだけを、続けて `times` 回流す。通った回は、場所を消す。
+pub fn repeat(
+    settings: &Settings,
+    id: &str,
+    scenario: &Scenario,
+    times: usize,
+) -> (Outcome, Vec<Value>) {
+    let mut worst = [Outcome::Pass, Outcome::Invalid][usize::from(times == 0)];
+    let turn = |repeat| {
+        let (guarded, order) = (true, 0);
+        let (seen, dir) = play(
+            settings,
+            id,
+            &Job {
+                scenario,
+                guarded,
+                order,
+                repeat,
+            },
+        );
+        let Judged { outcome, reasons } = judge(&scenario.plan, true, &seen);
+        worst = worst.max(outcome);
+        let place = (outcome != Outcome::Pass).then_some(&dir);
+        let told = json!({"outcome": outcome, "reasons": reasons, "place": place,
+                          "checks": seen.checks});
+        if outcome == Outcome::Pass {
+            let _ = Place { dir }.remove();
+        }
+        told
+    };
+    let turns = (0..times).map(turn).collect();
+    let _ = fs::remove_dir(settings.places.join(id));
+    (worst, turns)
 }
 
 fn play(settings: &Settings, id: &str, job: &Job) -> (Seen, PathBuf) {
