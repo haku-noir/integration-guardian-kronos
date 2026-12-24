@@ -4,8 +4,10 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs;
+use std::io::Write;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -13,12 +15,14 @@ use serde_json::{Map, Value, json};
 
 use crate::actor::list;
 use crate::calls::{self, Did, Left};
+use crate::http::Secret;
 use crate::marks::{self, Marked};
 use crate::place::{Place, pieces};
-use crate::plan::{BY_PRODUCT, Plan};
+use crate::plan::{BY_PRODUCT, Fault, Plan};
 use crate::process::Process;
 use crate::same::{Leveler, checked_at, decoded};
-use crate::settings::Settings;
+use crate::settings::{Limits, Settings};
+use crate::told;
 use crate::ulid;
 use crate::verdict::{Check, Seen};
 
@@ -26,6 +30,8 @@ use crate::verdict::{Check, Seen};
 pub type Step<T> = Result<T, String>;
 
 const PAUSE: Duration = Duration::from_millis(5);
+/// 進行役が書く記録（`desk.jsonl`）の、初めの番号。中継役の記録の番号と重ならないようにする。
+const FIRST_TOLD: u64 = 1001;
 
 /// 1つの呼び出し。
 pub struct Request<'r> {
@@ -58,6 +64,12 @@ struct State {
     marks: Vec<Marked>,
     /// 毎回変わってよいと分かっている値。
     moving: Vec<String>,
+    /// 進行役が、中継役を通さずに行ったこと。
+    told: Vec<Value>,
+    /// 残してはいけない値と、代わりに書く印。
+    secrets: Vec<(Rc<Secret>, &'static str)>,
+    /// この流れで進行役が起こす失敗。
+    faults: Vec<Fault>,
 }
 
 pub struct Trial<'t> {
@@ -188,6 +200,93 @@ impl<'t> Trial<'t> {
             }
         }
         Ok(())
+    }
+
+    pub(crate) fn limits(&self) -> Limits {
+        self.settings.limits
+    }
+
+    /// 中継役を通さずに起動する。出力は、記録に書かずに受け取る。
+    pub(crate) fn launch(&self, label: &str, exe: &Path, args: &[&str]) -> Step<usize> {
+        let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
+        let env = self.place.env()?;
+        self.place.check_roots(&env, &args)?;
+        let (launcher, work) = (&self.settings.launcher, self.place.work());
+        let process = Process::listen(launcher, exe, &args, &env, &work)?;
+        let mut state = self.state.borrow_mut();
+        let call = FIRST_TOLD + state.told.len() as u64;
+        state.active.push(Active {
+            label: label.to_owned(),
+            call,
+            process,
+            server: true,
+            ended: false,
+        });
+        Ok(state.active.len() - 1)
+    }
+
+    pub(crate) fn process<T>(&self, index: usize, act: impl FnOnce(&mut Process) -> T) -> T {
+        act(&mut self.state.borrow_mut().active[index].process)
+    }
+
+    /// 終わったことを、手順で確かめた。
+    pub(crate) fn stopped(&self, index: usize) {
+        self.state.borrow_mut().active[index].ended = true;
+    }
+
+    pub(crate) fn keep_secret(&self, secret: Secret, mark: &'static str) -> Rc<Secret> {
+        let secret = Rc::new(secret);
+        let mut state = self.state.borrow_mut();
+        state.secrets.push((Rc::clone(&secret), mark));
+        secret
+    }
+
+    /// この呼び出しで進行役が起こす失敗の、名前と動き。
+    pub(crate) fn fault(&self, label: &str) -> Option<(String, String)> {
+        let state = self.state.borrow();
+        let fault = state.faults.iter().find(|f| f.at.contains(&label))?;
+        let act = fault.row["do"].as_str().unwrap_or_default();
+        Some((fault.name().to_owned(), act.to_owned()))
+    }
+
+    /// 中継役を通さずに行ったことを、鍵を伏せて `records/desk.jsonl` に残す。`reply` が返事になる。
+    pub(crate) fn tell(&self, mut row: Value) -> Step<Call> {
+        let mut state = self.state.borrow_mut();
+        let label = row["label"].as_str().unwrap_or_default().to_owned();
+        if label.is_empty() || state.told.iter().any(|told| told["label"] == *label) {
+            return Err(format!("呼び出しの名前がないか、重なる: {label}"));
+        }
+        let number = FIRST_TOLD + state.told.len() as u64;
+        row["call"] = json!(number);
+        let text = told::hidden(&row.to_string(), &state.secrets);
+        let row: Value = serde_json::from_str(&text).map_err(|e| format!("記録の誤り: {e}"))?;
+        let file = self.place.records().join("desk.jsonl");
+        let file = fs::File::options().create(true).append(true).open(file);
+        file.and_then(|mut file| writeln!(file, "{text}"))
+            .map_err(|e| format!("記録を書けない: {e}"))?;
+        let mut end = json!({"exit": row["status"], "stdout": row["reply"].to_string()});
+        if row["dropped"] == true {
+            end["sent"] = json!({"stdout": ""});
+        }
+        state.told.push(row);
+        let name = format!("呼び出し{number}（{label}）");
+        Ok(Call {
+            number,
+            label,
+            name,
+            end,
+            ended_at: 0,
+        })
+    }
+
+    /// 作業フォルダに、合図の空のファイルを置く。
+    pub fn put(&self, folder: &str, name: &str) -> Step<()> {
+        self.plant(&format!("work/{folder}/{name}"), "").map(drop)
+    }
+
+    /// 場所の中に、まだないファイルを置く。返すのは、その絶対パス（`/` 区切り）。
+    pub fn plant(&self, name: &str, text: &str) -> Step<String> {
+        self.place.plant(name, text)
     }
 
     /// 確かめたことを残す。`call` は、もとにした呼び出し。
@@ -329,6 +428,8 @@ impl<'t> Trial<'t> {
     /// 手順を流し、すべてのプロセスが止まってから、見えたものをまとめる。
     pub fn play(self, plan: &Plan, guarded: bool, steps: &dyn Fn(&Trial) -> Step<()>) -> Seen {
         let mut problems = Vec::new();
+        let faults = plan.faults(guarded).into_iter().filter(|f| f.by_runner());
+        self.state.borrow_mut().faults = faults.cloned().collect();
         match catch_unwind(AssertUnwindSafe(|| steps(&self))) {
             Ok(Ok(())) => {}
             Ok(Err(message)) => problems.push(message),
@@ -342,6 +443,9 @@ impl<'t> Trial<'t> {
             active,
             moving,
             marks,
+            told,
+            secrets,
+            checks: seen,
             ..
         } = &mut state;
         for one in active.iter_mut().filter(|one| !one.ended) {
@@ -375,24 +479,61 @@ impl<'t> Trial<'t> {
                 Err(message) => problems.push(message),
             }
         }
+        if !secrets.is_empty() {
+            // サーバーの出力は、終わりまで読んでから、場所のファイルと同じように探す。
+            for one in active.iter_mut() {
+                let heard = one
+                    .process
+                    .finish(stopping)
+                    .map(|(_, heard)| heard.concat());
+                if heard.is_ok_and(|text| told::hidden(&text, secrets) != text) {
+                    problems.push(format!("「{}」の出力に、鍵か符号が出た", one.label));
+                }
+            }
+        }
         // 残りも止めてから読む。後から書かれた行を、見落とさないため。
         active.clear();
+        if !secrets.is_empty() {
+            match told::leaks(place, secrets) {
+                Ok(names) if names.is_empty() => {}
+                Ok(names) => problems.push(format!("鍵か符号が残った: {}", names.join("、"))),
+                Err(message) => problems.push(message),
+            }
+        }
 
         let left = Left::read(&place.dir);
         let (violations, found) = left.examine(plan, guarded, did);
         problems.extend(found);
         problems.extend(marks::mistakes(plan, guarded, marks, &left.rows));
+        problems.extend(told::mistakes(plan, guarded, told));
         let mut leveler = Leveler::new(&place.dir.to_string_lossy());
         moving.iter().for_each(|value| leveler.learn(value));
-        let start = left.start(plan, did, leveler.clone());
+        let mut start = if plan.unguarded.faults.iter().any(Fault::by_runner) {
+            told::start(plan, told).map(|rows| told::trace(rows, &mut leveler.clone()))
+        } else {
+            left.start(plan, did, leveler.clone())
+        };
         let mut trace = left.trace(plan, did, &mut leveler);
-        let mut checks = json!(state.checks);
+        trace["desk"] = told::trace(told, &mut leveler);
+        let mut checks = json!(seen);
         for check in checks.as_array_mut().into_iter().flatten() {
             // 番号は、製品が自分から行う呼び出しの数で変わる。
             check["call"] = Value::Null;
         }
         leveler.find(&checks);
         trace["checks"] = leveler.value(&checks);
+        let values = seen.iter_mut();
+        let values = values.flat_map(|check| [&mut check.observed, &mut check.expected]);
+        let mut found = false;
+        for value in values.chain([&mut trace]).chain(start.as_mut()) {
+            found |= told::hide(value, secrets);
+        }
+        if found {
+            problems.push("鍵か符号が、確かめの値か記録に入った（印に替えた）".into());
+        }
+        for text in &mut problems {
+            *text = told::hidden(text, secrets);
+        }
         Seen {
             violations,
             problems,

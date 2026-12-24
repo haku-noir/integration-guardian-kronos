@@ -3,6 +3,7 @@
 use serde_json::{Value, json};
 
 use crate::actor::{Agent, Ask, Entries, Person, named};
+use crate::acz;
 use crate::copies;
 use crate::init::one_after_another;
 use crate::outage;
@@ -60,6 +61,7 @@ pub fn all() -> Vec<Scenario> {
     all.extend(copies::all());
     all.extend(redact::all());
     all.extend(round::all());
+    all.extend(acz::all());
     all
 }
 

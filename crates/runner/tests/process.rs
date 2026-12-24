@@ -84,3 +84,52 @@ fn a_child_left_behind_is_found_and_stopped() {
         .unwrap();
     assert_eq!(left.len(), 1, "{left:?}");
 }
+
+/// 出力は、受け取ると言ったときだけ、終わりまで全部が残る。
+#[test]
+fn the_output_is_heard_only_when_asked() {
+    let folder = Folder::new("heard");
+    std::fs::write(folder.0.join("mode.json"), r#"{"contract": "架空の版"}"#).unwrap();
+    let copy = folder.0.join("small.exe");
+    std::fs::copy(small(), &copy).unwrap();
+    let mut env: BTreeMap<String, OsString> = BTreeMap::new();
+    env.insert("KBP_DATA".into(), folder.0.clone().into());
+    env.insert("SystemRoot".into(), std::env::var_os("SystemRoot").unwrap());
+    let args = ["version".to_owned()];
+    let mut heard = Process::listen(&launcher(), &copy, &args, &env, &folder.0).unwrap();
+    let (exit, text) = heard.finish(LIMIT).unwrap();
+    assert!(exit == 0 && text[0].contains("架空の版"), "{text:?}");
+    let mut quiet = start(&copy, &["version"], &folder.0);
+    assert_eq!(quiet.finish(LIMIT), Ok((0, vec![])));
+}
+
+/// 1つだけを強制終了すると、一緒に止まらなかった子が、残ったものとして見つかる。
+#[test]
+fn killing_only_the_server_shows_what_stays() {
+    let folder = Folder::new("only");
+    let until = |process: &mut Process, count| {
+        let end = Instant::now() + LIMIT;
+        while process.left(Instant::now()).unwrap().len() < count {
+            assert!(Instant::now() < end, "起動しない");
+            thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let listen = |op: &str| {
+        let mut env: BTreeMap<String, OsString> = BTreeMap::new();
+        env.insert("KBP_DATA".into(), folder.0.clone().into());
+        env.insert("SystemRoot".into(), std::env::var_os("SystemRoot").unwrap());
+        let args = [op.to_owned()];
+        Process::listen(&launcher(), &small(), &args, &env, &folder.0).unwrap()
+    };
+    let mut alone = listen("sleep");
+    until(&mut alone, 2);
+    assert_eq!(alone.kill_only(LIMIT), Ok(vec![]));
+    // もう終わったものは、「途中で止めた」ことにならない。
+    assert!(alone.kill_only(LIMIT).unwrap_err().contains("終わっていた"));
+
+    let mut leaves = listen("serve");
+    until(&mut leaves, 3);
+    // 起動役とサーバーが終わり、子だけが残る。名前は、混んだPCで調べられないことがあるので、数で見る。
+    let left = leaves.kill_only(Duration::from_secs(2)).unwrap();
+    assert_eq!(left.len(), 1, "{left:?}");
+}

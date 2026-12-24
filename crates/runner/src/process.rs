@@ -7,8 +7,9 @@ use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::io::{Read, Write};
 use std::path::Path;
-use std::process::{Child, Command, ExitStatus, Stdio};
-use std::thread;
+use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
+use std::sync::{Arc, Mutex, PoisonError, mpsc};
+use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 /// 中継役を起動できなかったときの、起動役の終了コード。
@@ -16,11 +17,36 @@ const NOT_LAUNCHED: i32 = 96;
 /// 起動役への合図。後の方は、続きを標準入力として渡す。
 const GO: u8 = b'\n';
 const GO_WITH: u8 = b'<';
+/// 続けて [`STOP`] を送ると、起動したものだけを強制終了する合図。
+const GO_KEPT: u8 = b'!';
+const STOP: u8 = b'x';
 const PAUSE: Duration = Duration::from_millis(5);
 
 pub struct Process {
     child: Child,
     job: job::Job,
+    /// 標準出力と標準エラー。捨てるときは空。
+    heard: Vec<Listener>,
+    /// 起動役に、止める合図を送る口。
+    stop: Option<ChildStdin>,
+}
+
+/// 出力を、終わりまで受け取るもの。
+struct Listener(Arc<Mutex<Vec<u8>>>, JoinHandle<()>);
+
+impl Listener {
+    fn new(mut from: impl Read + Send + 'static) -> Listener {
+        let text = Arc::new(Mutex::new(Vec::new()));
+        let to = Arc::clone(&text);
+        let reading = thread::spawn(move || {
+            let mut part = [0; 4096];
+            while let Ok(size @ 1..) = from.read(&mut part) {
+                let mut to = to.lock().unwrap_or_else(PoisonError::into_inner);
+                to.extend_from_slice(&part[..size]);
+            }
+        });
+        Listener(text, reading)
+    }
 }
 
 impl Process {
@@ -33,27 +59,66 @@ impl Process {
         folder: &Path,
         stdin: Option<&str>,
     ) -> Result<Process, String> {
+        let command = Process::command(launcher, exe, args, env, folder);
+        let sign = if stdin.is_some() { GO_WITH } else { GO };
+        let given = stdin.unwrap_or_default().as_bytes();
+        // 合図の口は、ここで閉じる。続きを読む製品が、終わりを待ち続けないように。
+        Process::spawn(command, &[&[sign], given].concat()).map(|(process, _)| process)
+    }
+
+    /// 出力を、ファイルに書かずに受け取る（[`Process::heard`]）。鍵に替えられるリンクが出ることがある。
+    /// 起動したものだけを、後から強制終了できる（[`Process::kill_only`]）。
+    pub fn listen(
+        launcher: &Path,
+        exe: &Path,
+        args: &[String],
+        env: &BTreeMap<String, OsString>,
+        folder: &Path,
+    ) -> Result<Process, String> {
+        let mut command = Process::command(launcher, exe, args, env, folder);
+        command.stdout(Stdio::piped()).stderr(Stdio::piped());
+        let (mut process, stop) = Process::spawn(command, &[GO_KEPT])?;
+        process.stop = Some(stop);
+        Ok(process)
+    }
+
+    fn command(
+        launcher: &Path,
+        exe: &Path,
+        args: &[String],
+        env: &BTreeMap<String, OsString>,
+        folder: &Path,
+    ) -> Command {
+        let mut command = Command::new(launcher);
+        command.arg("launch").arg(exe).args(args);
+        command.env_clear().envs(env).current_dir(folder);
+        command.stdout(Stdio::null()).stderr(Stdio::null());
+        command
+    }
+
+    fn spawn(mut command: Command, sign: &[u8]) -> Result<(Process, ChildStdin), String> {
         let job = job::Job::new()?;
-        let child = Command::new(launcher)
-            .arg("launch")
-            .arg(exe)
-            .args(args)
-            .env_clear()
-            .envs(env)
-            .current_dir(folder)
+        let mut child = command
             .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
             .spawn()
             .map_err(|e| format!("起動役を起動できない: {e}"))?;
-        let mut process = Process { child, job };
+        let out = child.stdout.take().map(Listener::new);
+        let heard = out
+            .into_iter()
+            .chain(child.stderr.take().map(Listener::new));
+        let heard = heard.collect();
+        let stop = None;
+        let mut process = Process {
+            child,
+            job,
+            heard,
+            stop,
+        };
         process.job.add(&process.child)?;
         let mut go = process.child.stdin.take().ok_or("起動役に合図できない")?;
-        let sign = [if stdin.is_some() { GO_WITH } else { GO }];
-        let given = stdin.unwrap_or_default().as_bytes();
-        go.write_all(&[&sign, given].concat())
+        go.write_all(sign)
             .map_err(|e| format!("起動役に合図できない: {e}"))?;
-        Ok(process)
+        Ok((process, go))
     }
 
     /// 終わっていれば、終了コード。
@@ -76,6 +141,45 @@ impl Process {
             }
             thread::sleep(PAUSE);
         }
+    }
+
+    /// 今までに出た、標準出力と標準エラー。捨てていれば空。
+    pub fn heard(&self) -> Vec<String> {
+        let text = |one: &Listener| {
+            let text = one.0.lock().unwrap_or_else(PoisonError::into_inner);
+            String::from_utf8_lossy(&text).into_owned()
+        };
+        self.heard.iter().map(text).collect()
+    }
+
+    /// 終わりを待ち、終了コードと、出力の全部を返す。渡したものは、手元に残さない。
+    pub fn finish(&mut self, limit: Duration) -> Result<(i32, Vec<String>), String> {
+        let end = Instant::now() + limit;
+        let exit = self.wait(limit)?.ok_or("時間切れ: 終わらない")?;
+        while !self.heard.iter().all(|one| one.1.is_finished()) {
+            if Instant::now() >= end {
+                return Err("時間切れ: 終わった後も、出力が閉じない".into());
+            }
+            thread::sleep(PAUSE);
+        }
+        let heard = self.heard();
+        self.heard.clear();
+        Ok((exit, heard))
+    }
+
+    /// 起動したものだけを強制終了し、その子が自分で止まるのを待つ。返すのは、残ったもの。
+    ///
+    /// 起動役に合図して止めさせる。番号を調べて外から止めると、混んだPCで、調べる道具が返らないことがある。
+    pub fn kill_only(&mut self, limit: Duration) -> Result<Vec<String>, String> {
+        let end = Instant::now() + limit;
+        if let Some(exit) = self.exit()? {
+            return Err(format!("止める前に終わっていた（終了コード {exit}）"));
+        }
+        let mut stop = self.stop.take().ok_or("起動役に、止める合図を送れない")?;
+        stop.write_all(&[STOP])
+            .map_err(|e| format!("起動役に、止める合図を送れない: {e}"))?;
+        self.wait(limit)?.ok_or("時間切れ: 強制終了が終わらない")?;
+        self.left(end)
     }
 
     /// 製品ごと止め、すべてなくなるまで待つ。
@@ -133,6 +237,27 @@ fn name(id: usize) -> String {
     }
 }
 
+/// 終わるか、止める合図が来るまで待つ。合図が来たら、起動したものだけを止める。
+fn until_told(child: &mut Child) -> std::io::Result<ExitStatus> {
+    let (tell, told) = mpsc::channel();
+    thread::spawn(move || {
+        let mut sign = [0];
+        if std::io::stdin().read_exact(&mut sign).is_ok() && sign == [STOP] {
+            let _ = tell.send(());
+        }
+    });
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok(status);
+        }
+        if told.try_recv().is_ok() {
+            child.kill()?;
+            return child.wait();
+        }
+        thread::sleep(PAUSE);
+    }
+}
+
 /// 起動役。合図を待ってから起動し、終わりを待って、同じ終了コードで終わる。
 pub fn launch(args: &[OsString]) -> i32 {
     let run = || -> Result<i32, String> {
@@ -151,7 +276,12 @@ pub fn launch(args: &[OsString]) -> i32 {
             // 読まずに終わる相手には、書けなくてよい。何を読んだかは、中継役が記録する。
             let _ = std::io::copy(&mut from, &mut to);
         }
-        let status = child.wait().map_err(|e| e.to_string())?;
+        let status = if sign == [GO_KEPT] {
+            until_told(&mut child)
+        } else {
+            child.wait()
+        };
+        let status = status.map_err(|e| e.to_string())?;
         own.leave()?;
         Ok(code(&status))
     };

@@ -1,0 +1,346 @@
+//! ACZのサーバーを動かし、画面が使う口で操作する。
+//!
+//! 開く手順（作る、起動、リンク、鍵）は [`Desk::open`] だけに置く。サーバーと `acz open` は、中継役を
+//! 通さない。中継役は、記録の中の符号を伏せるので、鍵に替えられないため。
+
+use std::cell::Cell;
+use std::env::consts::EXE_SUFFIX;
+use std::fs;
+use std::net::{Ipv4Addr, TcpListener};
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+
+use crate::fake::{self, FAKES};
+use crate::http::{Port, Secret};
+use crate::place::Place;
+use crate::trial::{Call, Step, Trial};
+
+const SERVER: &str = "acz-server-desk";
+const READY: &str = "待ち受け: ";
+const PAUSE: Duration = Duration::from_millis(50);
+
+pub struct Desk<'t> {
+    t: &'t Trial<'t>,
+    port: Port,
+    key: Rc<Secret>,
+    /// 今のサーバー。
+    server: Cell<usize>,
+}
+
+/// 1つの会話。
+pub struct Talk {
+    /// 作業フォルダの名前。
+    pub folder: String,
+    /// 会話の口（`/api/v1/threads/<ID>`）。
+    pub at: String,
+}
+
+fn exe(place: &Place, name: &str) -> Step<PathBuf> {
+    let exe = place
+        .real("acz")?
+        .with_file_name(format!("{name}{EXE_SUFFIX}"));
+    let found = exe.is_file().then_some(exe);
+    found.ok_or_else(|| format!("ACZの写しに {name} がない。`folder` に入れて指す"))
+}
+
+/// 設定を書く。待ち受けの番号は、今空いているもの。
+fn configure(place: &Place) -> Step<u16> {
+    let free = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).and_then(|one| one.local_addr());
+    let port = free
+        .map_err(|e| format!("空いている番号がない: {e}"))?
+        .port();
+    let mut text = format!("port = {port}\n[programs]\n");
+    for (name, fake) in FAKES {
+        let exe = exe(place, fake)?;
+        text += &format!("{name} = {}\n", json!(exe.to_string_lossy()));
+    }
+    fs::write(place.dir.join("config/acz.toml"), text)
+        .map_err(|e| format!("ACZの設定を書けない: {e}"))?;
+    Ok(port)
+}
+
+/// 本物のプロバイダを、起動し得ない設定か。サーバーを動かす前に、毎回見る。
+fn only_fakes(place: &Place) -> Step<()> {
+    let text = place.read_file(&place.dir.join("config/acz.toml"))?;
+    let given: toml::Table = toml::from_str(&String::from_utf8_lossy(&text))
+        .map_err(|_| "ACZの設定を、TOMLとして読めない")?;
+    for (name, fake) in FAKES {
+        let program = given.get("programs").and_then(|all| all.get(name));
+        if program.and_then(|one| one.as_str()) != exe(place, fake)?.to_str() {
+            return Err(format!(
+                "ACZの設定で、{name} が偽のプロバイダになっていない"
+            ));
+        }
+    }
+    Ok(())
+}
+
+impl<'t> Desk<'t> {
+    /// データを作り、起動し、画面を開いて鍵を受け取る。
+    pub fn open(t: &'t Trial<'t>) -> Step<Desk<'t>> {
+        let limit = t.limits().call();
+        let number = configure(t.place)?;
+        let port = Port { number, limit };
+        run(t, "ACZのデータを作る", SERVER, &["--create"])?;
+        let server = Cell::new(start(t, "ACZを起動する", number)?);
+        let (link, noise) = run(t, "リンクを作る", "acz", &["open", "--print"])?;
+        let code = link.trim().split_once("#open=").map(|(_, code)| code);
+        let code = Secret::new(code.ok_or("リンクに、符号がない")?)?;
+        if code.is_in(noise.as_bytes()) {
+            return Err("標準エラーに、リンクの符号が出た".into());
+        }
+        let code = t.keep_secret(code, "<符号>");
+        let (answer, key) = port.exchange(&code, "IGK")?;
+        let key = t.keep_secret(key, "<鍵>");
+        t.tell(json!({"label": "鍵に替える", "path": "/api/v1/browsers",
+                      "status": answer.status, "reply": answer.body}))?;
+        Ok(Desk {
+            t,
+            port,
+            key,
+            server,
+        })
+    }
+
+    /// 口を1回呼ぶ。断られても、返事として返す。書いた失敗は、ここで起こす。
+    pub fn call(&self, label: &str, method: &str, path: &str, body: Option<Value>) -> Step<Call> {
+        let mut told = json!({"label": label, "method": method, "path": path, "body": body});
+        let mut given = body;
+        if let Some((name, act)) = self.t.fault(label) {
+            // 起こせなかった失敗には名前を書かない。起きていないとして、無効になる。
+            match (act.as_str(), &mut given) {
+                // 処理が済むまで待ち、返事は記録にだけ残して、手順には渡さない。
+                ("drop_reply", _) => {
+                    told["fault"] = json!(name);
+                    told["dropped"] = json!(true);
+                }
+                ("new_op", Some(given)) => {
+                    given["operation"] = json!(self.t.id());
+                    told["fault"] = json!(name);
+                    told["called"] = given.clone();
+                }
+                _ => {}
+            }
+        }
+        let answer = self
+            .port
+            .call(Some(&*self.key), method, path, given.as_ref())?;
+        told["status"] = json!(answer.status);
+        told["reply"] = answer.body;
+        self.t.tell(told)
+    }
+
+    /// 変える口。送り直すときは、同じ操作IDと同じ中身を渡す。
+    pub fn change(&self, label: &str, path: &str, op: &str, mut body: Value) -> Step<Call> {
+        body["operation"] = json!(op);
+        self.call(label, "POST", path, Some(body))
+    }
+
+    pub fn send(&self, label: &str, talk: &Talk, op: &str, text: &str) -> Step<Call> {
+        let path = format!("{}/inputs", talk.at);
+        self.change(label, &path, op, json!({ "text": text }))
+    }
+
+    /// 台本を置いた作業場所を登録し、会話を作る。
+    pub fn talk(&self, folder: &str, provider: &str, script: &[Value]) -> Step<Talk> {
+        let label = format!("{folder}の台本");
+        let mut told = json!({"label": label, "script": script});
+        let mut script = script.to_vec();
+        if let Some((name, _)) = self.t.fault(&label).filter(|(_, act)| act == "skip_ask")
+            && fake::skip_ask(&mut script)
+        {
+            told["fault"] = json!(name);
+        }
+        fake::script(self.t.place, folder, &script)?;
+        self.t.tell(told)?;
+        let made = |what: &str, path: &str, body: Value| -> Step<String> {
+            let label = format!("{folder}の{what}");
+            let reply = fine(&self.change(&label, path, &self.t.id(), body)?)?;
+            let made = reply["items"][0]["ref"].as_str();
+            let id = made.and_then(|made| made.rsplit_once('/'));
+            Ok(id
+                .ok_or_else(|| format!("{label}の参照がない: {reply}"))?
+                .1
+                .to_owned())
+        };
+        let path = self.t.place.work().join(folder);
+        let path = json!({"path": path.to_string_lossy()});
+        let workspace = made("作業場所を登録する", "/api/v1/workspaces", path)?;
+        let body = json!({"workspace": workspace, "provider": provider});
+        let id = made("会話を作る", "/api/v1/threads", body)?;
+        let (folder, at) = (folder.to_owned(), format!("/api/v1/threads/{id}"));
+        Ok(Talk { folder, at })
+    }
+
+    /// `ready` になるまで読む。回数は毎回変わるので、最後の1回だけを記録する。
+    pub fn until(&self, label: &str, path: &str, ready: impl Fn(&Value) -> bool) -> Step<Call> {
+        let read = || {
+            let answer = self.port.call(Some(&*self.key), "GET", path, None)?;
+            let told = json!({"label": label, "path": path, "status": answer.status,
+                              "reply": answer.body});
+            Ok((answer.status == 200 && ready(&told["reply"]), told))
+        };
+        self.poll(label, read)
+    }
+
+    /// 応答が終わり、待っている入力もなくなるまで待つ（ACZの `crates/server/README.md`）。
+    pub fn ended(&self, label: &str, talk: &Talk) -> Step<Call> {
+        self.until(label, &talk.at, |now| {
+            let idle = now["link"].is_null() || now["link"]["now"] == "idle";
+            now["sent"].is_null() && now["waiting"] == 0 && idle
+        })
+    }
+
+    /// 偽のプロバイダに届いた入力が、`ready` になるまで待つ。
+    pub fn heard(&self, label: &str, talk: &Talk, ready: impl Fn(&Value) -> bool) -> Step<Call> {
+        let read = || {
+            let inputs = fake::inputs(self.t.place, &talk.folder)?;
+            let ready = ready(&inputs);
+            Ok((
+                ready,
+                json!({"label": label, "read": &talk.folder, "reply": inputs}),
+            ))
+        };
+        self.poll(label, read)
+    }
+
+    fn poll(&self, label: &str, read: impl Fn() -> Step<(bool, Value)>) -> Step<Call> {
+        let end = Instant::now() + self.port.limit;
+        loop {
+            let (ready, told) = read()?;
+            if ready {
+                return self.t.tell(told);
+            }
+            if self
+                .t
+                .process(self.server.get(), |one| one.exit())?
+                .is_some()
+            {
+                return Err(format!("「{label}」を待つ間に、ACZが終わった"));
+            }
+            if Instant::now() >= end {
+                return Err(format!(
+                    "時間切れ: 「{label}」にならない: {}",
+                    told["reply"]
+                ));
+            }
+            thread::sleep(PAUSE);
+        }
+    }
+
+    /// サーバーだけを強制終了する。偽のプロバイダは、自分で止まるはず（ACZ-10）。
+    pub fn kill(&self) -> Step<()> {
+        let limit = self.t.limits().stop();
+        let left = self
+            .t
+            .process(self.server.get(), |one| one.kill_only(limit))?;
+        self.t.stopped(self.server.get());
+        if left.is_empty() {
+            return Ok(());
+        }
+        Err(format!(
+            "サーバーを強制終了した後に残ったもの: {}",
+            left.join("、")
+        ))
+    }
+
+    /// 同じデータと設定で、始め直す。鍵は、そのまま使える。
+    pub fn restart(&self, label: &str) -> Step<()> {
+        self.server.set(start(self.t, label, self.port.number)?);
+        Ok(())
+    }
+}
+
+/// 受けられた返事の中身。断られていれば、続けられない。
+pub fn fine(call: &Call) -> Step<Value> {
+    let reply = call.reply()?;
+    let good = call.exit() == Some(200);
+    good.then(|| reply.clone())
+        .ok_or_else(|| format!("断られた（{:?}）: {reply}", call.exit()))
+}
+
+/// 終わりまで動かし、標準出力と標準エラーを返す。符号が出るので、記録には終了コードだけを残す。
+fn run(t: &Trial, label: &str, name: &str, args: &[&str]) -> Step<(String, String)> {
+    only_fakes(t.place)?;
+    let index = t.launch(label, &exe(t.place, name)?, args)?;
+    let limit = t.limits().call();
+    let (exit, heard) = t.process(index, |one| one.finish(limit))?;
+    t.stopped(index);
+    t.tell(json!({"label": label, "run": name, "args": args, "status": exit, "reply": null}))?;
+    if exit != 0 {
+        return Err(format!(
+            "「{label}」が失敗した（{exit}）: {}",
+            heard[1].trim()
+        ));
+    }
+    let [out, noise] = <[String; 2]>::try_from(heard).map_err(|_| "出力を受け取っていない")?;
+    Ok((out, noise))
+}
+
+/// サーバーを起動し、待ち受けるまで待つ。
+fn start(t: &Trial, label: &str, port: u16) -> Step<usize> {
+    only_fakes(t.place)?;
+    let index = t.launch(label, &exe(t.place, SERVER)?, &[])?;
+    let end = Instant::now() + t.limits().call();
+    let ready = format!("{READY}http://127.0.0.1:{port}");
+    loop {
+        let (exit, heard) = t.process(index, |one| (one.exit(), one.heard().concat()));
+        if heard.lines().any(|line| line.trim_end() == ready) {
+            t.tell(
+                json!({"label": label, "run": SERVER, "args": [], "status": null,
+                          "reply": null}),
+            )?;
+            return Ok(index);
+        }
+        if exit?.is_some() || Instant::now() >= end {
+            return Err(format!("「{label}」の用意ができない: {}", heard.trim()));
+        }
+        thread::sleep(PAUSE);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 3つのうち1つでも、偽のものでなければ動かさない。書いていないと、本物が `PATH` から見つかる。
+    #[test]
+    fn a_real_provider_is_never_started() {
+        let dir = std::env::temp_dir().join(format!("igk-desk-{}", std::process::id()));
+        for name in ["real", "relay", "config", "work"] {
+            fs::create_dir_all(dir.join(name)).unwrap();
+        }
+        let place = Place { dir: dir.clone() };
+        let real = dir.join(format!("real/acz{EXE_SUFFIX}"));
+        let relay = json!({"real": {"acz": real}}).to_string();
+        fs::write(dir.join("relay/relay.json"), relay).unwrap();
+        assert!(configure(&place).unwrap_err().contains("fake-claude"));
+        for (_, fake) in FAKES {
+            fs::write(exe_at(&place, fake), "").unwrap();
+        }
+        configure(&place).unwrap();
+        assert_eq!(only_fakes(&place), Ok(()));
+        let config = dir.join("config/acz.toml");
+        let good = fs::read_to_string(&config).unwrap();
+        for (name, fake) in FAKES {
+            let line = good.lines().find(|line| line.starts_with(name)).unwrap();
+            for other in [
+                "",
+                &format!("{name} = \"{name}\""),
+                &line.replace(fake, name),
+            ] {
+                fs::write(&config, good.replace(line, other)).unwrap();
+                assert!(only_fakes(&place).unwrap_err().contains(name), "{other}");
+            }
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn exe_at(place: &Place, name: &str) -> PathBuf {
+        place.dir.join(format!("real/{name}{EXE_SUFFIX}"))
+    }
+}

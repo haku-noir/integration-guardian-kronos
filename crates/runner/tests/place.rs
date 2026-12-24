@@ -71,6 +71,13 @@ fn a_place_holds_its_own_products_relays_and_remote() {
     let relay: Value = serde_json::from_str(&read(at("relay/relay.json"))).unwrap();
     let names: Vec<&String> = relay["real"].as_object().unwrap().keys().collect();
     assert_eq!(names, ["acz", "kbp"]);
+    // 場所の中のものに書くと、元も変わり得る。変わったことを、見落とさない。
+    settings.unchanged().unwrap();
+    fs::write(at("real/acz/web/index.js"), "changed").unwrap();
+    assert_eq!(read(stage.0.join("acz/web/index.js")), "changed");
+    assert!(settings.unchanged().unwrap_err().contains("acz"));
+    fs::write(at("real/acz/web/index.js"), "web").unwrap();
+    settings.unchanged().unwrap();
     let faults: Value = serde_json::from_str(&read(at("relay/faults.json"))).unwrap();
     assert_eq!(faults, json!({"faults": [{"name": "a"}]}));
     assert!(at("remote.git/HEAD").is_file());
@@ -117,6 +124,13 @@ fn a_data_root_outside_the_place_stops_the_call() {
     fs::write(&config, "data_root = 1").unwrap();
     assert!(check(&["version"]).is_err());
     fs::remove_file(&config).unwrap();
+
+    // 置くのは、場所の中の、まだないファイルだけ。
+    let planted = place.plant("work/a/b", "中身").unwrap();
+    assert_eq!(read(planted.into()), "中身");
+    assert!(place.plant("work/a/b", "").is_err());
+    assert!(place.plant("../outside", "").is_err());
+    assert!(!stage.0.join("places/outside").exists());
 
     // フォルダを、外へのリンクに替えたもの。リンクを作れない環境では、この部分だけ試さない。
     let file = place.dir.join("turn/a.json");
