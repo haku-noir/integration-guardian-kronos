@@ -26,7 +26,7 @@ DEFS = {
     "ai": obj({"all": {"enum": ["allow", "deny"]}}, {"except": {"type": "object", "additionalProperties": {"enum": ["allow", "deny"]}}}, False),
     "external": {"enum": ["none", "limited", "public"]},
     "warning": obj({"code": S, "message": S}, {"ref": R("any_ref"), "next": {"type": "array", "items": S}}),
-    "more": obj({"limited": I, "withheld": I, "next": MAYBE(S)}, None, False),
+    "more": obj({"limited": I, "withheld": MAYBE(I), "next": MAYBE(S)}, None, False),
     "missing": obj({"field": S, "message": S}),
     "ok": obj({"contract": S, "ok": {"const": True}, "space": S, "op": MAYBE(R("ulid")), "data": {"type": "object"},
                "warnings": {"type": "array", "items": R("warning")}, "more": R("more")}, None, False),

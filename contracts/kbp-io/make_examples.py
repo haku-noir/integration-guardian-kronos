@@ -434,7 +434,8 @@ ex_links("links.range", "箇所を付けると、範囲が重なるものだけ�
 ex_links("links.other-version", "違う版へのリンクも、印を付けて返す", [wmh("N1", 1)], "K")
 ex_links("links.restricted", "会話の値より厳しいものは、参照だけを分ける。リンクだけに制限があるときも同じ", [wmh("N3", 1)], "K")
 ex_links("links.commit", "パスのないGitの参照で引く。コミットの全体に結んだものだけを返し、ファイルごとのものは混ぜない", [commit], "U", "human", None)
-ex_links("links.codex", "送れないものは、件数だけを withheld に示す", [wmh("N3", 1)], "L", "ai:codex")
+ex_links("links.codex", "読める知識に、送れない変更案が結び付いている。件数だけを withheld に示す", [kref("K1")], "L", "ai:codex")
+ex("links.withheld", "links", "送れない文書を渡した。使われているかが分かるので、件数も返さない", [wmh("N3", 1)], error=err("withheld", "codex には送れない", rule="KBP-11", refs=[wmh("N3", 1)]), who="L", reader="ai:codex", session=START)
 
 
 # ---- 読む：変化（WMHと同じ形） ----
@@ -449,7 +450,7 @@ def ex_changes(name, about, after=None, types=None, limit=None, wait=None, who="
     last = sent[-1][0] if limit and len(sent) < len(rows) else EVENTS[-1][0]
     args = (["--after", place(after)] if after is not None else []) + (["--type", ",".join(types)] if types else []) + (["--limit", str(limit)] if limit else []) + (["--wait", str(wait)] if wait else [])
     ex(name, "changes", about, args, {"position": place(last), "items": [{"ref": r, "type": t, "source": s, "actor": wmh(a), "op": ulid("op-event-%d" % n, m), "at": at(m)} for n, r, t, s, a, m in shown]},
-       who=who, reader=reader, session=session, limited=len(rows) - len(sent), withheld=len(sent) - len(shown), nxt=place(last) if len(sent) < len(rows) else None)
+       who=who, reader=reader, session=session, limited=len(rows) - len(sent), withheld=None if types else len(sent) - len(shown), nxt=place(last) if len(sent) < len(rows) else None)
 
 
 ex_changes("changes.start", "今の位置だけを知る。渡した知識の全体を読み直す前に呼ぶ")

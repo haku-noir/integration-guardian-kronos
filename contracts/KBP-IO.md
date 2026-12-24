@@ -8,7 +8,7 @@
 |---|---|
 | `kbp-io/kbp.schema.json` | 形の定義（JSON Schema）。返事の外側、操作ごとの `data` と入力 |
 | `kbp-io/ops.json` | 操作の一覧。読む・変えるの別、引数、使う形、`--expect` の要否、断る記号と終了コードの対応 |
-| `kbp-io/examples/*.json` | 例142件。一つのファイルに一回の呼び出し。名前は `操作.場面.json` |
+| `kbp-io/examples/*.json` | 例143件。一つのファイルに一回の呼び出し。名前は `操作.場面.json` |
 | `kbp-io/visibility-cases.json` | 公開範囲の計算の試験データ。3製品が、同じ答えになることを確かめる |
 | `kbp-io/check.py`、`test_check.py` | 例が形と約束に合うかを確かめる。検査が誤りを見つけるかも、壊した例で確かめる |
 | `kbp-io/cross_check.py` | WMHとACZの例と突き合わせる。同じ案件の参照か、共通の部分の形が同じか |
@@ -36,7 +36,7 @@
 - `bytes` は、WMHと同じ数え方。文章はUTF-8での大きさ、項目は空白を入れないJSONの大きさ。
 - 一覧は、欄ごとに10件まで返す。`--limit` で50件まで増やせる。
 - `search` は有効な知識だけを返す。`--all` を付けると、置き換え済みと廃止も返し、`state` で分かる。
-- **`more.withheld`** は、`search` と `match` では `null`（示さない）。決まった一覧（`resolve`、`open` の根拠、`links`、`visibility`、`changes`）では件数を示す。
+- **`more.withheld`** は、`search` と `match` では `null`（示さない）。決まった一覧（`resolve`、`open` の根拠、`links`、`visibility`、`changes`）では件数を示す。`changes` に `--type` を付けたときは、絞り込みに当たるので `null`。
 
 ### `resolve` の項目
 
@@ -174,7 +174,7 @@
 |---|---|---|
 | `invalid_input` | `match.empty`、`capture.no-actor`、`proposal-return.no-reason`、`proposal-accept.proxy-no-source` | KBP-31 |
 | `not_found` | `open.not-found`、`open.lost-version` | KBP-33 |
-| `withheld` | `open.withheld`、`proposal-accept.withheld` | KBP-11 |
+| `withheld` | `open.withheld`、`links.withheld`、`proposal-accept.withheld` | KBP-11 |
 | `not_permitted` | `proposal-accept.own`、`proposal-accept.proxy-for-agent`、`proposal-reject.persons`、`open.reader-changed` | KBP-6、7、31、35 |
 | `needs_person` | `proposal-accept.needs-person`、`proposal-accept.proxy-loosen`、`proposal-reject.proxy-hidden`、`visibility.loosen-agent`、`review.agent`、`review.by-proxy`、`redact.agent`、`backup-restore.agent`、`backup-create.to-by-agent`、`export.agent` | KBP-2、7、31、34、37 |
 | `blocked` | `capture.secret`、`proposal-accept.examples`、`proposal-accept.examples-hidden`、`visibility.loosen-knowledge`、`backup-restore.cannot-reapply`、`init.other-place`、`redact.count-needed` | KBP-7、14、21、30、34 |
