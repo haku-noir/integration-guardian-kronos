@@ -5,6 +5,7 @@ pub mod adoption;
 pub mod calls;
 pub mod copies;
 pub mod crowd;
+pub mod http;
 pub mod init;
 pub mod marks;
 pub mod order;
