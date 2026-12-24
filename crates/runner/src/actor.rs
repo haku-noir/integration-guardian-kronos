@@ -28,6 +28,7 @@ pub struct Ask<'t> {
     args: Vec<String>,
     env: BTreeMap<String, OsString>,
     input: Option<Value>,
+    stdin: Option<String>,
 }
 
 impl<'t> Ask<'t> {
@@ -46,6 +47,7 @@ impl<'t> Ask<'t> {
             args: args.map(|word| (*word).to_owned()).collect(),
             env,
             input: None,
+            stdin: None,
         }
     }
 
@@ -57,6 +59,12 @@ impl<'t> Ask<'t> {
 
     pub fn input(mut self, input: Value) -> Ask<'t> {
         self.input = Some(input);
+        self
+    }
+
+    /// 標準入力に渡す、短い文字列。
+    pub fn stdin(mut self, text: &str) -> Ask<'t> {
+        self.stdin = Some(text.to_owned());
         self
     }
 
@@ -74,6 +82,7 @@ impl<'t> Ask<'t> {
             args: self.args,
             env: self.env,
             input: self.input,
+            stdin: self.stdin,
         })
     }
 

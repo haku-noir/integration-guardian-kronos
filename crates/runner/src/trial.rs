@@ -37,6 +37,8 @@ pub struct Request<'r> {
     pub env: BTreeMap<String, OsString>,
     /// `--input` で渡すもの。
     pub input: Option<Value>,
+    /// 標準入力に渡す短い文字列（`--match -` の、消す文字列）。引数とファイルには書かない。
+    pub stdin: Option<String>,
 }
 
 struct Active {
@@ -206,6 +208,7 @@ impl<'t> Trial<'t> {
             mut args,
             env: added,
             input,
+            stdin,
         } = request;
         let mut state = self.state.borrow_mut();
         let banned = |c: char| c.is_control() || "<>:\"/\\|?*".contains(c);
@@ -241,6 +244,7 @@ impl<'t> Trial<'t> {
             &args,
             &env,
             &self.place.work(),
+            stdin.as_deref(),
         )?;
         let end = Instant::now() + self.settings.limits.call();
         let call = loop {
