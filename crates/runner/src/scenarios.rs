@@ -6,6 +6,7 @@ use crate::actor::{Agent, Ask, Entries, Person, named};
 use crate::init::one_after_another;
 use crate::outage;
 use crate::plan::Unguarded;
+use crate::restore;
 use crate::scenario::Scenario;
 use crate::sends::Sent;
 use crate::trial::{Step, Trial};
@@ -28,6 +29,7 @@ pub fn all() -> Vec<Scenario> {
         one_after_another("S10-init-wmh-first", ["wmh", "kbp"]),
         one_after_another("S10-init-kbp-first", ["kbp", "wmh"]),
     ]);
+    all.extend(restore::all());
     all
 }
 
@@ -38,7 +40,7 @@ pub(crate) fn made(reply: &Value) -> Value {
 
 /// 用意のできた場所。
 pub struct Stage<'t> {
-    t: &'t Trial<'t>,
+    pub(crate) t: &'t Trial<'t>,
     /// 管理者と、エージェント。
     pub person: Person<'t>,
     pub agent: Agent<'t>,

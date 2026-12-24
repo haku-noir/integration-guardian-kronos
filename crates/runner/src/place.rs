@@ -269,6 +269,17 @@ impl Place {
         fs::read(path).map_err(failed)
     }
 
+    /// WMHのDB本体を、読めない中身に替える。触れるのは、この場所の中の、決まった1つだけ。
+    pub fn break_wmh(&self) -> Result<(), String> {
+        let path = self.dir.join("data/cosmos/main/underworld/wmh.sqlite3");
+        // リンクと、場所の外を指すものは、ここで断る。
+        let text = self.read_file(&path)?;
+        if !text.starts_with(b"SQLite format 3\0") {
+            return Err(format!("SQLiteのDBでない: {}", path.display()));
+        }
+        fs::write(&path, vec![0xFF; text.len()]).map_err(|e| format!("DBを壊せない: {e}"))
+    }
+
     /// リンクをたどった先が、場所の中か。
     fn inside(&self, name: &str, path: &Path) -> Result<(), String> {
         if under(&self.work().join(path), &self.dir)? {

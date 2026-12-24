@@ -132,6 +132,31 @@ fn a_data_root_outside_the_place_stops_the_call() {
     }
 }
 
+/// 壊すのは、場所の中の、WMHのDBだけ。DBでないものと、外へのリンクの先には、書かない。
+#[test]
+fn only_the_database_of_the_place_is_broken() {
+    let stage = Stage::new("break");
+    let place = Place::create(&stage.settings(), "one", &["kbp"], &[]).unwrap();
+    assert!(place.break_wmh().is_err());
+    let folder = place.dir.join("data/cosmos/main/underworld");
+    fs::create_dir_all(&folder).unwrap();
+    let (file, good) = (folder.join("wmh.sqlite3"), "SQLite format 3\0中身");
+    fs::write(&file, "ほかのもの").unwrap();
+    assert!(place.break_wmh().is_err());
+    assert_eq!(read(file.clone()), "ほかのもの");
+    fs::write(&file, good).unwrap();
+    place.break_wmh().unwrap();
+    assert_eq!(fs::read(&file).unwrap(), vec![0xFF; good.len()]);
+
+    fs::remove_dir_all(&folder).unwrap();
+    let outside = stage.0.join("wmh.sqlite3");
+    fs::write(&outside, good).unwrap();
+    if link(&stage.0, &folder) {
+        assert!(place.break_wmh().is_err());
+        assert_eq!(read(outside), good);
+    }
+}
+
 #[cfg(windows)]
 fn link(to: &Path, at: &Path) -> bool {
     // ジャンクションは、特別な権限がなくても作れる。

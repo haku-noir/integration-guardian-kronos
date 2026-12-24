@@ -10,6 +10,7 @@ pub mod place;
 pub mod plan;
 pub mod process;
 pub mod report;
+pub mod restore;
 pub mod same;
 pub mod scenario;
 pub mod scenarios;

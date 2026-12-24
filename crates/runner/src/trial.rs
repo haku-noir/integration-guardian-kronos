@@ -130,6 +130,19 @@ impl<'t> Trial<'t> {
         Ok(json!(found))
     }
 
+    /// WMHのDBを読めなくする。製品のプロセスが残っていれば、書かずに誤りにする。
+    pub fn break_wmh(&self) -> Step<()> {
+        let until = Instant::now() + self.settings.limits.stop();
+        for one in &self.state.borrow().active {
+            let left = one.process.left(until)?;
+            if !left.is_empty() {
+                let (label, left) = (&one.label, left.join("、"));
+                return Err(format!("DBを壊す前に、「{label}」が残っている: {left}"));
+            }
+        }
+        self.place.break_wmh()
+    }
+
     /// 確かめたことを残す。`call` は、もとにした呼び出し。
     pub fn check(
         &self,

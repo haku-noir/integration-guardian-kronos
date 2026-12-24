@@ -226,6 +226,13 @@ impl Left {
             {
                 row[key] = decoded_at(key, &end[key]);
             }
+            // 控えのファイルの名前には、作った時刻の分と、同じ分の中の番号が入る。
+            for at in ["/data/backup/place", "/data/previous_place"] {
+                let place = row["stdout"].pointer_mut(at);
+                if let Some(place) = place.filter(|place| place.is_string()) {
+                    *place = json!("<控えの場所>");
+                }
+            }
             if did.labels.contains_key(&call) {
                 calls.push(row);
                 continue;
@@ -474,6 +481,20 @@ mod tests {
             reason: "定期の問い合わせ",
         });
         assert_eq!(trace(&plan)["others"], json!([]));
+    }
+
+    /// 控えの場所は、返事の決まった項目だけをそろえる。文の中に出たものは、そのまま比べる。
+    #[test]
+    fn only_the_places_of_backups_are_leveled() {
+        let trace = |stdout: Value| {
+            let (mut left, did) = left();
+            left.rows[3]["stdout"] = json!(stdout.to_string());
+            left.trace(&plan(), &did, &mut Leveler::new(""))
+        };
+        let reply = |at: &str| json!({"data": {"backup": {"place": at}, "previous_place": at}});
+        assert_eq!(trace(reply("b-1")), trace(reply("b-2")));
+        let text = |at: &str| json!({"data": {"place": at}, "warnings": [at]});
+        assert_ne!(trace(text("b-1")), trace(text("b-2")));
     }
 
     /// 守りを外す前に、製品が自分から行った呼び出しも、比べるものに入る。
