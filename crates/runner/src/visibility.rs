@@ -151,7 +151,7 @@ fn tightened(id: &'static str, product: &'static str) -> Scenario {
 }
 
 /// 送れないプロバイダ。ほかの書き方なら、そのまま返す。
-fn denies(ai: &Value) -> String {
+pub(crate) fn denies(ai: &Value) -> String {
     match ai["except"].as_object() {
         Some(except) if ai["all"] == "allow" && except.is_empty() => "-".into(),
         Some(except) if ai["all"] == "allow" && except.values().all(|word| word == "deny") => {

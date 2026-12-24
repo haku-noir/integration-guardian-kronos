@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 use crate::actor::{Agent, Ask, Entries, Person, named};
 use crate::acz;
 use crate::copies;
+use crate::hidden;
 use crate::init::one_after_another;
 use crate::outage;
 use crate::person_only;
@@ -60,6 +61,7 @@ pub fn all() -> Vec<Scenario> {
     all.extend(person_only::all());
     all.extend(restore::all());
     all.extend(visibility::all());
+    all.extend(hidden::all());
     all.extend(copies::all());
     all.extend(redact::all());
     all.extend(round::all());

@@ -9,6 +9,7 @@ pub mod copies;
 pub mod crowd;
 pub mod desk;
 pub mod fake;
+pub mod hidden;
 pub mod http;
 pub mod init;
 pub mod marks;
