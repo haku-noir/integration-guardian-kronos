@@ -589,6 +589,11 @@ example("backup-restore.database-broken", "今のDBが読めない。番号は�
     "backup": BK, "position": ulid("generation3", NOW) + ":125", "numbers": "skipped", "reapplied": {"visibility": 4, "redacted": 1},
     "previous_place": "backups/broken-20300401-1040"}, given={"backup": BK["id"]}, actor="U", env=H,
     warnings=[{"code": "restore_may_miss", "message": "今のDBが読めないまま戻した。控えの場所の記録に書けなかったことがあれば、当て直せていない"}])
+example("redact.count-needed", "短い文字列を、件数を確かめずに消そうとした。何も消さない", ["--match", "-", "--reason", "暗証の番号を書いていた"], actor="U", env=H,
+        error=err("blocked", "短い文字列なので、消す前に件数を確かめる。今は5件に当たる。--dry-run で見て、--count で渡す", rule="WMH-27", nxt=["redact --dry-run"]))
+example("redact.count-given", "一覧で見た件数を渡して、短い文字列を消す", ["--match", "-", "--count", "5", "--reason", "暗証の番号を書いていた"], {
+    "found": [{"ref": r("R4"), "field": "body", "count": 1}, {"ref": r("N1", 1), "field": "body", "count": 2}, {"ref": r("N1", 2), "field": "body", "count": 2}],
+    "erased": True, "pending": False, "backups_erased": 12, "outside": []}, actor="U", env=H)
 example("export.ok", "すべての版と公開範囲の値を、1行に1件のJSONで書き出す。人が行う", [], {
     "place": "外付けの保存場所/wmh-20300401.jsonl", "at": at(NOW), "schema": 1, "objects": 68, "bytes": 91824, "sha256": "ab" * 32},
         given={"to": "外付けの保存場所/wmh-20300401.jsonl"}, actor="U", env=H)
@@ -669,7 +674,7 @@ example("task-edit.cycle", "親子の循環になる", [r("T1")], given={"parent
 example("goal-achieve.unmet", "満たしていない条件がある", [r("G1"), "--expect", "5"], given={}, actor="U", env=H,
         error=err("blocked", "確かめていない条件が2つある", rule="WMH-6", missing=[
             (ulid("c1", 1), "この条件を確かめていない"), (ulid("c2", 1), "この条件を確かめていない")], nxt=["goal assess"]))
-example("doc-add.secret", "秘密らしい文字列がある。場所だけを知らせる", [], given={"title": "つなぎ方", "body": "（APIキーを含む本文）"}, actor="L", env=CLAUDE,
+example("doc-add.secret", "秘密らしい文字列がある。場所だけを知らせる", [], given={"title": "つなぎ方", "body": "つなぎ方のメモ\nsk-EXAMPLEexample0123456789"}, actor="L", env=CLAUDE,
         error=err("blocked", "body の2行目に、APIキーの形をした文字列がある。消すか、秘密ではないと確かめてください", rule="WMH-28", nxt=["doc add --secret-checked"]))
 example("task-accept.conflict", "読んだ後に変わった", [r("T2"), "--expect", "16"], given={"report": r("R2")}, actor="L", env=CLAUDE,
         error=err("conflict", "読んだ後に変わった。今の更新番号は17", rule="WMH-11", nxt=["show"], refs=[r("T2", 2)]))

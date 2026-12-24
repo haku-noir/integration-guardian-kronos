@@ -597,6 +597,8 @@ ex("redact.look", "redact", "消す前に、同じ文字列のある所を一覧
    "backups_erased": 0, "outside": outside}, who="U", reader="human")
 ex("redact.ok", "redact", "本文、写し、索引、KBPの控えから消す。ほかの場所のものと、その文章が書かれた会話は、一覧で知らせる", ["--match", "-", "--reason", "鍵を貼り付けていた"], {"found": spots, "erased": True, "pending": False,
    "backups_erased": 7, "outside": outside}, who="U", reader="human", warnings=[("revoke_secret", "AIに送った分は消えない。鍵そのものを無効にしてください")])
+ex("redact.count-needed", "redact", "短い文字列を、件数を確かめずに消そうとした。何も消さない", ["--match", "-", "--reason", "暗証の番号を書いていた"], error=err("blocked",
+   "短い文字列なので、消す前に件数を確かめる。今は2件に当たる。--dry-run で見て、--count で渡す", rule="KBP-21", next=["redact --dry-run"]), who="U", reader="human")
 ex("redact.agent", "redact", "エージェントが消そうとした", ["--match", "-", "--reason", "鍵らしい文字列"], error=err("needs_person", "本文を消せるのは、人が本人として行うときだけ", rule="KBP-2"), who="K", session=START)
 ex("source-check.ok", "source check", "公開するファイルに、台帳の資料と同じものがないかを調べる（最小版の後）", [], {"checked": 2, "matches": [{"name": "docs/dates.pdf", "sha256": "a" * 64,
    "source": sref("S1"), "title": S["S1"]["title"], "class": "paper"}]}, who="K", given={"files": [{"name": "docs/dates.pdf", "sha256": "a" * 64, "bytes": 120000},
