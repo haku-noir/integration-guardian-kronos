@@ -576,6 +576,10 @@ ex("proposal-return.no-reason", "proposal return", "理由がない", [pref("P1"
    "message": "作成者が直せるように、理由が要る"}]), who="L", session=START, given={})
 ex("proposal-reject.ok", "proposal reject", "利用者が、伏せたままにすると決める", [pref("P4"), "--expect", "1"] + as_screen, {"items": [changed(pref("P4"), "rejected", 1, 2)]}, who="U", reader="human",
    given={"reason": "位置の扱いは、外に出さない資料に基づくため"})
+# 影響が「大」の K3 を、codex に送れなくした後にできた変更案。claude の担当は読める
+restore = "kbp:proposal/" + ulid("restore-K3", NOW) + "@1"
+ex("proposal-reject.proxy-hidden", "proposal reject", "K3を codex に送れなくした後、元に戻すかを尋ねる変更案を、エージェントが、利用者が却下したことにして残そうとした。差し戻しも同じ", [restore, "--expect", "1"] + said,
+   error=err("needs_person", "伏せられた、影響が「大」の知識を元に戻すかは、利用者が画面かコマンドで決める", rule="KBP-7", refs=[kref("K3")], next=["inbox"]), who="L", session=START, given={"reason": "伏せたままでよいと聞いた"})
 ex("proposal-reject.persons", "proposal reject", "人が書いた変更案を、エージェントが却下しようとした", [pref("P5"), "--expect", "1"], error=err("not_permitted",
    "人が書いた変更案は却下できない。差し戻しはできる", rule="KBP-7", refs=[pref("P5")], next=["proposal return"]), who="L", session=START, given={"reason": "似た知識がある"})
 
