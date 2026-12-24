@@ -2,6 +2,7 @@
 
 pub mod actor;
 pub mod acz;
+pub mod acz_products;
 pub mod adoption;
 pub mod calls;
 pub mod copies;

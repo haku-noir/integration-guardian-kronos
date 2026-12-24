@@ -5,13 +5,14 @@
 use serde_json::{Value, json};
 
 use crate::actor::list;
+use crate::acz_products::touched;
 use crate::desk::{Desk, Talk, fine};
 use crate::plan::Unguarded;
 use crate::scenario::Scenario;
 use crate::trial::{Call, Step};
 
 pub fn all() -> Vec<Scenario> {
-    vec![input_resent(), server_killed()]
+    vec![input_resent(), server_killed(), touched()]
 }
 
 const TEXT: &str = "架空の一覧を作る";
