@@ -87,8 +87,7 @@ fn copied(t: &Trial, product: &'static str) -> Step<()> {
         let ask = person.ask(product, &format!("写す{number}"), &["backup", "create"]);
         let place =
             text(&stage.change(ask.input(json!({ "to": to })))?["data"]["backup"]["place"])?;
-        // 時刻の入った名前。戻すときに、入力に出る。
-        t.learn(place.rsplit(['/', '\\']).next().unwrap_or(&place));
+        t.learn(copy_name(&place));
         Ok::<String, String>(place)
     };
 
@@ -169,4 +168,30 @@ fn revised(call: &Call) -> Step<(String, u64)> {
     let number = number.filter(|n| entry.ends_with(&format!("@{n}")));
     let number = number.ok_or_else(|| format!("新しい版を読めない: {item}"))?;
     Ok((entry, number))
+}
+
+/// 写しの場所のうち、毎回変わる所。戻すときに、入力に出る。
+///
+/// 名前には時刻の分までしか入らないので、2つの写しは、同じ分に作れば同じ名前、分をまたげば違う名前に
+/// なる。どちらでも別の値と分かるように、写す先の番号から後を取る。
+fn copy_name(place: &str) -> &str {
+    let name = place.rfind(['/', '\\']).unwrap_or(0);
+    let folder = place[..name].rfind(['/', '\\']).map_or(0, |at| at + 1);
+    &place[folder..]
+}
+
+/// 分をまたいで写しても、同じ分に写したときと、同じ結果になる。
+#[test]
+fn copies_made_across_a_minute_level_the_same() {
+    let leveled = |minutes: [u32; 2]| {
+        let places =
+            [1, 2].map(|n| format!(r"C:\t\copies\{n}\kbp-20300401-10{}.db", minutes[n - 1]));
+        let mut leveler = crate::same::Leveler::new(r"C:\t");
+        places.iter().for_each(|at| leveler.learn(copy_name(at)));
+        // 2つ目を使った後に、IDが出る。
+        let row = json!([places[1], places[0], "01QAP8QZ005JY9NP39HYAA8SAG"]);
+        leveler.find(&row);
+        leveler.value(&row)
+    };
+    assert_eq!(leveled([30, 30]), leveled([30, 31]));
 }
