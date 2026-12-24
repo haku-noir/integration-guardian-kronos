@@ -16,6 +16,7 @@ use crate::scenario::Scenario;
 use crate::sends::Sent;
 use crate::trial::{Step, Trial};
 use crate::versions;
+use crate::visibility;
 
 pub fn all() -> Vec<Scenario> {
     use Sent::{
@@ -58,6 +59,7 @@ pub fn all() -> Vec<Scenario> {
     all.push(versions::init());
     all.extend(person_only::all());
     all.extend(restore::all());
+    all.extend(visibility::all());
     all.extend(copies::all());
     all.extend(redact::all());
     all.extend(round::all());

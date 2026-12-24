@@ -33,6 +33,7 @@ pub mod trial;
 pub mod ulid;
 pub mod verdict;
 pub mod versions;
+pub mod visibility;
 pub mod wmh;
 
 /// 3製品。
