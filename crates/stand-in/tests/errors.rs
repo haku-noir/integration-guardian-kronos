@@ -110,7 +110,7 @@ fn bad_settings_are_found_when_loading() {
             "wmh.steps の1番目",
         ),
         (
-            format!("{GOOD}[[acz.always]]\nop = \"resolve\"\nfail = \"blocked\"\n"),
+            format!("{GOOD}[[acz.always]]\nop = \"resolve\"\nfail = \"conflict\"\n"),
             "acz.always の1番目",
         ),
     ];
