@@ -190,7 +190,7 @@
 | `task cancel <task>` | `reason` | `keep`（残すTask） `end_runs`（動いている実行を不明にする） |
 | `task reopen <task>` | `reason` | `detach`（親から外す） |
 | `run start <task>` | — | — |
-| `run report <run か task>` | `result` `summary` `body` | `checked` `unchecked` `artifacts` `corrects` `executor` 公開範囲 |
+| `run report <run か task[@版]>` | `result` `summary` `body` | `checked` `unchecked` `artifacts` `corrects` `executor` 公開範囲 |
 | `run settle <run>` | `to` `reason` | — |
 | `artifact add` | `title` `kind` | `summary` `place` `digest` `made_from` `availability` 公開範囲 |
 | `artifact version <artifact>` | `place` | `digest` `made_from` `availability` |
@@ -207,6 +207,10 @@
 | `backup restore` | `backup`（控えの番号）か `place` | `accept_loss` |
 | `export` | `to`（書き出すファイル） | — |
 
+- `run report` に作業を渡すときは、版（`<作業>@<版>`）を付けて、どの版の報告かを示せる。
+  - 動いている実行がなく、版を省いたとき、その `in_progress` に入った時点（引き受け、`task add` の `start`、差し戻し）から作業の版が変わっていれば、`conflict` で断る。変わっていなければ、今の版の報告になる。担当が読んでいない版の報告として残さないため。
+  - 過去の版を付けたときは、その版の報告として記録し、`older_version` を付ける。ない版は `not_found`。
+  - 動いている実行があるときは、その実行の版の報告になる。付けた版が、実行の版と違えば `conflict`。
 - `run report` の `artifacts` で、前からある成果物（`artifact`）に新しい版を足すときは、`kind` を渡せない。種類は変えられないため、渡せば `invalid_input` で断る。
 - `init` に、操作する人の指定は要らない。
 - `grant take-over` は、管理者が権利を引き取る、WMHだけの操作。
