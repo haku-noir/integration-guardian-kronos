@@ -3,11 +3,12 @@
 //! 消えたことは、返事（`Trial::saying`）と、製品が書いたファイルの中身（`Trial::holding`）の両方で見る。
 //!
 //! - **当て直しだけを外すことは、できない。** 代わりに、戻す写しに秘密が残っていたことを見る。
-//! - **中の控えから戻した後の `redacted` は、見ていない。** 出るかどうかが、まだ決まっていない。
+//! - **中の控えから戻した後の `redacted` は、見ていない。** 約束は、変化に残すと決めているが、WMHがまだ残さない。
+//! - **何も当たらなかった消去の送り直しは、見ていない。** 約束は、操作IDを覚えると決めているが、WMHがまだ覚えない。
 
 use serde_json::{Value, json};
 
-use crate::actor::list;
+use crate::actor::{list, named};
 use crate::plan::Unguarded;
 use crate::restore::{numbers, shows, stopped, text, told};
 use crate::scenario::Scenario;
@@ -40,7 +41,7 @@ const CHECKS: [&str; 14] = [
 ];
 
 pub fn all() -> Vec<Scenario> {
-    vec![restored(), counted()]
+    vec![restored(), counted(), resent()]
 }
 
 /// 控えの後に消した本文は、戻しても出てこない。
@@ -120,17 +121,20 @@ fn restored() -> Scenario {
             true,
         );
         t.check(CHECKS[10], &restored, numbers(&restored), carried);
-        // 世代は新しくなり、番号は控えの続きになる。だから、控えの位置から後が、当て直したもの。
-        let data = restored.reply()?["data"].clone();
-        let [new, old] = [&data["position"], &data["backup"]["position"]].map(text);
-        let (new, old) = (new?, old?);
-        let parts = new.split_once(':').zip(old.split_once(':'));
-        let ((generation, _), (_, number)) = parts.ok_or("位置を読めない")?;
-        let after = format!("{generation}:{number}");
-        let changes = redacted(&stage, "戻した後の変化", &after)?;
+        let changes = redacted(&stage, "写しから戻した後の変化", &continued(&restored)?)?;
         t.check(CHECKS[11], &changes.0, changes.1, both);
         look("写しから戻した後", &restored, 12)
     })
+}
+
+/// 戻した所の位置。世代は新しくなり、番号は控えの続きになるので、ここから後が、戻すときに足した変化。
+fn continued(restored: &Call) -> Step<String> {
+    let data = restored.reply()?["data"].clone();
+    let [new, old] = [&data["position"], &data["backup"]["position"]].map(text);
+    let (new, old) = (new?, old?);
+    let parts = new.split_once(':').zip(old.split_once(':'));
+    let ((generation, _), (_, number)) = parts.ok_or("位置を読めない")?;
+    Ok(format!("{generation}:{number}"))
 }
 
 /// 件数を確かめないと消せない、短い文字列。
@@ -201,11 +205,90 @@ fn counted() -> Scenario {
     })
 }
 
+const RESENT: [&str; 6] = [
+    "消した後に、秘密が出る所",
+    "書く前の送り直しが、最初と同じ結果",
+    "書いた後の送り直しの答え",
+    "断りに、秘密が出る",
+    "後から書いた文が残る",
+    // Aは1回目に消したもの、Bは後から書いたもの。
+    "消したと知らせた対象",
+];
+
+/// 消した文字列は残らないので、送り直しが同じ内容かは、まだ見つかるかで決まる。
+fn resent() -> Scenario {
+    let title = "消した返事が届かず、送り直す。同じ文字列を新しく書いてから、もう一度送り直す";
+    let sends = ["1回目", "書く前の送り直し", "書いた後の送り直し"];
+    let unguarded = Unguarded::new("送り直しの操作IDを新しくする")
+        .fault(&sends[1..], fresh_op(2))
+        .falls(RESENT[1], false)
+        .falls(RESENT[2], json!(["ok", 0]))
+        .falls(RESENT[4], false)
+        .falls(RESENT[5], json!(["A", "B"]));
+    let draft = Scenario::draft("S7-redact", &["IGK-3"], title).uses(&["wmh"]);
+    let draft = draft.fault(&sends[..1], lose_reply());
+    draft.checks(&RESENT).unguarded(unguarded).steps(move |t| {
+        let stage = Stage::new(t, false)?;
+        let person = &stage.person;
+        let before = person.position("書く前の位置")?;
+        let op = t.id();
+        let send = |label| erase_as(&stage, label, &op, &[], SECRET);
+
+        let old = stage.task_for("作業を作る", SECRET)?;
+        let first = send(sends[0])?;
+        let shown = person.ask("wmh", "消した後の作業", &["show", &old]);
+        shown.run()?.whole()?;
+        t.check(RESENT[0], &first, t.saying(&first, SECRET)?, json!([]));
+        let again = send(sends[1])?;
+        // `warnings` は、最初と違ってよい。
+        let result = |reply: Value| [reply["ok"].clone(), reply["data"].clone()];
+        let same = result(again.reply()?) == result(first.real_reply()?);
+        t.check(RESENT[1], &again, same, true);
+
+        let new = stage.task_for("新しく作る", SECRET)?;
+        let last = send(sends[2])?;
+        refused(&stage, &last, &new)?;
+        let (changes, refs) = erasures(&stage, "消した変化", &before)?;
+        let found = named(&refs, &[("A", &json!(old)), ("B", &json!(new))]);
+        t.check(RESENT[5], &changes, found, json!(["A"]));
+        Ok(())
+    })
+}
+
+/// 送り直しが断られ、後から書いた `new` が残っているか。
+fn refused(stage: &Stage, last: &Call, new: &str) -> Step<()> {
+    let t = stage.t;
+    let answer = json!([told(last), last.exit()]);
+    t.check(RESENT[2], last, answer, json!(["op_mismatch", 1]));
+    t.check(RESENT[3], last, t.saying(last, SECRET)?, json!([]));
+    let shown = stage
+        .person
+        .ask("wmh", "新しい作業", &["show", new])
+        .run()?;
+    t.check(RESENT[4], last, shows(&shown, SECRET)?, true);
+    Ok(())
+}
+
+fn lose_reply() -> Value {
+    json!({"name": "返事を捨てる", "product": "wmh", "op": "redact", "do": "drop_reply"})
+}
+
+/// 2回目から `times` 回の消去の、操作IDを新しくする。
+fn fresh_op(times: u64) -> Value {
+    json!({"name": "操作IDを作り直す", "product": "wmh", "op": "redact", "nth": 2, "times": times,
+           "do": "rewrite_call", "args": {"set": {"--op": "new"}}})
+}
+
 /// 本人が、`words` を消す。
 fn erase(stage: &Stage, label: &str, extra: &[&str], words: &str) -> Step<Call> {
+    erase_as(stage, label, &stage.t.id(), extra, words)
+}
+
+/// 送り直すときは、`op` に同じものを渡す。
+fn erase_as(stage: &Stage, label: &str, op: &str, extra: &[&str], words: &str) -> Step<Call> {
     let own = ["redact", "--match", "-", "--reason", "架空の訳"];
     let ask = stage.person.ask("wmh", label, &[&own, extra].concat());
-    ask.op(&stage.t.id()).stdin(words).run()
+    ask.op(op).stdin(words).run()
 }
 
 /// 参照の種類と版。
@@ -215,12 +298,19 @@ fn what(entry: &Value) -> String {
     format!("{}{version}", kind(entry))
 }
 
-/// `since` の後に消したと知らせた対象。同じ対象が何度出るかは、約束にない。
-fn redacted(stage: &Stage, label: &str, since: &str) -> Step<(Call, Value)> {
+/// `since` の後に消したと知らせた対象の参照。同じ対象が何度出るかは、約束にない。
+fn erasures(stage: &Stage, label: &str, since: &str) -> Step<(Call, Vec<String>)> {
     let words = ["changes", "--type", "redacted", "--after", since];
     let call = stage.person.ask("wmh", label, &words).run()?;
     let items = call.whole()?["data"]["items"].clone();
-    let mut found: Vec<String> = list(&items).map(|item| what(&item["ref"])).collect();
+    let refs: Step<Vec<String>> = list(&items).map(|item| text(&item["ref"])).collect();
+    Ok((call, refs?))
+}
+
+/// [`erasures`] を、種類と版に替えて、重なりを除いたもの。
+fn redacted(stage: &Stage, label: &str, since: &str) -> Step<(Call, Value)> {
+    let (call, refs) = erasures(stage, label, since)?;
+    let mut found: Vec<String> = refs.iter().map(|entry| what(&json!(entry))).collect();
     found.sort();
     found.dedup();
     Ok((call, json!(found)))
