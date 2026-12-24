@@ -98,8 +98,11 @@ impl<'t> Trial<'t> {
     }
 
     /// 飛ばした番号のように、毎回変わる番号。返事で受け取った値だけを渡す。
+    ///
+    /// 小さい番号は覚えない。文の中の同じ数字まで、そろえてしまうため。飛ばした番号は、2026年からの
+    /// 経過秒の10倍なので、これより必ず大きい（約束の5章）。
     pub fn learn_number(&self, value: &Value) {
-        if value.is_u64() {
+        if value.as_u64().is_some_and(|number| number >= 1_000_000) {
             self.learn(&value.to_string());
         }
     }
