@@ -23,6 +23,7 @@ pub mod suite;
 pub mod trial;
 pub mod ulid;
 pub mod verdict;
+pub mod versions;
 pub mod wmh;
 
 /// 3製品。

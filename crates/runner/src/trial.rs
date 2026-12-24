@@ -91,7 +91,7 @@ impl<'t> Trial<'t> {
         self.state.borrow_mut().moving.push(value.to_owned());
     }
 
-    /// `stale_source` の文にある、確かめた時刻だけを、毎回変わってよい値にする。
+    /// `stale_source` と `product_mismatch` の文にある、確かめた時刻だけを、毎回変わってよい値にする。
     pub fn learn_stale(&self, reply: &Value) {
         let found = list(&reply["warnings"]).filter_map(checked_at);
         found.for_each(|at| self.learn(at));

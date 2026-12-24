@@ -19,13 +19,15 @@ static TIME: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$").expect("決まった正規表現")
 });
 
-/// `stale_source` の文にある、確かめた時刻。ちょうど1つでなければ、どれか分からないので `None`。
+/// `stale_source` と `product_mismatch` の文にある、確かめた時刻。ちょうど1つでなければ、どれか
+/// 分からないので `None`。
 pub fn checked_at(warning: &Value) -> Option<&str> {
     static AT: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z").expect("決まった正規表現")
     });
+    let code = warning["code"].as_str()?;
     let text = warning["message"].as_str();
-    let text = text.filter(|_| warning["code"] == "stale_source")?;
+    let text = text.filter(|_| ["stale_source", "product_mismatch"].contains(&code))?;
     let mut found = AT.find_iter(text);
     let at = found.next()?.as_str();
     found.next().is_none().then_some(at)
@@ -181,10 +183,11 @@ mod tests {
 
     /// ほかの知らせの時刻や、2つある時刻は、そろえない。
     #[test]
-    fn only_the_time_of_a_stale_source_is_picked() {
+    fn only_the_time_the_actor_was_checked_is_picked() {
         let at = "2030-04-01T10:20:00.000Z";
         let pick = |code, text| checked_at(&json!({"code": code, "message": text})).is_some();
         assert!(pick("stale_source", format!("{at} に確かめた")));
+        assert!(pick("product_mismatch", format!("{at} に確かめた")));
         assert!(!pick("other", format!("{at} に確かめた")));
         assert!(!pick("stale_source", format!("{at} と {at}")));
     }
