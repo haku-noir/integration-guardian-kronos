@@ -71,6 +71,13 @@ fn a_place_holds_its_own_products_relays_and_remote() {
     let relay: Value = serde_json::from_str(&read(at("relay/relay.json"))).unwrap();
     let names: Vec<&String> = relay["real"].as_object().unwrap().keys().collect();
     assert_eq!(names, ["acz", "kbp"]);
+    // 場所の中のものに書くと、元も変わり得る。変わったことを、見落とさない。
+    settings.unchanged().unwrap();
+    fs::write(at("real/acz/web/index.js"), "changed").unwrap();
+    assert_eq!(read(stage.0.join("acz/web/index.js")), "changed");
+    assert!(settings.unchanged().unwrap_err().contains("acz"));
+    fs::write(at("real/acz/web/index.js"), "web").unwrap();
+    settings.unchanged().unwrap();
     let faults: Value = serde_json::from_str(&read(at("relay/faults.json"))).unwrap();
     assert_eq!(faults, json!({"faults": [{"name": "a"}]}));
     assert!(at("remote.git/HEAD").is_file());

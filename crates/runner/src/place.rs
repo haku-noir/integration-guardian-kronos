@@ -106,9 +106,7 @@ impl Place {
                         .iter()
                         .filter(|name| Path::new(name) != of_exe)
                     {
-                        let to = folder.join(name);
-                        fs::create_dir_all(to.parent().unwrap_or(&folder)).map_err(failed)?;
-                        fs::copy(source.join(name), to).map_err(failed)?;
+                        link(&source.join(name), &folder.join(name)).map_err(failed)?;
                     }
                     folder.join(of_exe)
                 }
@@ -367,7 +365,9 @@ fn executable(product: &str) -> String {
     format!("{product}{}", env::consts::EXE_SUFFIX)
 }
 
-/// 写しを書き込むと、並行する起動が「使用中」で失敗することがあるため、まず結ぶ。
+/// 写しを書き込むと、並行する起動が「使用中」で失敗することがあるため、まず結ぶ。別のドライブなど、
+/// 結べない所では写す。結んだものに書くと元も変わるので、流した後に、元の照合値を見る
+/// （[`Settings::unchanged`]）。
 fn link(from: &Path, to: &Path) -> io::Result<()> {
     fs::create_dir_all(to.parent().unwrap_or(to))?;
     fs::hard_link(from, to).or_else(|_| fs::copy(from, to).map(drop))

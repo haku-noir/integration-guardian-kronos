@@ -8,7 +8,8 @@ use std::ffi::OsString;
 use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Stdio};
-use std::thread;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 /// 中継役を起動できなかったときの、起動役の終了コード。
@@ -21,6 +22,26 @@ const PAUSE: Duration = Duration::from_millis(5);
 pub struct Process {
     child: Child,
     job: job::Job,
+    /// 標準出力と標準エラー。捨てるときは空。
+    heard: Vec<Listener>,
+}
+
+/// 出力を、終わりまで受け取るもの。
+struct Listener(Arc<Mutex<Vec<u8>>>, JoinHandle<()>);
+
+impl Listener {
+    fn new(mut from: impl Read + Send + 'static) -> Listener {
+        let text = Arc::new(Mutex::new(Vec::new()));
+        let to = Arc::clone(&text);
+        let reading = thread::spawn(move || {
+            let mut part = [0; 4096];
+            while let Ok(size @ 1..) = from.read(&mut part) {
+                let mut to = to.lock().unwrap_or_else(PoisonError::into_inner);
+                to.extend_from_slice(&part[..size]);
+            }
+        });
+        Listener(text, reading)
+    }
 }
 
 impl Process {
@@ -33,20 +54,49 @@ impl Process {
         folder: &Path,
         stdin: Option<&str>,
     ) -> Result<Process, String> {
+        let command = Process::command(launcher, exe, args, env, folder);
+        Process::spawn(command, stdin)
+    }
+
+    /// 出力を、ファイルに書かずに受け取る（[`Process::heard`]）。鍵に替えられるリンクが出ることがある。
+    pub fn listen(
+        launcher: &Path,
+        exe: &Path,
+        args: &[String],
+        env: &BTreeMap<String, OsString>,
+        folder: &Path,
+    ) -> Result<Process, String> {
+        let mut command = Process::command(launcher, exe, args, env, folder);
+        command.stdout(Stdio::piped()).stderr(Stdio::piped());
+        Process::spawn(command, None)
+    }
+
+    fn command(
+        launcher: &Path,
+        exe: &Path,
+        args: &[String],
+        env: &BTreeMap<String, OsString>,
+        folder: &Path,
+    ) -> Command {
+        let mut command = Command::new(launcher);
+        command.arg("launch").arg(exe).args(args);
+        command.env_clear().envs(env).current_dir(folder);
+        command.stdout(Stdio::null()).stderr(Stdio::null());
+        command
+    }
+
+    fn spawn(mut command: Command, stdin: Option<&str>) -> Result<Process, String> {
         let job = job::Job::new()?;
-        let child = Command::new(launcher)
-            .arg("launch")
-            .arg(exe)
-            .args(args)
-            .env_clear()
-            .envs(env)
-            .current_dir(folder)
+        let mut child = command
             .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
             .spawn()
             .map_err(|e| format!("起動役を起動できない: {e}"))?;
-        let mut process = Process { child, job };
+        let out = child.stdout.take().map(Listener::new);
+        let heard = out
+            .into_iter()
+            .chain(child.stderr.take().map(Listener::new));
+        let heard = heard.collect();
+        let mut process = Process { child, job, heard };
         process.job.add(&process.child)?;
         let mut go = process.child.stdin.take().ok_or("起動役に合図できない")?;
         let sign = [if stdin.is_some() { GO_WITH } else { GO }];
@@ -76,6 +126,50 @@ impl Process {
             }
             thread::sleep(PAUSE);
         }
+    }
+
+    /// 今までに出た、標準出力と標準エラー。捨てていれば空。
+    pub fn heard(&self) -> Vec<String> {
+        let text = |one: &Listener| {
+            let text = one.0.lock().unwrap_or_else(PoisonError::into_inner);
+            String::from_utf8_lossy(&text).into_owned()
+        };
+        self.heard.iter().map(text).collect()
+    }
+
+    /// 終わりを待ち、終了コードと、出力の全部を返す。渡したものは、手元に残さない。
+    pub fn finish(&mut self, limit: Duration) -> Result<(i32, Vec<String>), String> {
+        let end = Instant::now() + limit;
+        let exit = self.wait(limit)?.ok_or("時間切れ: 終わらない")?;
+        while !self.heard.iter().all(|one| one.1.is_finished()) {
+            if Instant::now() >= end {
+                return Err("時間切れ: 終わった後も、出力が閉じない".into());
+            }
+            thread::sleep(PAUSE);
+        }
+        let heard = self.heard();
+        self.heard.clear();
+        Ok((exit, heard))
+    }
+
+    /// `image` という名前のプロセスだけを強制終了し、ほかが自分で止まるのを待つ。返すのは、残ったもの。
+    pub fn kill_only(&mut self, image: &str, limit: Duration) -> Result<Vec<String>, String> {
+        let ids = self.job.processes()?.into_iter();
+        let found: Vec<usize> = ids
+            .filter(|&id| image_of(id).as_deref() == Some(image))
+            .collect();
+        let [id] = found[..] else {
+            let count = found.len();
+            return Err(format!("止める {image} が、1つでない（{count}）"));
+        };
+        let killed = Command::new("taskkill")
+            .args(["/F", "/PID", &id.to_string()])
+            .stdin(Stdio::null())
+            .output();
+        if !killed.is_ok_and(|done| done.status.success()) {
+            return Err(format!("{image} を強制終了できない"));
+        }
+        self.left(Instant::now() + limit)
     }
 
     /// 製品ごと止め、すべてなくなるまで待つ。
@@ -115,6 +209,11 @@ fn code(status: &ExitStatus) -> i32 {
 
 /// 番号だけでは、何が残ったか分からない。
 fn name(id: usize) -> String {
+    image_of(id).map_or_else(|| id.to_string(), |image| format!("{image}（{id}）"))
+}
+
+/// 実行ファイルの名前。もう終わっていれば `None`。
+fn image_of(id: usize) -> Option<String> {
     let listed = Command::new("tasklist")
         .args(["/NH", "/FO", "CSV", "/FI", &format!("PID eq {id}")])
         .stdin(Stdio::null())
@@ -123,14 +222,8 @@ fn name(id: usize) -> String {
         |_| String::new(),
         |o| String::from_utf8_lossy(&o.stdout).into(),
     );
-    match text
-        .trim()
-        .strip_prefix('"')
-        .and_then(|t| t.split_once('"'))
-    {
-        Some((name, _)) => format!("{name}（{id}）"),
-        None => id.to_string(),
-    }
+    let (name, _) = text.trim().strip_prefix('"')?.split_once('"')?;
+    Some(name.to_owned())
 }
 
 /// 起動役。合図を待ってから起動し、終わりを待って、同じ終了コードで終わる。
