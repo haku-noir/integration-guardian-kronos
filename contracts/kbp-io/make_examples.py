@@ -589,6 +589,9 @@ ex("review.cancel-later", "review", "採用の後に、ほかの改訂がある�
 ex("review.agent", "review", "エージェントが、代理の記録を確かめたことにしようとした", [], error=err("needs_person", "代理の記録を確かめられるのは、判断したとされた本人だけ", rule="KBP-31"), who="K",
    session=START, given={"items": [{"record": rec7, "action": "confirm"}]})
 
+ex("review.by-proxy", "review", "エージェントが、代理の記録を、本人が確かめたことにして残そうとした", said, error=err("needs_person", "代理の記録を確かめるのは、判断した本人が行う。代わりに記録できない", rule="KBP-31"), who="K",
+   session=START, given={"items": [{"record": rec7, "action": "confirm"}]})
+
 # ---- 変える：消去。後で足す：公開前の点検 ----
 spots = [{"ref": eref("E1"), "field": "body", "count": 1}, {"ref": sref("S4", 1, "#line=44"), "field": "archive", "count": 1}]
 outside = [{"kind": "backup_copy", "place": "外付けの保存場所", "at": at(40)}, {"kind": "original", "place": "旧版のDBの控え", "at": None},

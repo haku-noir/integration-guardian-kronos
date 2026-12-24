@@ -44,6 +44,7 @@
 | `backup_note_restarted` | 控えの後の記録が、消えたか壊れていたので、新しく始めた。これより前の控えから戻すとき、今のDBも読めなければ、当て直せないものがある |
 | `restore_may_miss` | 今のDBが読めないまま、控えから戻した。控えの場所の記録に書けなかったことがあれば、当て直せていない |
 | `revoke_secret` | 消しても届かない所がある。秘密そのものを無効にしてほしい |
+| `proxy_unreviewed` | 代理の記録として残した。判断した人が `review` で確かめるまで「未確認」と示す（例は `question-ask.decided`） |
 | `not_undone` | `review` で取り消したが、今の状態は戻さず、「認めない」と印だけを付けた。直す操作の名前を、知らせの `next` に入れる（例：`link remove`）。もう直してあれば出さない |
 
 知らない記号は、`message` をそのまま示せばよい。同じ操作IDの再送では、知らせが最初と違うことがある（約束の3章）。
@@ -224,7 +225,7 @@
 | `not_found` | `task-take.unknown` | — |
 | `withheld` | `task-take.withheld`、`task-depend.withheld` | WMH-17 |
 | `not_permitted` | `task-accept.not-permitted`、`task-accept.own-result`、`grant-give.own-results-refused`、`goal-achieve.automation`、`question-conclude.asker`、`task-add.other-actor`、`show.other-reader` | WMH-8、21、22、23、40 |
-| `needs_person` | `grant-take-over.by-agent`、`visibility.agent-reaches-links`、`question-conclude.person-only`、`visibility.agent-loosens`、`export.by-agent`、`backup-create.to-by-agent`、`backup-restore.by-agent` | WMH-25、26、41 |
+| `needs_person` | `grant-take-over.by-agent`、`visibility.agent-reaches-links`、`question-conclude.person-only`、`visibility.agent-loosens`、`export.by-agent`、`backup-create.to-by-agent`、`backup-restore.by-agent`、`review.by-proxy` | WMH-25、26、41 |
 | `blocked` | `task-ready.missing`、`task-accept.old-version`、`task-accept.children`、`task-cancel.running`、`run-start.waiting`、`task-depend.cancelled`、`task-edit.cycle`、`goal-achieve.unmet`、`doc-add.secret`、`actor-edit.last-admin`、`backup-restore.cannot-reapply`、`init.other-place`、`redact.count-needed` | WMH-1、2、4、5、6、15、16、18、24、27、28、37 |
 | `conflict` | `task-accept.conflict`、`question-conclude.target-changed` | WMH-1、11 |
 | `op_mismatch` | `run-start.op-mismatch` | WMH-10 |
