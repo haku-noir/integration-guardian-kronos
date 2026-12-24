@@ -31,7 +31,7 @@ pub enum Sent {
 }
 
 /// 変更案を出す呼び出しの名前。
-const PROPOSE: [&str; 2] = ["変更案を出す", "改訂を出す"];
+pub(crate) const PROPOSE: [&str; 2] = ["変更案を出す", "改訂を出す"];
 
 /// 代わりに記録するエージェント、その参照、示した発端。
 type Proxy<'t> = (Agent<'t>, String, String);
@@ -114,7 +114,7 @@ impl Sent {
     fn prepare<'t>(self, t: &'t Trial) -> Step<Ready<'t>> {
         let stage = Stage::new(t, self.names().0 == "kbp")?;
         if !self.proposes().is_empty() {
-            let made = self.propose(&stage)?;
+            let made = self.propose(&stage, "")?;
             return Ok(Ready {
                 sent: self,
                 stage,
@@ -171,10 +171,12 @@ impl Sent {
         })
     }
 
-    /// 変更案を使うものの用意。
-    fn propose<'t>(self, stage: &Stage<'t>) -> Step<Proposed<'t>> {
+    /// 変更案を使うものの用意。`name` は、呼び出しの名前の頭に付ける。
+    fn propose<'t>(self, stage: &Stage<'t>, name: &str) -> Step<Proposed<'t>> {
         let t = stage.t;
+        let at = |label: &str| format!("{name}{label}");
         let add = |label: &str, text: &str| {
+            let label = &at(label);
             let file = t.place.dir.join(format!("turn/{label}.md"));
             fs::write(&file, text).map_err(|e| format!("変更案を書けない: {e}"))?;
             let words = ["proposal", "add", "--file", &file.to_string_lossy()];
@@ -189,9 +191,8 @@ impl Sent {
         let mut input = json!({"note": "架空の一言"});
         let mut target = add(PROPOSE[0], DRAFT)?;
         if self == Sent::ReviewCancel {
-            let ask = stage
-                .person
-                .ask("kbp", "初めの採用", &strs(&accept(&target)));
+            let words = accept(&target);
+            let ask = stage.person.ask("kbp", &at("初めの採用"), &strs(&words));
             let made = stage.change(ask.input(input.clone()))?;
             let first = format!("{}@1", first(&made, "knowledge")?);
             target = add(PROPOSE[1], &revised(&first))?;
@@ -200,7 +201,9 @@ impl Sent {
         let mut proxy = None;
         if self != Sent::ProposalAccept {
             // 変更案を書いた担当とは別にして、書いた人と記録した人の取り違えを見つける。
-            let ask = stage.person.ask("wmh", "記録する担当", &["actor", "add"]);
+            let ask = stage
+                .person
+                .ask("wmh", &at("記録する担当"), &["actor", "add"]);
             let other = json!({"name": "記録する担当", "kind": "agent"});
             let other = made(&stage.change(ask.input(other))?);
             let other = other.as_str().ok_or("担当の参照がない")?.to_owned();
@@ -210,10 +213,13 @@ impl Sent {
             proxy = Some((t.agent("claude", &other)?, other, source));
         }
         if let Some((agent, ..)) = proxy.as_ref().filter(|_| self == Sent::ReviewCancel) {
-            let ask = agent.ask("kbp", "代理の採用", &strs(&words));
+            let ask = agent.ask("kbp", &at("代理の採用"), &strs(&words));
             stage.change(ask.input(input))?;
             let show = ["proposal", "show", &target.0];
-            let shown = stage.person.ask("kbp", "代理の記録を読む", &show).run()?;
+            let shown = stage
+                .person
+                .ask("kbp", &at("代理の記録を読む"), &show)
+                .run()?;
             let record = shown.whole()?["data"]["decisions"][0]["record"].clone();
             words = vec!["review".to_owned()];
             let one = json!({"record": record, "action": "cancel", "reason": "架空の訳"});
@@ -315,14 +321,7 @@ impl Sent {
         let uses = ["wmh", "kbp"];
         let mut draft = Scenario::draft(id, &["IGK-3"], title);
         for at in self.proposes() {
-            draft = draft.allow(Allowed {
-                at,
-                count: 1,
-                product: "kbp",
-                op: "",
-                kind: "unknown_op",
-                reason: "KBPだけが持つ操作（proposal add）で、約束の一覧にない",
-            });
+            draft = draft.allow(proposing(at));
         }
         draft
             .uses(if self.names().0 == "kbp" {
@@ -486,6 +485,18 @@ impl Ready<'_> {
             }
         }
         wrong
+    }
+}
+
+/// 変更案を出す呼び出しで、出ると分かっている違反。
+pub(crate) fn proposing(at: &'static str) -> Allowed {
+    Allowed {
+        at,
+        count: 1,
+        product: "kbp",
+        op: "",
+        kind: "unknown_op",
+        reason: "KBPだけが持つ操作（proposal add）で、約束の一覧にない",
     }
 }
 
