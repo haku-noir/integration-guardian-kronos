@@ -8,6 +8,7 @@ use crate::init::one_after_another;
 use crate::outage;
 use crate::person_only;
 use crate::plan::Unguarded;
+use crate::redact;
 use crate::restore;
 use crate::scenario::Scenario;
 use crate::sends::Sent;
@@ -56,6 +57,7 @@ pub fn all() -> Vec<Scenario> {
     all.extend(person_only::all());
     all.extend(restore::all());
     all.extend(copies::all());
+    all.extend(redact::all());
     all
 }
 
