@@ -1,7 +1,4 @@
 //! 仕事の始めから終わりまでの流れ（S1）。依頼の文と版、人と担当の番が、途中で崩れないか。
-//!
-//! **担当が `run start` をせずに、作業へ直接報告したときの版は、見ていない。** 引き受けた後に版が
-//! 変わっていたら、どの版の報告になるかが、約束で決まっていない。
 
 use std::cell::RefCell;
 
@@ -19,7 +16,7 @@ use crate::wmh::bare;
 const CONDITIONS: [&str; 2] = ["架空の条件の一", "架空の条件の二"];
 
 pub fn all() -> Vec<Scenario> {
-    vec![round(), changed(), withdrawn()]
+    vec![round(), changed(), withdrawn(), direct()]
 }
 
 /// 条件が初めの `count` 個の依頼。
@@ -214,16 +211,16 @@ const IN_REVIEW: Rows<&[&str]> = &[("in_review", &["in_review"])];
 const JUDGE: Rows<&str> = &[("goal_judge", "目標@1")];
 
 /// 見る所（[`ROUND`] の初めの4つ）ごとに、段の名前と値を並べたもの。
-type Table = [Vec<Value>; 4];
+type Table<const N: usize> = [Vec<Value>; N];
 
-fn add(table: &mut Table, at: &str, told: [Value; 4]) {
+fn add<const N: usize>(table: &mut Table<N>, at: &str, told: [Value; N]) {
     for (rows, told) in table.iter_mut().zip(told) {
         rows.push(json!([at, told]));
     }
 }
 
 /// `fallen` は、守りを外したときの値。
-fn stages(fallen: bool) -> Table {
+fn stages(fallen: bool) -> Table<4> {
     let mut table = Table::default();
     for (at, user, worker) in STAGES {
         let count = [2, 1][usize::from(fallen && at == "依頼")];
@@ -587,6 +584,164 @@ fn play_withdrawn(t: &Trial) -> Step<()> {
     let seen = [answer].into_iter().chain(pairs).chain([events]);
     for ((name, seen), expected) in WITHDRAWN.iter().zip(seen).zip(withdrawal(true)) {
         t.check(name, &call, seen, expected);
+    }
+    Ok(())
+}
+
+/// 場面、答え、知らせ、作業に残る実行の数、受入を待つ報告（指す版と、作業の今の版）。
+type Told = (
+    &'static str,
+    &'static str,
+    &'static [&'static str],
+    usize,
+    Option<[&'static str; 2]>,
+);
+const OLDER: &[&str] = &["older_version"];
+const DIRECT: [Told; 9] = [
+    ("甲、変わった後に版なし", "conflict", &[], 0, None),
+    ("甲、続けて版1", "ok", OLDER, 1, Some(["甲@1", "甲@2"])),
+    // 差し戻された時から変わっていなければ、引き受けた時と違う版でもよい。
+    ("甲、差し戻しの後に版なし", "ok", &[], 2, Some(["甲@2"; 2])),
+    ("乙、変わる前に版なし", "ok", &[], 1, Some(["乙@1"; 2])),
+    (CHANGED_AGAIN, "conflict", &[], 1, None),
+    (CURRENT, "ok", &[], 2, Some(["乙@2"; 2])),
+    ("丙、ない版", "not_found", &[], 0, None),
+    ("丙、実行中に違う版", "conflict", &[], 1, None),
+    ("丙、実行中に版なし", "ok", OLDER, 1, Some(["丙@1", "丙@2"])),
+];
+const CHANGED_AGAIN: &str = "乙、差し戻しの後に変わり、版なし";
+const CURRENT: &str = "乙、続けて版2";
+const DIRECT_CHECKS: [&str; 3] = [
+    "報告の答え、知らせ、終了コード",
+    "作業の状態、実行の数、報告の版",
+    "利用者の番",
+];
+
+/// [`DIRECT_CHECKS`] の値。`fallen` は、乙の差し戻しの後に、版が変わらないとき。
+fn reported(fallen: bool) -> Table<3> {
+    let mut table = Table::default();
+    for (at, code, warnings, runs, report) in DIRECT {
+        let (code, runs, report) = match at {
+            CHANGED_AGAIN if fallen => ("ok", 2, Some(["乙@1"; 2])),
+            // 断られなかったので、送り直さない。
+            CURRENT if fallen => continue,
+            _ => (code, runs, report),
+        };
+        let state = ["in_progress", "in_review"][usize::from(report.is_some())];
+        let turn = report.map(|[on, now]| json!(["task_review", now, on != now]));
+        let told = [
+            json!([code, warnings, i32::from(code != "ok")]),
+            json!([state, runs, report.map(|[on, _]| on)]),
+            turn.into_iter().collect(),
+        ];
+        add(&mut table, at, told);
+    }
+    table
+}
+
+/// `run start` をせずに、作業へ報告する。担当が読んでいない版の報告は、黙っては残らない。
+fn direct() -> Scenario {
+    let title = "担当が、実行を始めずに作業へ報告する。版が変わっていれば、版を示すまで断られる";
+    let about = "差し戻しの後に、版を変えない";
+    let row = json!({"name": "止める", "product": "wmh", "op": "task edit", "nth": 2,
+                     "do": "stop_before"});
+    let unguarded = Unguarded::new(about).fault(&["乙の版を変える"], row);
+    let fallen = DIRECT_CHECKS.into_iter().zip(reported(true));
+    let unguarded = fallen.fold(unguarded, |all, (name, rows)| all.falls(name, rows));
+    let draft = Scenario::draft("S1-report-version", &["IGK-2"], title).uses(&["wmh"]);
+    let guarded = draft.checks(&DIRECT_CHECKS).unguarded(unguarded);
+    guarded.steps(play_direct)
+}
+
+fn play_direct(t: &Trial) -> Step<()> {
+    let story = Story::new(t)?;
+    let Stage {
+        person,
+        agent,
+        lead,
+        ..
+    } = &story.stage;
+    let take = |name: &'static str| {
+        let mut task = request(1);
+        (task["assignee"], task["ready"]) = (json!(lead), json!(true));
+        let task = story.user(&format!("{name}を頼む"), "task add", task)?;
+        let task = story.made(&task, "task", name)?;
+        let words = format!("task take {task}");
+        story.by(agent, &format!("{name}を引き受ける"), &words, json!({}))?;
+        Step::Ok(task)
+    };
+    // 断られても、続きを見る。
+    let edit = |name: &str, task: &str| {
+        let ask = person.ask(
+            "wmh",
+            &format!("{name}の版を変える"),
+            &["task", "edit", task],
+        );
+        let more = json!({"conditions": CONDITIONS, "reason": "架空の訳"});
+        ask.op(&t.id()).input(more).run()
+    };
+    let back = |name: &str, task: &str| {
+        let (_, item) = story.show(&format!("差し戻す前の{name}"), task)?;
+        let words = ["task", "return", task, "--expect", &item["rev"].to_string()];
+        let ask = person.ask("wmh", &format!("{name}を差し戻す"), &words);
+        ask.op(&t.id()).input(json!({"reason": "架空の訳"})).run()
+    };
+    let (mut table, mut last) = (Table::default(), None);
+    // 断られたか。
+    let mut report = |at: &str, task: &str, version: &str| {
+        let on = format!("{task}{version}");
+        let ask = agent.ask("wmh", at, &["run", "report", &on]).op(&t.id());
+        let body = json!({"result": "succeeded", "summary": "架空の要点", "body": "架空の報告"});
+        let call = ask.input(body).run()?;
+        let answer = told(&call);
+        let (_, item) = story.show(&format!("{at}（作業）"), task)?;
+        let detail = &item["detail"];
+        let to = match detail["report_in_review"].as_str() {
+            Some(to) => story.show(&format!("{at}（報告）"), to)?.1["detail"]["task"].clone(),
+            None => Value::Null,
+        };
+        let runs = list(&detail["runs"]).count();
+        let turns = story.inbox(&format!("{at}（番）"))?.1;
+        let name = story.named(&json!(task));
+        let mine = |row: &&Value| row[1].as_str().map(bare) == name.as_str();
+        let warned = warned(&call)?;
+        let told = [
+            json!([warned[0], warned[1], call.exit()]),
+            story.named(&json!([item["state"], runs, to])),
+            list(&turns).filter(mine).cloned().collect(),
+        ];
+        add(&mut table, at, told);
+        last = Some(call);
+        Step::Ok(answer != "ok")
+    };
+
+    let task = &take("甲")?;
+    edit("甲", task)?;
+    if report(DIRECT[0].0, task, "")? {
+        report(DIRECT[1].0, task, "@1")?;
+    }
+    back("甲", task)?;
+    report(DIRECT[2].0, task, "")?;
+
+    let task = &take("乙")?;
+    report(DIRECT[3].0, task, "")?;
+    back("乙", task)?;
+    edit("乙", task)?;
+    if report(CHANGED_AGAIN, task, "")? {
+        report(CURRENT, task, "@2")?;
+    }
+
+    let task = &take("丙")?;
+    report(DIRECT[6].0, task, "@9")?;
+    let start = agent.ask("wmh", "丙を始める", &["run", "start", task]);
+    start.op(&t.id()).input(json!({})).run()?;
+    edit("丙", task)?;
+    report(DIRECT[7].0, task, "@2")?;
+    report(DIRECT[8].0, task, "")?;
+
+    let call = last.ok_or("報告していない")?;
+    for ((name, rows), expected) in DIRECT_CHECKS.iter().zip(table).zip(reported(false)) {
+        t.check(name, &call, rows, expected);
     }
     Ok(())
 }
