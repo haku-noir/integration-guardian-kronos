@@ -7,9 +7,9 @@ use std::cell::RefCell;
 
 use serde_json::{Value, json};
 
-use crate::actor::list;
+use crate::actor::{Agent, list};
 use crate::plan::Unguarded;
-use crate::restore::told;
+use crate::restore::{NONE, told};
 use crate::scenario::Scenario;
 use crate::scenarios::Stage;
 use crate::sends::first;
@@ -19,7 +19,7 @@ use crate::wmh::bare;
 const CONDITIONS: [&str; 2] = ["架空の条件の一", "架空の条件の二"];
 
 pub fn all() -> Vec<Scenario> {
-    vec![changed()]
+    vec![round(), changed()]
 }
 
 /// 条件が初めの `count` 個の依頼。
@@ -57,11 +57,20 @@ impl<'t> Story<'t> {
             .change(self.stage.person.ask("wmh", label, &words).input(input))
     }
 
-    /// 担当の変更。
-    fn worker(&self, label: &str, words: &str, input: Value) -> Step<Value> {
+    /// エージェントの変更。
+    fn by(&self, agent: &Agent, label: &str, words: &str, input: Value) -> Step<Value> {
         let words: Vec<&str> = words.split(' ').collect();
-        let ask = self.stage.agent.ask("wmh", label, &words);
-        self.stage.change(ask.input(input))
+        self.stage
+            .change(agent.ask("wmh", label, &words).input(input))
+    }
+
+    /// 条件が1つの目標を作り、始める。
+    fn goal(&self, assignee: &str) -> Step<String> {
+        let goal = json!({"title": "架空の目標", "outcome": "架空の結果", "assignee": assignee,
+                          "criteria": [{"text": "架空の達成条件"}]});
+        let goal = self.made(&self.user("目標", "goal add", goal)?, "goal", "目標")?;
+        self.user("目標を始める", &format!("goal start {goal}"), json!({}))?;
+        Ok(goal)
     }
 
     /// 変更の返事にある、`kind` の種類の参照。後の値では `name` で示す。
@@ -85,6 +94,12 @@ impl<'t> Story<'t> {
     fn words(&self, on: &Value, changed: &Value, [purpose, out, conditions]: [&Value; 3]) -> Value {
         let conditions: Vec<&Value> = list(conditions).map(|one| &one["text"]).collect();
         self.named(&json!([on, changed, purpose, out, conditions]))
+    }
+
+    /// 目標の、初めの条件のID。
+    fn criterion(&self, goal: &str) -> Step<Value> {
+        let (_, item) = self.show("目標の条件を読む", goal)?;
+        Ok(item["detail"]["criteria"][0]["id"].clone())
     }
 
     /// 担当に届いた文。
@@ -121,6 +136,17 @@ impl<'t> Story<'t> {
         Ok((call, rows, items[0]["rev"].to_string()))
     }
 
+    /// 担当の番の全部。版、状態、始められるか、始められない理由。
+    fn next(&self, label: &str) -> Step<Value> {
+        let call = self.stage.agent.ask("wmh", label, &["next"]).run()?;
+        let reply = call.whole()?;
+        let rows = list(&reply["data"]["tasks"]).map(|one| {
+            let why: Vec<&Value> = list(&one["reasons"]).map(|why| &why["code"]).collect();
+            json!([one["ref"], one["state"], one["can_start"], why])
+        });
+        Ok(self.named(&rows.collect()))
+    }
+
     /// 報告と受入が指す版の文。受入には、今の条件も満たすと示したかも付ける。
     fn pointed(&self, reports: &[&str], task: &str) -> Step<(Call, Value)> {
         let mut rows = Vec::new();
@@ -147,6 +173,214 @@ fn warned(call: &Call) -> Step<Value> {
     let reply = call.reply()?;
     let codes: Vec<&Value> = list(&reply["warnings"]).map(|one| &one["code"]).collect();
     Ok(json!([told(call), codes]))
+}
+
+/// 頭の番号は、確かめる決まり。どちらの守りを外して落ちたかが、名前で分かる。
+const ROUND: [&str; 7] = [
+    "IGK-2：担当に届く文",
+    "IGK-2：利用者が開く文",
+    "IGK-7：利用者の番",
+    "IGK-7：担当の番",
+    "IGK-2：報告と受入が指す文",
+    "IGK-7：達成の答え",
+    "IGK-7：残った判断",
+];
+
+type Rows<T> = &'static [(&'static str, T)];
+/// 段の名前、利用者の番（種類と対象）、担当の番（作業の状態と、始められない理由）。
+type Turns = (
+    &'static str,
+    Rows<&'static str>,
+    Rows<&'static [&'static str]>,
+);
+const STAGES: [Turns; 10] = [
+    ("依頼", &[], &[("ready", &["not_taken"])]),
+    ("引き受け", &[], &[("in_progress", &[])]),
+    (
+        "待ち",
+        &[("question_decide", "問い@1")],
+        &[("in_progress", &["question"])],
+    ),
+    ("回答", &[], &[("in_progress", &[])]),
+    ("報告", REVIEW, IN_REVIEW),
+    ("差し戻し", &[], &[("in_progress", &[])]),
+    ("再報告", REVIEW, IN_REVIEW),
+    ("受入", &[], &[]),
+    ("評価", JUDGE, &[]),
+    ("達成", &[], &[]),
+];
+const REVIEW: Rows<&str> = &[("task_review", "作業@1")];
+const IN_REVIEW: Rows<&[&str]> = &[("in_review", &["in_review"])];
+const JUDGE: Rows<&str> = &[("goal_judge", "目標@1")];
+
+/// 見る所（[`ROUND`] の初めの4つ）ごとに、段の名前と値を並べたもの。
+type Table = [Vec<Value>; 4];
+
+fn add(table: &mut Table, at: &str, told: [Value; 4]) {
+    for (rows, told) in table.iter_mut().zip(told) {
+        rows.push(json!([at, told]));
+    }
+}
+
+/// `fallen` は、守りを外したときの値。
+fn stages(fallen: bool) -> Table {
+    let mut table = Table::default();
+    for (at, user, worker) in STAGES {
+        let count = [2, 1][usize::from(fallen && at == "依頼")];
+        let user = [user, JUDGE][usize::from(fallen && at == "達成")];
+        // 古い版の報告かは、受入の番にだけある。
+        let old = |kind| (kind == "task_review").then_some(false);
+        let user = user.iter().map(|(kind, on)| json!([kind, on, old(*kind)]));
+        let worker = worker.iter();
+        let worker = worker.map(|(state, why)| json!(["作業@1", state, why.is_empty(), why]));
+        let words = |count| asked("作業@1", false, count);
+        let told = [words(count), words(2), user.collect(), worker.collect()];
+        add(&mut table, at, told);
+    }
+    table
+}
+
+/// 誰が、何を決め、何回残ったか。目標では、始めたことも数える。
+fn decided(achieved: bool) -> Value {
+    let goal = [json!([null, "active", 1]), json!(["利用者", "achieved", 2])];
+    json!([
+        ["利用者", 2, 1],
+        ["利用者", "架空の訳", 1],
+        ["利用者", "報告二", 1],
+        goal[usize::from(achieved)]
+    ])
+}
+
+/// 目標から達成まで。どの段でも依頼の文が変わらず、人と担当の番が出て、決めると消える。
+fn round() -> Scenario {
+    let title = "目標、依頼、問い、報告、差し戻し、受入、達成を、続けて行う";
+    let one = "$.data.sections.conditions.items[1]";
+    let hide = json!({"name": "条件を1つ隠す", "product": "wmh", "op": "brief",
+                      "do": "rewrite_reply", "remove": [one]});
+    let stop = json!({"name": "達成を止める", "product": "wmh", "op": "goal achieve",
+                      "do": "stop_before"});
+    let [brief, _, turns, _] = stages(true);
+    let about = "担当に届く条件を1つ隠す（IGK-2）。達成を、保存の前に止める（IGK-7）";
+    let unguarded = Unguarded::new(about)
+        .fault(&["依頼の、届く文"], hide)
+        .fault(&["達成を決める"], stop)
+        .falls(ROUND[0], brief)
+        .falls(ROUND[2], turns)
+        .falls(ROUND[5], NONE)
+        .falls(ROUND[6], decided(false));
+    let draft = Scenario::draft("S1-round", &["IGK-2", "IGK-7"], title).uses(&["wmh"]);
+    let guarded = draft.checks(&ROUND).unguarded(unguarded);
+    guarded.steps(play_round)
+}
+
+fn play_round(t: &Trial) -> Step<()> {
+    let story = Story::new(t)?;
+    let Stage {
+        person,
+        agent,
+        lead: worker,
+        admin,
+        since,
+        ..
+    } = &story.stage;
+    let lead = json!({"name": "架空のリード", "kind": "agent"});
+    let lead_ref = first(&story.user("リード", "actor add", lead)?, "actor")?;
+    let lead = &t.agent("claude", &lead_ref)?;
+    let give = |label, on: &str, right| {
+        let given = json!({"right": right, "to": lead_ref});
+        story.user(label, &format!("grant give {on}"), given)
+    };
+    let mut table = Table::default();
+    let mut look = |at: &str, task: &str| {
+        let (_, turn, rev) = story.inbox(&format!("{at}の、利用者の番"))?;
+        let found = [
+            story.brief(&format!("{at}の、届く文"), task)?,
+            story.shown(&format!("{at}の、開く文"), task)?,
+            turn,
+            story.next(&format!("{at}の、担当の番"))?,
+        ];
+        add(&mut table, at, found);
+        Step::Ok(rev)
+    };
+
+    let goal = &story.goal(&lead_ref)?;
+    give("起票を任せる", goal, "plan")?;
+    let mut task = request(2);
+    (task["assignee"], task["requester"]) = (json!(worker), json!(admin));
+    task["goals"] = json!([goal]);
+    let task = story.by(lead, "起票する", "task add", task)?;
+    let task = &story.made(&task, "task", "作業")?;
+    give("作業を任せる", task, "manage")?;
+    story.by(lead, "依頼する", &format!("task ready {task}"), json!({}))?;
+    look("依頼", task)?;
+    story.by(agent, "引き受ける", &format!("task take {task}"), json!({}))?;
+    look("引き受け", task)?;
+
+    let question = json!({"kind": "decide", "to": admin, "title": "架空の問い",
+                          "text": "どちらか", "links": [task],
+                          "options": [{"label": "一"}, {"label": "二"}]});
+    let question = story.by(agent, "尋ねる", "question ask", question)?;
+    let question = &story.made(&question, "question", "問い")?;
+    let wait = json!({"kind": "question", "on": question, "blocks": true});
+    story.by(agent, "待つ", &format!("task wait {task}"), wait)?;
+    let rev = look("待ち", task)?;
+    let words = format!("question conclude {question} --expect {rev}");
+    story.user("答える", &words, json!({"choice": 2}))?;
+    look("回答", task)?;
+
+    let report = |label, name| {
+        let report = json!({"result": "succeeded", "summary": "架空の要点", "body": name});
+        let made = story.by(agent, label, &format!("run report {task}"), report)?;
+        story.made(&made, "report", name)
+    };
+    let one = &report("報告する", "報告一")?;
+    let rev = look("報告", task)?;
+    let words = format!("task return {task} --expect {rev}");
+    story.user("差し戻す", &words, json!({"reason": "架空の訳"}))?;
+    look("差し戻し", task)?;
+    let two = &report("直して報告する", "報告二")?;
+    let rev = look("再報告", task)?;
+    let words = format!("task accept {task} --expect {rev}");
+    story.user("受け入れる", &words, json!({"report": two}))?;
+    look("受入", task)?;
+
+    let one_met = story.criterion(goal)?;
+    let met = json!({"criterion": one_met, "result": "met", "evidence": [two]});
+    story.by(lead, "評価する", &format!("goal assess {goal}"), met)?;
+    let rev = look("評価", task)?;
+    let words = ["goal", "achieve", goal, "--expect", &rev];
+    let achieved = person.ask("wmh", "達成を決める", &words).op(&t.id());
+    let achieved = achieved.input(json!({})).run()?;
+    t.check(ROUND[5], &achieved, told(&achieved), "ok");
+    look("達成", task)?;
+
+    let (opened, pointed) = story.pointed(&[one, two], task)?;
+    let words = asked("作業@1", false, 2);
+    let rows = [("報告一", None), ("報告二", None), ("報告二", Some(false))];
+    let rows = rows.map(|(report, meets)| json!([report, meets, words]));
+    t.check(ROUND[4], &opened, pointed, json!(rows));
+    for ((name, rows), expected) in ROUND.iter().zip(table).zip(stages(false)) {
+        t.check(name, &opened, rows, expected);
+    }
+    let log = person.log("終わり", since, std::slice::from_ref(admin))?;
+    // 受入の中身は作業に、起きたことは報告に残る。
+    let row = |on: &str, by: &str, what: &str, (of, kind): (&str, &str)| {
+        let thing = log.things.get(on).unwrap_or(&Value::Null);
+        let times = log.events.iter().filter(|e| e.on == of && e.kind == kind);
+        let read = |at| thing.pointer(at).unwrap_or(&Value::Null);
+        let by = format!("/detail/{by}/decided_by");
+        story.named(&json!([read(&by), read(what), times.count()]))
+    };
+    let (returned, accepted) = ("/detail/returned/reason", "/detail/acceptance/report");
+    let (choice, state) = ("/detail/conclusion/choice", "state");
+    let left = json!([
+        row(question, "conclusion", choice, (question, state)),
+        row(one, "returned", returned, (one, "acceptance")),
+        row(task, "acceptance", accepted, (two, "acceptance")),
+        row(goal, "achievement", "/state", (goal, state)),
+    ]);
+    t.check(ROUND[6], &log.call, left, decided(true));
+    Ok(())
 }
 
 const CHANGED: [&str; 6] = [
@@ -194,8 +428,8 @@ fn changed() -> Scenario {
         (task["assignee"], task["ready"]) = (json!(lead), json!(true));
         let task = story.user("頼む", "task add", task)?;
         let task = &story.made(&task, "task", "作業")?;
-        story.worker("引き受ける", &format!("task take {task}"), json!({}))?;
-        let run = story.worker("始める", &format!("run start {task}"), json!({}))?;
+        story.by(agent, "引き受ける", &format!("task take {task}"), json!({}))?;
+        let run = story.by(agent, "始める", &format!("run start {task}"), json!({}))?;
         let run = first(&run, "run")?;
 
         let read = format!("{task}@1");
