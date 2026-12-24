@@ -87,8 +87,9 @@ impl<'t> Person<'t> {
     pub fn ask(&self, product: &'static str, label: &str, words: &[&str]) -> Ask<'t> {
         let env = ["WMH_FOR", "KBP_FOR", "ACZ_FOR"].map(|name| (name.to_owned(), "human".into()));
         let who = ["--as", &self.actor];
-        // ACZで、操作する人の指定があるのは `redact` だけ。
-        let without = product == "acz" && words.first() != Some(&"redact");
+        // ACZで、操作する人の指定があるのは `redact` だけ。`init` の前は、まだ名前がない。
+        let other = product == "acz" && words.first() != Some(&"redact");
+        let without = other || self.actor.is_empty();
         let who = if without { &[] } else { &who[..] };
         Ask::new(self.trial, (product, label, words), who, env.into())
     }
@@ -125,6 +126,7 @@ impl<'t> Person<'t> {
             Ok(items)
         };
         let (mut saved, mut split) = (BTreeMap::new(), BTreeSet::new());
+        let mut sources_differ = BTreeSet::new();
         let answers = read("resolve")?.into_iter().zip(read("show")?);
         for (entry, (resolved, shown)) in asked.iter().zip(answers) {
             let exists = |item: &Value| match item["status"].as_str() {
@@ -140,7 +142,12 @@ impl<'t> Person<'t> {
             if opened {
                 let body = shown["detail"]["body"].as_str();
                 let body = body.ok_or_else(|| format!("投入の本文を読めない: {shown}"))?;
-                saved.insert((*entry).clone(), (body.to_owned(), source_of(entry)));
+                let source = source_of(entry);
+                let shown = shown["detail"].get("source");
+                if shown.is_some_and(|shown| *shown != source) {
+                    sources_differ.insert((*entry).clone());
+                }
+                saved.insert((*entry).clone(), (body.to_owned(), source));
             }
         }
         Ok(Entries {
@@ -148,13 +155,15 @@ impl<'t> Person<'t> {
             listed,
             saved,
             split,
+            sources_differ,
         })
     }
 
     /// 全部を書き出し、その中のIDを、投入の参照の形にする。
     fn export(&self, label: &str) -> Step<Vec<String>> {
         let trial = self.trial;
-        let to = trial.place.dir.join(format!("turn/{label}.json"));
+        // 入力のファイル（`<名前>.json`）と重ならない名前にする。製品は、上書きを断る。
+        let to = trial.place.dir.join(format!("turn/{label}.out"));
         let ask = self.ask("kbp", label, &["export"]).op(&trial.id());
         let call = ask.input(json!({"to": to})).run()?.succeeded()?;
         let text = trial.place.read_file(&to)?;
@@ -190,6 +199,8 @@ pub struct Entries {
     pub saved: BTreeMap<String, (String, Value)>,
     /// `resolve` と `show` で、あるかないかの答えが違う参照。
     pub split: BTreeSet<String>,
+    /// `show` に発端があり、`links` のものと違う参照。
+    pub sources_differ: BTreeSet<String>,
 }
 
 /// 聞いた参照の順に並べた項目。返事の順番は、約束で決まっていない。
@@ -279,6 +290,7 @@ impl<'t> Agent<'t> {
 }
 
 impl<'t> Trial<'t> {
+    /// 利用者。`init` の前で、まだ名前がなければ、`actor` は空にする。
     pub fn person(&'t self, actor: &str) -> Person<'t> {
         Person {
             trial: self,

@@ -41,6 +41,7 @@ stop_ms = 5000                # 終わった後に、プロセスがなくなる
 [kbp]
 exe = "kbp.exe"
 stand_in = false              # 代役か。必ず書く
+commit = "0123abcd…"          # 任意。元のコミットの番号。結果に残すだけで、確かめない
 
 [acz]
 exe = "acz.exe"               # folder を書いたら、その中から数える。外は指せない
@@ -98,7 +99,7 @@ stand_in = false
 
 | フォルダ | 内容 |
 |---|---|
-| `data/cosmos`、`config` | データの根元と、設定のフォルダ |
+| `data/cosmos`、`config` | データの根元と、設定のフォルダ。`kbp.toml` に、`wmh` の場所として中継役を書いておく |
 | `real/<製品>` | 製品の写し。隣どうしで見つからないように、製品ごとに分ける |
 | `relay`、`records` | 中継役と台本、その記録 |
 | `remote.git` | 偽の送り先（空のGitリポジトリ） |
@@ -115,7 +116,7 @@ stand_in = false
 
 ```rust
 Scenario::draft("S7-capture-reply", &["IGK-3"], "投入を保存した後、返事の前に落ちて、送り直す")
-    .uses(&["kbp"])
+    .uses(&["wmh", "kbp"])
     .fault(&["1回目"], json!({"name": "返事を捨てる", …}))   // 台本の行と、起きる呼び出し
     .checks(&["送り直しの後の投入", …])                        // 確かめることの全部
     .unguarded(                                              // 書かないと、手順を書けない
@@ -131,11 +132,12 @@ Scenario::draft("S7-capture-reply", &["IGK-3"], "投入を保存した後、返�
 | 道具 | 内容 |
 |---|---|
 | `t.agent("claude", 担当)`、`t.person(人)` | エージェントと人。`ask(製品, 呼び出しの名前, 引数)` で呼ぶ |
+| `set_up(t)` | WMHとKBPの領域を作ってつなぎ、管理者とエージェントの担当を返す。担当の参照は、毎回変わる |
 | `agent.source()`、`agent.next_turn()` | 今のTurnの参照と、次のTurnへ進むこと |
 | `.op(操作ID)`、`.input(JSON)`、`.run()` | 呼び出しに足すものと、終わりまで待つこと |
 | `call.reply()`、`call.real_reply()` | 呼ぶ側に届いた返事と、台本で替える前の返事 |
 | `t.id()` | 新しい操作IDなど。毎回変わっても、違いとみなさない |
-| `person.entries(名前, 発端)` | 場所にある、KBPの投入の全部（本文と発端）と、`resolve` と `show` で答えの違う参照。書き出しからIDを集め、`resolve` と `show` で読み、発端は `links` で読む |
+| `person.entries(名前, 発端)` | 場所にある、KBPの投入の全部（本文と発端）と、`resolve` と `show` で答えの違う参照、`show` と `links` で発端の違う参照。書き出しからIDを集め、`resolve` と `show` で読み、発端は `links` で読む |
 | `named(参照, 名前)` | 毎回変わる参照を、`"A"` などの名前に替えた集まり。落ちるはずの値に書ける |
 | `call.refs("kbp:entry/")` | `links` の返事にある参照。続きがあれば誤りにする |
 | `t.check(名前, もとの呼び出し, 実際, 期待)` | 確かめたことを残す |

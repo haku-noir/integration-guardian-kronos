@@ -67,7 +67,7 @@ impl Report {
             .products
             .iter()
             .map(|(name, p)| {
-                let sums = json!({"stand_in": p.stand_in, "exe_sha256": p.exe_sha256,
+                let sums = json!({"stand_in": p.stand_in, "commit": p.commit, "exe_sha256": p.exe_sha256,
                                   "sha256": p.sha256, "version": null});
                 (*name, sums)
             })
@@ -271,7 +271,7 @@ impl Report {
             line(format!("- 注意：{warning}"));
         }
 
-        line("\n| 製品 | 版 | 代役 | 照合値 |\n|---|---|---|---|".into());
+        line("\n| 製品 | 版 | 代役 | コミット | 照合値 |\n|---|---|---|---|---|".into());
         for (name, product) in body["products"].as_object().into_iter().flatten() {
             let mark = if product["stand_in"] == true {
                 "代役"
@@ -282,7 +282,10 @@ impl Report {
                 text(&product["version"]["product"]),
                 text(&product["sha256"]),
             );
-            line(format!("| {name} | {version} | {mark} | {sum} |"));
+            let commit = product["commit"].as_str().unwrap_or_default();
+            line(format!(
+                "| {name} | {version} | {mark} | {commit} | {sum} |"
+            ));
         }
         line("\n| 決まり | 結果 | シナリオ |\n|---|---|---|".into());
         for rule in list(&body["rules"]) {

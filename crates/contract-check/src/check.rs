@@ -89,6 +89,27 @@ pub fn option<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
     })
 }
 
+/// 値を取らないオプション。ほかは、次の引数が値になる。
+const FLAGS: [&str; 6] = [
+    "--all",
+    "--dry-run",
+    "--json",
+    "--same-version",
+    "--secret-checked",
+    "--show-restricted",
+];
+
+/// オプションでも、その値でもない引数。約束は、オプションとの順を決めていない。
+fn placed(args: &[String]) -> impl Iterator<Item = &String> {
+    let mut value = false;
+    args.iter().filter(move |arg| {
+        let is_value = std::mem::take(&mut value);
+        let option = !is_value && arg.starts_with("--");
+        value = option && !arg.contains('=') && !FLAGS.contains(&arg.as_str());
+        !is_value && !option
+    })
+}
+
 impl Contract {
     pub fn new(version: &str, ops: &Value, schema: &Value) -> Result<Contract, String> {
         let file = OpsFile::deserialize(ops).map_err(|e| format!("操作の一覧の形が違う: {e}"))?;
@@ -235,9 +256,8 @@ impl Contract {
             found.add(Kind::Version, "$.data.contract", message);
         }
         if op == "resolve" {
-            // 渡した参照は、操作の後、最初の `--` で始まる引数の前まで。
-            let given = args.iter().skip(1).take_while(|a| !a.starts_with("--"));
-            if reply["data"]["items"].as_array().map(Vec::len) != Some(given.count()) {
+            let given = placed(&args[1..]).count();
+            if reply["data"]["items"].as_array().map(Vec::len) != Some(given) {
                 let message = "渡した参照の数と違う";
                 found.add(Kind::Shape, "$.data.items", message);
             }

@@ -24,6 +24,7 @@ const LEAD: &str = "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16";
 /// 数え方と関わらない試験に使う、例のシナリオを短くしたもの。
 fn short() -> Scenario {
     let mut scenario = capture_reply_lost();
+    scenario.plan.uses = vec!["kbp"];
     scenario.plan.checks = vec!["投入の数"];
     scenario.plan.unguarded.falls = vec![("投入の数", json!(2))];
     scenario.steps = Box::new(|t| {
@@ -96,7 +97,7 @@ fn all_text(folder: &Path) -> Vec<(PathBuf, String)> {
 fn the_example_passes_as_a_stand_in() {
     let folder = Folder::new("example");
     let secret = json!({"title": "http://127.0.0.1/#open=leaked-ticket"});
-    folder.settings(&[("kbp", secret)], "");
+    folder.settings(&[("wmh", json!({})), ("kbp", secret)], "");
     let args = ["run", "--settings", "igk.toml", "--out", "out"];
     let output = runner(&folder, &args);
     let table = String::from_utf8(output.stdout).unwrap();
@@ -172,13 +173,13 @@ fn the_example_passes_as_a_stand_in() {
 fn a_failure_shows_what_differed_and_leaks_nothing() {
     let folder = Folder::new("fails");
     let mode = json!({"again": true, "title": "http://127.0.0.1/#open=leaked-ticket"});
-    folder.settings(&[("kbp", mode)], "");
+    folder.settings(&[("wmh", json!({})), ("kbp", mode)], "");
     let args = ["run", "--settings", "igk.toml", "--out", "out"];
     let output = runner(&folder, &args);
     let table = String::from_utf8(output.stdout).unwrap();
     assert_eq!(output.status.code(), Some(1), "{table}");
     // 何が違い、どの呼び出しで、どこに残したか。
-    let what = "守りあり: 確かめ「送り直しの後の投入」（呼び出し8「送り直しの後（一覧）」）: 期待は [\"A\"]、実際は [\"A\",\"B\"]";
+    let what = "守りあり: 確かめ「送り直しの後の投入」（呼び出し12「送り直しの後（一覧）」）: 期待は [\"A\"]、実際は [\"A\",\"B\"]";
     assert!(table.contains(what), "{table}");
     let id = "S7-capture-reply-with-1-2`";
     let shown = |line: &str| line.contains("守りあり") && line.ends_with(id);
@@ -296,6 +297,7 @@ fn subtle_faults_do_not_pass() {
         ("lost", Fail, "送り直しの後の投入"),
         ("unindexed", Fail, "resolve と show の答えの違い"),
         ("bad_b", Fail, "送り直しの投入の中身"),
+        ("source", Fail, "show と links の発端の違い"),
         // 正しい製品。本文を `\uXXXX` で書き、逆の順に答え、決めた呼び出しの回数、文の中のID、場所が変わる。
         ("good", Outcome::Pass, ""),
         ("wrongref", Fail, "1回目の投入の中身"),
@@ -314,9 +316,13 @@ fn subtle_faults_do_not_pass() {
                 let products = [("kbp", json!({"probe": probe})), ("wmh", json!({}))];
                 let settings = folder.settings(&products, "");
                 // `prep` から後は、数え方と関わらない。
-                let made = if index < 9 { capture_reply_lost } else { short };
+                let made = if index < 10 {
+                    capture_reply_lost
+                } else {
+                    short
+                };
                 let mut scenario = made();
-                scenario.plan.uses.push("wmh");
+                scenario.plan.uses = vec!["wmh", "kbp"];
                 if probe == "good" {
                     scenario.plan.varies.push(Varies {
                         product: "wmh",

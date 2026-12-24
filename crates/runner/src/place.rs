@@ -120,6 +120,10 @@ impl Place {
             fs::write(place.dir.join("relay").join(name), value.to_string()).map_err(failed)
         };
         write("relay.json", relay)?;
+        // KBPは、`PATH` より先に、設定に書いた場所を見る。
+        let wmh = place.relay("wmh");
+        let config = format!("wmh = {}\n", json!(wmh.to_string_lossy()));
+        fs::write(place.dir.join("config/kbp.toml"), config).map_err(failed)?;
         if !faults.is_empty() {
             write("faults.json", json!({ "faults": faults }))?;
         }

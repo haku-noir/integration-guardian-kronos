@@ -2,15 +2,50 @@
 
 use serde_json::{Value, json};
 
-use crate::actor::{Entries, named};
+use crate::actor::{Entries, Person, named};
 use crate::plan::Unguarded;
 use crate::scenario::Scenario;
-
-const PERSON: &str = "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK";
-const LEAD: &str = "wmh:actor/01QAP36BD0GTZ9MNBP5MRPMC16";
+use crate::trial::{Step, Trial};
 
 pub fn all() -> Vec<Scenario> {
     vec![capture_reply_lost()]
+}
+
+/// 変更の返事にある、初めの対象の参照。
+fn made(reply: &Value) -> Value {
+    reply["data"]["items"][0]["ref"].clone()
+}
+
+/// WMHとKBPの領域を作り、つなぐ。管理者と、投入するエージェントの担当を返す。
+pub fn set_up(t: &Trial) -> Step<(String, String)> {
+    let text = |value: &Value| {
+        let found = value.as_str().map(str::to_owned);
+        found.ok_or_else(|| format!("担当の参照がない: {value}"))
+    };
+    let change = |who: &Person, product, label: &str, words: &[&str], input| {
+        let ask = who.ask(product, label, words).op(&t.id()).input(input);
+        ask.run()?.succeeded()?.reply()
+    };
+    let nobody = t.person("");
+    let input = json!({"admin_name": "架空の利用者"});
+    let reply = change(&nobody, "wmh", "WMHを作る", &["init"], input)?;
+    let admin = text(&reply["data"]["admin"])?;
+    let person = t.person(&admin);
+    let add = |name: &str, kind: &str| {
+        let input = json!({"name": name, "kind": kind});
+        text(&made(&change(
+            &person,
+            "wmh",
+            name,
+            &["actor", "add"],
+            input,
+        )?))
+    };
+    let automation = add("KBPの自動処理", "automation")?;
+    let agent = add("架空の担当", "agent")?;
+    let input = json!({"admin": admin, "automation": automation});
+    change(&nobody, "kbp", "KBPを作る", &["init"], input)?;
+    Ok((admin, agent))
 }
 
 /// IGK-3：投入の返事が届かず、同じ操作IDで送り直しても、投入は1件だけ残る。
@@ -20,7 +55,7 @@ pub fn capture_reply_lost() -> Scenario {
         &["IGK-3"],
         "投入を保存した後、返事の前に落ちて、送り直す",
     )
-    .uses(&["kbp"])
+    .uses(&["wmh", "kbp"])
     .fault(
         &["1回目"],
         json!({"name": "返事を捨てる", "product": "kbp", "op": "capture", "do": "drop_reply"}),
@@ -35,6 +70,7 @@ pub fn capture_reply_lost() -> Scenario {
         "送り直しの投入の中身",
         "送り直しの後の一覧",
         "resolve と show の答えの違い",
+        "show と links の発端の違い",
     ])
     .unguarded(
         Unguarded::new("送り直しの操作IDを新しくする")
@@ -49,14 +85,14 @@ pub fn capture_reply_lost() -> Scenario {
             .falls("送り直しの後の一覧", json!(["A", "B"])),
     )
     .steps(|t| {
-        let (agent, person) = (t.agent("claude", LEAD)?, t.person(PERSON));
+        let (admin, lead) = set_up(t)?;
+        let (agent, person) = (t.agent("claude", &lead)?, t.person(&admin));
         let (op, source) = (t.id(), agent.source());
         let body = "架空の気づき";
         let send = |label| {
             let ask = agent.ask("kbp", label, &["capture"]).op(&op);
             ask.input(json!({ "body": body })).run()
         };
-        let made = |reply: &Value| reply["data"]["items"][0]["ref"].clone();
         let content = |entries: &Entries, entry: &Value| {
             let entry = entry.as_str().unwrap_or_default();
             entries.saved.get(entry).cloned()
@@ -93,6 +129,14 @@ pub fn capture_reply_lost() -> Scenario {
             "resolve と show の答えの違い",
             &after.links,
             split,
+            json!([]),
+        );
+        let differ = before.sources_differ.iter().chain(&after.sources_differ);
+        let differ = named(differ, &names);
+        t.check(
+            "show と links の発端の違い",
+            &after.links,
+            differ,
             json!([]),
         );
         Ok(())
