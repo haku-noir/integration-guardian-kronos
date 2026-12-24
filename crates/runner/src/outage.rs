@@ -17,7 +17,7 @@ use crate::scenario::Scenario;
 use crate::scenarios::{Stage, made};
 use crate::sends::answer;
 use crate::trial::{Step, Trial};
-use crate::versions::{NEW, OLD, Version, to_update, turn, turned, unturned};
+use crate::versions::{NEW, OLD, REFUSED, Version, to_update, turn, turned, unturned};
 
 /// 台本の印。
 const STOP: &str = "<止めるWMH>";
@@ -125,7 +125,19 @@ pub fn all() -> Vec<Scenario> {
     ];
     let version = "WMHが対応しない版に替わった後に、前に確かめた担当が投入する";
     let version = scenario("S9-known", &["IGK-10"], version, puts, true, Same);
-    vec![new, known, retired, unknown, version]
+
+    // 断っている間は何も残らず、戻れば、同じ操作IDで通る。
+    let told = [(REFUSED.0, REFUSED.1, &[][..]), OK];
+    let puts = vec![
+        first,
+        ("古い版", "合わない間", Other, Says(OLD), told),
+        ("新しい版", "合わない間", Other, Says(NEW), told),
+        ("戻った後", "合わない間", Other, Up, [OK, OK]),
+    ];
+    let title =
+        "WMHが対応しない版に替わった後に、まだ確かめていない担当が投入し、戻ってから送り直す";
+    let fresh = scenario("S9-new", &["IGK-10"], title, puts, false, Same);
+    vec![new, known, retired, unknown, version, fresh]
 }
 
 /// `ends` なら、初めの投入の後に、担当の活動を終えさせる。

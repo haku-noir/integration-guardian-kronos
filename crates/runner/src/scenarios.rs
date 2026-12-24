@@ -11,6 +11,7 @@ use crate::restore;
 use crate::scenario::Scenario;
 use crate::sends::Sent;
 use crate::trial::{Step, Trial};
+use crate::versions;
 
 pub fn all() -> Vec<Scenario> {
     use Sent::{Capture, ProposalAccept, RunReport, TaskAccept, TaskAdd};
@@ -35,6 +36,7 @@ pub fn all() -> Vec<Scenario> {
         one_after_another("S10-init-wmh-first", ["wmh", "kbp"]),
         one_after_another("S10-init-kbp-first", ["kbp", "wmh"]),
     ]);
+    all.push(versions::init());
     all.extend(restore::all());
     all.extend(copies::all());
     all

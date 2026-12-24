@@ -4,13 +4,17 @@
 //! 形は、今の版のまま。
 
 use std::collections::BTreeSet;
+use std::fs;
 
 use serde_json::{Value, json};
 
 use crate::PRODUCTS;
 use crate::actor::list;
 use crate::plan::{BY_PRODUCT, Unguarded};
-use crate::scenario::Draft;
+use crate::scenario::{Draft, Scenario};
+use crate::scenarios::Stage;
+use crate::sends::answer;
+use crate::settings::files;
 use crate::trial::{Step, Trial};
 
 /// 台本の印。
@@ -22,6 +26,9 @@ const ROW: &str = "WMHの版を替える";
 pub type Version = (&'static str, &'static str);
 pub const OLD: Version = ("0.8", "WMH");
 pub const NEW: Version = ("0.10", "KBP");
+
+/// 相手に尋ねないと決められない操作の、断りの記号と終了コード。S9の期待は、ここだけに書く。
+pub const REFUSED: (&str, i64) = ("unsupported", 2);
 
 /// 版を替える台本の行を足す。効くのは、[`turn`] で版を渡している間だけ。
 pub fn turned(draft: Draft) -> Draft {
@@ -66,6 +73,84 @@ pub fn to_update(reply: &Value) -> Value {
         .map(str::to_ascii_uppercase)
         .collect();
     json!(found)
+}
+
+const CHECKS: [&str; 3] = ["init の答え", "更新する製品", "残ったもの"];
+/// `init` の呼び出しと、そのときWMHが名乗る版。
+const INITS: [(&str, Option<Version>); 3] = [
+    ("古い版", Some(OLD)),
+    ("新しい版", Some(NEW)),
+    ("戻った後", None),
+];
+
+/// 合わない版のWMHにつなぐ `kbp init`。断っている間は何も残らず、戻れば、同じ操作IDで通る。
+pub fn init() -> Scenario {
+    let title = "対応しない版のWMHに kbp init でつなぎ、戻ってから送り直す";
+    let [answers, update, left] = expected(false);
+    let draft = Scenario::draft("S9-init", &["IGK-10"], title).uses(&["wmh", "kbp"]);
+    let unguarded = unturned("init", 1, &[INITS[0].0, INITS[1].0]);
+    let unguarded = unguarded.falls(CHECKS[0], answers);
+    let unguarded = unguarded.falls(CHECKS[1], update).falls(CHECKS[2], left);
+    let guarded = turned(draft).checks(&CHECKS).unguarded(unguarded);
+    guarded.steps(inits)
+}
+
+/// [`CHECKS`] の値。`checked` は、KBPが版の違いを見ているか。
+fn expected(checked: bool) -> [Value; 3] {
+    let [mut answers, mut update, mut left] = [(); 3].map(|()| json!({}));
+    for (name, version) in INITS {
+        let old = version.filter(|_| checked).map(|(_, old)| old);
+        answers[name] = json!(if old.is_some() { REFUSED } else { ("ok", 0) });
+        update[name] = json!(Vec::from_iter(old));
+        left[name] = match old {
+            Some(_) => json!([]),
+            None => json!(["KBPのデータ", "cosmos.toml"]),
+        };
+    }
+    [answers, update, left]
+}
+
+fn inits(t: &Trial) -> Step<()> {
+    let stage = Stage::new(t, false)?;
+    let add = stage.person.ask("wmh", "自動処理", &["actor", "add"]);
+    let add = add.input(json!({"name": "KBPの自動処理", "kind": "automation"}));
+    let automation = stage.change(add)?["data"]["items"][0]["ref"].clone();
+    // `cosmos.toml` は先に `wmh init` が作るので、KBPの設定のフォルダを分けて、作ったかを見る。
+    let config = t.place.dir.join("config-kbp");
+    fs::create_dir(&config)
+        .and_then(|()| fs::copy(t.place.dir.join("config/kbp.toml"), config.join("kbp.toml")))
+        .map_err(|e| format!("KBPの設定を分けられない: {e}"))?;
+    let op = t.id();
+    let [mut answers, mut update, mut left] = [(); 3].map(|()| json!({}));
+    let mut last = None;
+    for (name, version) in INITS {
+        turn(t, version)?;
+        let ask = t.person("").ask("kbp", name, &["init"]).op(&op);
+        let ask = ask.env("KBP_CONFIG", &config);
+        let call = ask
+            .input(json!({"admin": stage.admin, "automation": automation}))
+            .run()?;
+        let reply = call.reply()?;
+        answers[name] = json!([answer(&reply), call.exit()]);
+        update[name] = to_update(&reply);
+        let mut data = files(&t.place.dir.join("data/cosmos"))?;
+        data.retain(|file| !file.starts_with("main/underworld/"));
+        let mut made = files(&config)?;
+        made.retain(|file| file != "kbp.toml");
+        if !data.is_empty() {
+            made.insert(0, "KBPのデータ".to_owned());
+        }
+        left[name] = json!(made);
+        last = Some(call);
+    }
+    let call = last.ok_or("init がない")?;
+    for (name, (seen, told)) in CHECKS
+        .into_iter()
+        .zip([answers, update, left].into_iter().zip(expected(true)))
+    {
+        t.check(name, &call, seen, told);
+    }
+    Ok(())
 }
 
 /// 約束の例の文、製品の文、製品を示さない文、両方を挙げる文。
