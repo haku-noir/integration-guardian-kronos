@@ -11,6 +11,7 @@
 ```sh
 runner list
 runner run --settings igk.toml --out results/one
+runner race-init --settings igk.toml --out results/race --times 20
 ```
 
 | 指定 | 内容 |
@@ -26,6 +27,10 @@ runner run --settings igk.toml --out results/one
 | 1 | 不合格 |
 | 2 | 無効。使い方と設定の誤りも含む |
 | 3 | 代役で合格。製品がつながったとは言えない |
+
+### 同時の `init`（`race-init`）
+
+`wmh init` と `kbp init` を、別々のデータの根元で同時に始めることを、`--times` の回数（初めは20）だけ繰り返す。毎回、「作った」と答えたのがちょうど1つで、`cosmos.toml` がその場所を指し、負けた側が何も残さず `blocked` で断ったかを見る。どちらが勝つかは毎回変わり、守りを外した流れも作れないので、シナリオにはせず、結果は `race.json` だけに書く。中継役は通さない。
 
 ### igk.toml
 
@@ -99,7 +104,7 @@ stand_in = false
 
 | フォルダ | 内容 |
 |---|---|
-| `data/cosmos`、`config` | データの根元と、設定のフォルダ。`kbp.toml` に、`wmh` の場所として中継役を書いておく |
+| `data/cosmos`、`config` | データの根元と、設定のフォルダ。`kbp.toml` に、`wmh` の場所として中継役を書き、WMHを待つ上限を30秒にしておく（混んだPCで、待ちきれずに断ることがないように） |
 | `real/<製品>` | 製品の写し。隣どうしで見つからないように、製品ごとに分ける |
 | `relay`、`records` | 中継役と台本、その記録 |
 | `remote.git` | 偽の送り先（空のGitリポジトリ） |
@@ -132,7 +137,9 @@ Scenario::draft("S7-capture-reply", &["IGK-3"], "投入を保存した後、返�
 | 道具 | 内容 |
 |---|---|
 | `t.agent("claude", 担当)`、`t.person(人)` | エージェントと人。`ask(製品, 呼び出しの名前, 引数)` で呼ぶ |
-| `set_up(t)` | WMHとKBPの領域を作ってつなぎ、管理者とエージェントの担当を返す。担当の参照は、毎回変わる |
+| `Stage::new(t, KBPも使うか)` | WMHの領域と担当を作り、使うならKBPもつなぐ。担当の参照は、毎回変わる |
+| `person.position(名前)`、`person.log(名前, 位置)` | WMHの今の位置と、その後に残ったものの全部。`changes` と `history` が食い違えば誤りにし、中身は `show` で読む |
+| `Unguarded` の `.without(行の名前)` | 守りを外した流れで、守りありの台本の行を外す。別の行に置き換えるときに使う |
 | `agent.source()`、`agent.next_turn()` | 今のTurnの参照と、次のTurnへ進むこと |
 | `.op(操作ID)`、`.input(JSON)`、`.run()` | 呼び出しに足すものと、終わりまで待つこと |
 | `call.reply()`、`call.real_reply()` | 呼ぶ側に届いた返事と、台本で替える前の返事 |
@@ -153,6 +160,7 @@ Scenario::draft("S7-capture-reply", &["IGK-3"], "投入を保存した後、返�
 - 標準入力は渡さない（`--match -` は使えない）。`--input` は、ファイルで渡す。
 - 裏で動くものを強制終了したとき、その製品が行っていた呼び出しは、終わりの記録がなくても誤りにしない。
 - 書き出しに、IDがそのまま出ない製品では、投入を数えられない。
+- WMHに残ったもののうち、`changes` と `history` の両方から漏れたものは、見つけられない。`export` ができたら、書き出しから数える形に直す。
 - 製品が、ほかの製品を呼ぶときに渡す `--data` は、確かめない。
 - 製品が、中継役を通らずに相手を呼んだことは、記録に残らない。
 - 製品が自分から行った呼び出しの間で、そこで初めて出るIDを取り違えても、2回の比べでは気付かない。

@@ -2,13 +2,30 @@
 
 use serde_json::{Value, json};
 
-use crate::actor::{Entries, Person, named};
+use crate::actor::{Agent, Ask, Entries, Person, named};
+use crate::init::one_after_another;
 use crate::plan::Unguarded;
 use crate::scenario::Scenario;
+use crate::sends::Sent;
 use crate::trial::{Step, Trial};
 
 pub fn all() -> Vec<Scenario> {
-    vec![capture_reply_lost()]
+    use Sent::{Capture, RunReport, TaskAccept, TaskAdd};
+    vec![
+        capture_reply_lost(),
+        TaskAdd.reply_lost("S7-task-add", "起票を保存した後、返事の前に落ちて、送り直す"),
+        RunReport.reply_lost("S7-run-report", "報告を保存した後、返事の前に落ちて、送り直す"),
+        TaskAccept.reply_lost(
+            "S7-task-accept",
+            "受入を保存した後、返事の前に落ちて、送り直す。守りを外しても受入は1回なので、答えで見る",
+        ),
+        Capture.stopped_before("S7-before-capture", "投入の、保存の前に落ちて、送り直す"),
+        TaskAdd.stopped_before("S7-before-task-add", "起票の、保存の前に落ちて、送り直す"),
+        RunReport.stopped_before("S7-before-run-report", "報告の、保存の前に落ちて、送り直す"),
+        TaskAccept.stopped_before("S7-before-task-accept", "受入の、保存の前に落ちて、送り直す"),
+        one_after_another("S10-init-wmh-first", ["wmh", "kbp"]),
+        one_after_another("S10-init-kbp-first", ["kbp", "wmh"]),
+    ]
 }
 
 /// 変更の返事にある、初めの対象の参照。
@@ -16,36 +33,71 @@ fn made(reply: &Value) -> Value {
     reply["data"]["items"][0]["ref"].clone()
 }
 
-/// WMHとKBPの領域を作り、つなぐ。管理者と、投入するエージェントの担当を返す。
-pub fn set_up(t: &Trial) -> Step<(String, String)> {
-    let text = |value: &Value| {
-        let found = value.as_str().map(str::to_owned);
-        found.ok_or_else(|| format!("担当の参照がない: {value}"))
-    };
-    let change = |who: &Person, product, label: &str, words: &[&str], input| {
-        let ask = who.ask(product, label, words).op(&t.id()).input(input);
-        ask.run()?.succeeded()?.reply()
-    };
-    let nobody = t.person("");
-    let input = json!({"admin_name": "架空の利用者"});
-    let reply = change(&nobody, "wmh", "WMHを作る", &["init"], input)?;
-    let admin = text(&reply["data"]["admin"])?;
-    let person = t.person(&admin);
-    let add = |name: &str, kind: &str| {
-        let input = json!({"name": name, "kind": kind});
-        text(&made(&change(
-            &person,
-            "wmh",
-            name,
-            &["actor", "add"],
-            input,
-        )?))
-    };
-    let automation = add("KBPの自動処理", "automation")?;
-    let agent = add("架空の担当", "agent")?;
-    let input = json!({"admin": admin, "automation": automation});
-    change(&nobody, "kbp", "KBPを作る", &["init"], input)?;
-    Ok((admin, agent))
+/// 用意のできた場所。
+pub struct Stage<'t> {
+    t: &'t Trial<'t>,
+    /// 管理者と、エージェント。
+    pub person: Person<'t>,
+    pub agent: Agent<'t>,
+    /// それぞれの担当の参照。
+    pub admin: String,
+    pub lead: String,
+    /// `wmh init` の直後の位置。用意したものも、この後の変化に入る。
+    pub since: String,
+}
+
+impl<'t> Stage<'t> {
+    /// WMHの領域と担当を作る。`with_kbp` なら、KBPの領域も作り、WMHにつなぐ。
+    pub fn new(t: &'t Trial, with_kbp: bool) -> Step<Stage<'t>> {
+        let text = |value: &Value| {
+            let found = value.as_str().map(str::to_owned);
+            found.ok_or_else(|| format!("担当の参照がない: {value}"))
+        };
+        let nobody = t.person("");
+        let init = nobody.ask("wmh", "WMHを作る", &["init"]);
+        let init = init.input(json!({"admin_name": "架空の利用者"}));
+        let admin = text(&change(t, init)?["data"]["admin"])?;
+        let person = t.person(&admin);
+        let since = if with_kbp {
+            String::new()
+        } else {
+            person.position("初めの位置")?
+        };
+        let add = |name: &str, kind: &str| {
+            let ask = person.ask("wmh", name, &["actor", "add"]);
+            text(&made(&change(
+                t,
+                ask.input(json!({"name": name, "kind": kind})),
+            )?))
+        };
+        if with_kbp {
+            let automation = add("KBPの自動処理", "automation")?;
+            let init = nobody.ask("kbp", "KBPを作る", &["init"]);
+            change(
+                t,
+                init.input(json!({"admin": admin, "automation": automation})),
+            )?;
+        }
+        let lead = add("架空の担当", "agent")?;
+        let agent = t.agent("claude", &lead)?;
+        Ok(Stage {
+            t,
+            person,
+            agent,
+            admin,
+            lead,
+            since,
+        })
+    }
+
+    /// 用意のための変更。成功していなければ、続けられない。
+    pub fn change(&self, ask: Ask) -> Step<Value> {
+        change(self.t, ask)
+    }
+}
+
+fn change(t: &Trial, ask: Ask) -> Step<Value> {
+    ask.op(&t.id()).run()?.succeeded()?.reply()
 }
 
 /// IGK-3：投入の返事が届かず、同じ操作IDで送り直しても、投入は1件だけ残る。
@@ -85,8 +137,7 @@ pub fn capture_reply_lost() -> Scenario {
             .falls("送り直しの後の一覧", json!(["A", "B"])),
     )
     .steps(|t| {
-        let (admin, lead) = set_up(t)?;
-        let (agent, person) = (t.agent("claude", &lead)?, t.person(&admin));
+        let Stage { agent, person, .. } = Stage::new(t, true)?;
         let (op, source) = (t.id(), agent.source());
         let body = "架空の気づき";
         let send = |label| {

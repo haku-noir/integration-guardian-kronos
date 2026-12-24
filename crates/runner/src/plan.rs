@@ -45,6 +45,8 @@ pub struct Varies {
 /// 守りを外した場合。
 pub struct Unguarded {
     pub about: &'static str,
+    /// 守りありの台本から外す行の名前。
+    pub without: Vec<&'static str>,
     pub faults: Vec<Fault>,
     /// 落ちるはずの確かめと、そのときの値。
     pub falls: Vec<(&'static str, Value)>,
@@ -54,9 +56,16 @@ impl Unguarded {
     pub fn new(about: &'static str) -> Unguarded {
         Unguarded {
             about,
+            without: Vec::new(),
             faults: Vec::new(),
             falls: Vec::new(),
         }
+    }
+
+    /// 守りありの台本の行を、名前で指して外す。別の行に置き換えるときに使う。
+    pub fn without(mut self, name: &'static str) -> Unguarded {
+        self.without.push(name);
+        self
     }
 
     pub fn fault(mut self, at: &[&'static str], row: Value) -> Unguarded {
@@ -89,8 +98,12 @@ pub struct Plan {
 impl Plan {
     /// この流れで中継役に渡す台本。
     pub fn faults(&self, guarded: bool) -> Vec<&Fault> {
-        let extra = self.unguarded.faults.iter().filter(|_| !guarded);
-        self.faults.iter().chain(extra).collect()
+        let Unguarded {
+            without, faults, ..
+        } = &self.unguarded;
+        let kept = |fault: &&Fault| guarded || !without.contains(&fault.name());
+        let extra = faults.iter().filter(|_| !guarded);
+        self.faults.iter().filter(kept).chain(extra).collect()
     }
 
     /// 書き方の誤り。1つでもあれば、流さずに無効とする。
@@ -121,7 +134,12 @@ impl Plan {
         wrong(self.checks.is_empty(), "確かめることがない");
         wrong(repeats(self.checks.iter()), "確かめの名前が重なる");
 
-        let faults = self.faults(false);
+        let faults: Vec<&Fault> = self.faults.iter().chain(&self.unguarded.faults).collect();
+        let known = |name: &&str| self.faults.iter().any(|fault| fault.name() == *name);
+        wrong(
+            !self.unguarded.without.iter().all(known),
+            "外すと書いた台本の行が、守りありの台本にない",
+        );
         wrong(self.unguarded.faults.is_empty(), "守りを外す台本の行がない");
         wrong(
             faults

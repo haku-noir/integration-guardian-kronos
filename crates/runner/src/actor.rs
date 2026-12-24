@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fmt::{self, Formatter};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::de::{Error, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -57,6 +57,12 @@ impl<'t> Ask<'t> {
 
     pub fn input(mut self, input: Value) -> Ask<'t> {
         self.input = Some(input);
+        self
+    }
+
+    /// 環境変数を1つ替える。場所の外は指せない。
+    pub fn env(mut self, name: &str, value: &Path) -> Ask<'t> {
+        self.env.insert(name.to_owned(), value.into());
         self
     }
 
@@ -204,7 +210,7 @@ pub struct Entries {
 }
 
 /// 聞いた参照の順に並べた項目。返事の順番は、約束で決まっていない。
-fn in_order(items: &Value, asked: &[&String]) -> Step<Vec<Value>> {
+pub(crate) fn in_order(items: &Value, asked: &[&String]) -> Step<Vec<Value>> {
     let told: BTreeMap<&str, &Value> = list(items)
         .filter_map(|item| Some((item["ref"].as_str()?, item)))
         .collect();
@@ -249,7 +255,7 @@ pub fn named<'r>(refs: impl IntoIterator<Item = &'r String>, names: &[(&str, &Va
     json!(names)
 }
 
-fn list(value: &Value) -> impl Iterator<Item = &Value> {
+pub(crate) fn list(value: &Value) -> impl Iterator<Item = &Value> {
     value.as_array().into_iter().flatten()
 }
 

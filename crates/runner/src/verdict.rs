@@ -508,8 +508,22 @@ mod tests {
     }
 
     #[test]
+    fn a_row_can_be_replaced_when_the_guard_is_removed() {
+        let mut plan = plan();
+        let names = |plan: &Plan, guarded| {
+            let faults = plan.faults(guarded).into_iter();
+            faults.map(|f| f.name().to_owned()).collect::<Vec<_>>()
+        };
+        assert_eq!(names(&plan, false), ["捨てる", "外す"]);
+        plan.unguarded.without.push("捨てる");
+        assert_eq!(names(&plan, true), ["捨てる"]);
+        assert_eq!(names(&plan, false), ["外す"]);
+        assert!(plan.mistakes().is_empty());
+    }
+
+    #[test]
     fn a_badly_written_scenario_is_invalid() {
-        let changes: [fn(&mut Plan); 16] = [
+        let changes: [fn(&mut Plan); 17] = [
             |p| p.id = "a/b",
             |p| p.rules.clear(),
             |p| p.rules.push("IGK-13"),
@@ -518,6 +532,7 @@ mod tests {
             |p| p.checks.clear(),
             |p| p.checks.push("数"),
             |p| p.unguarded.faults.clear(),
+            |p| p.unguarded.without.push("ない行"),
             |p| p.unguarded.falls.clear(),
             |p| p.unguarded.falls.push(("ない", json!(1))),
             |p| p.faults[0].at.clear(),

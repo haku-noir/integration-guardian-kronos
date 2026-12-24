@@ -8,9 +8,9 @@ use std::sync::LazyLock;
 use regex::{NoExpand, Regex};
 use serde_json::Value;
 
-/// 値の全体が、IDか参照のもの。
+/// 値の全体が、IDか参照か、変化の位置（`<ID>:<番号>`）のもの。
 static ID: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^(?:[a-z]+:[a-z_]+/)?([0-7][0-9A-HJKMNP-TV-Z]{25})(?:@\d+)?(?:#.*)?$")
+    Regex::new(r"^(?:[a-z]+:[a-z_]+/)?([0-7][0-9A-HJKMNP-TV-Z]{25})(?:@\d+|:\d+)?(?:#.*)?$")
         .expect("決まった正規表現")
 });
 /// 値の全体が、時刻のもの。
@@ -140,6 +140,7 @@ mod tests {
     fn only_ids_times_and_the_place_are_leveled() {
         let row = json!({
             "a": {"ref": format!("kbp:entry/{A}@2"), "rev": 17, "at": "2030-04-01T10:34:00.000Z"},
+            "position": format!("{A}:34"),
             "paths": [r"C:\t\one\turn\a.json", "C:/t/one/turn", r"C:/t\one", format!("投入{A}です")],
             // 毎回変わってよいと分からないもの。
             "text": ["[1, 2]", "期限 2030-04-01T10:34:00.000Z", format!("投入{B}です")],
@@ -148,6 +149,7 @@ mod tests {
             level(&row),
             json!({
                 "a": {"ref": "kbp:entry/<ID1>@2", "rev": 17, "at": "<時刻>"},
+                "position": "<ID1>:34",
                 "paths": [r"<場所>\turn\a.json", "<場所>/turn", "<場所>", "投入<ID1>です"],
                 "text": ["[1, 2]", "期限 2030-04-01T10:34:00.000Z", format!("投入{B}です")],
             })

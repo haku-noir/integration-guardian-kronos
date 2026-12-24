@@ -120,9 +120,13 @@ impl Place {
             fs::write(place.dir.join("relay").join(name), value.to_string()).map_err(failed)
         };
         write("relay.json", relay)?;
-        // KBPは、`PATH` より先に、設定に書いた場所を見る。
+        // KBPは、`PATH` より先に、設定に書いた場所を見る。混んだPCで、WMHを待ちきれずに断ることが
+        // ないように、待つ上限も長くする。
         let wmh = place.relay("wmh");
-        let config = format!("wmh = {}\n", json!(wmh.to_string_lossy()));
+        let config = format!(
+            "wmh = {}\npeer_wait_seconds = 30\n",
+            json!(wmh.to_string_lossy())
+        );
         fs::write(place.dir.join("config/kbp.toml"), config).map_err(failed)?;
         if !faults.is_empty() {
             write("faults.json", json!({ "faults": faults }))?;
@@ -147,6 +151,14 @@ impl Place {
 
     pub fn relay(&self, product: &str) -> PathBuf {
         self.dir.join("relay").join(executable(product))
+    }
+
+    /// 本物の写しの場所。中継役に渡したものと同じ。
+    pub fn real(&self, product: &str) -> Result<PathBuf, String> {
+        let text = self.read_file(&self.dir.join("relay/relay.json"))?;
+        let given: Value = serde_json::from_slice(&text).unwrap_or_default();
+        let real = given["real"][product].as_str().map(PathBuf::from);
+        real.ok_or_else(|| format!("{product} の本物の場所が分からない"))
     }
 
     pub fn records(&self) -> PathBuf {

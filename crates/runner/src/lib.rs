@@ -2,6 +2,7 @@
 
 pub mod actor;
 pub mod calls;
+pub mod init;
 pub mod order;
 pub mod place;
 pub mod plan;
@@ -10,11 +11,13 @@ pub mod report;
 pub mod same;
 pub mod scenario;
 pub mod scenarios;
+pub mod sends;
 pub mod settings;
 pub mod suite;
 pub mod trial;
 pub mod ulid;
 pub mod verdict;
+pub mod wmh;
 
 /// 3製品。
 pub const PRODUCTS: [&str; 3] = ["wmh", "kbp", "acz"];

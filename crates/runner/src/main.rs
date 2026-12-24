@@ -3,15 +3,18 @@
 use std::env;
 use std::ffi::OsString;
 use std::fs::{self, File};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::exit;
 use std::thread;
 
+use runner::report::Report;
 use runner::settings::Settings;
-use runner::{process, scenarios, suite};
+use runner::{init, process, scenarios, suite, ulid};
+use serde_json::json;
 
 const USAGE: &str = "使い方:
   runner run --settings <設定> --out <結果のフォルダ> [--only <番号>]... [--jobs <同時に流す数>]
+  runner race-init --settings <設定> --out <結果のフォルダ> [--times <回数>]
   runner list";
 /// 使い方の誤りも、何も確かめていないので、無効と同じにする。
 const INVALID: i32 = 2;
@@ -31,7 +34,8 @@ fn main() {
             }
             Ok(0)
         }
-        "run" => run(rest),
+        "run" => run(rest, false),
+        "race-init" => run(rest, true),
         _ => Err(USAGE.to_owned()),
     };
     exit(result.unwrap_or_else(|message| {
@@ -40,8 +44,9 @@ fn main() {
     }));
 }
 
-fn run(args: &[OsString]) -> Result<i32, String> {
-    let (mut settings, mut out, mut only) = (None, None, Vec::new());
+/// `racing` なら、シナリオではなく、同時の `init` を繰り返す。
+fn run(args: &[OsString], racing: bool) -> Result<i32, String> {
+    let (mut settings, mut out, mut only, mut times) = (None, None, Vec::new(), 20);
     let mut jobs = thread::available_parallelism().map_or(2, |n| n.get() / 2);
     for pair in args.chunks(2) {
         let [name, value] = pair else {
@@ -51,6 +56,8 @@ fn run(args: &[OsString]) -> Result<i32, String> {
         match &*name.to_string_lossy() {
             "--settings" => settings = Some(PathBuf::from(value)),
             "--out" => out = Some(PathBuf::from(value)),
+            "--times" if racing => times = text.parse().map_err(|_| USAGE.to_owned())?,
+            _ if racing => return Err(USAGE.to_owned()),
             "--only" => only.push(text.into_owned()),
             "--jobs" => jobs = text.parse().map_err(|_| USAGE.to_owned())?,
             _ => return Err(USAGE.to_owned()),
@@ -77,11 +84,42 @@ fn run(args: &[OsString]) -> Result<i32, String> {
     lock.try_lock()
         .map_err(|_| "結果のフォルダを、ほかの実行が使っている")?;
     // 前の結果を、今回のものと取り違えないようにする。
-    if out.join("result.json").exists() || out.join("passed.json").exists() {
+    if ["result.json", "passed.json", "race.json"]
+        .iter()
+        .any(|name| out.join(name).exists())
+    {
         return Err("結果のフォルダに、前の結果がある".into());
     }
-    let report = suite::run(&Settings::load(&settings)?, &chosen, jobs);
+    let settings = Settings::load(&settings)?;
+    if racing {
+        return race(&settings, &out, times);
+    }
+    let report = suite::run(&settings, &chosen, jobs);
     print!("{}", report.table(whole));
     report.write(&out, whole)?;
+    Ok(report.exit())
+}
+
+/// 結果は `race.json` だけに書く。守りを外した流れがないので、合格の記録には入れない。
+fn race(settings: &Settings, out: &Path, times: usize) -> Result<i32, String> {
+    let id = ulid::new();
+    let mut report = Report::new(settings, &id);
+    let (outcome, told) = init::race(settings, &id, times);
+    settings.unchanged()?;
+    report.stop(outcome, Vec::new());
+    let mut used = init::PAIR
+        .iter()
+        .filter_map(|name| settings.products.get(name));
+    report.stand_in = used.any(|product| product.stand_in);
+    let of = |key: &str| report.body[key].clone();
+    let body = json!({"outcome": of("outcome"), "stand_in": report.stand_in, "race": told,
+                      "products": of("products"), "igk": of("igk"), "contracts": of("contracts"),
+                      "started_at": of("started_at"), "ended_at": of("ended_at")});
+    println!(
+        "同時の init: {:#}",
+        json!({"outcome": outcome, "race": told})
+    );
+    fs::write(out.join("race.json"), format!("{body:#}\n"))
+        .map_err(|e| format!("結果を書けない: {e}"))?;
     Ok(report.exit())
 }

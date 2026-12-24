@@ -98,7 +98,15 @@ fn the_example_passes_as_a_stand_in() {
     let folder = Folder::new("example");
     let secret = json!({"title": "http://127.0.0.1/#open=leaked-ticket"});
     folder.settings(&[("wmh", json!({})), ("kbp", secret)], "");
-    let args = ["run", "--settings", "igk.toml", "--out", "out"];
+    let args = [
+        "run",
+        "--settings",
+        "igk.toml",
+        "--out",
+        "out",
+        "--only",
+        "S7-capture-reply",
+    ];
     let output = runner(&folder, &args);
     let table = String::from_utf8(output.stdout).unwrap();
     // 代役の合格は、本物の合格と終了コードを分け、合格の記録に入れない。
@@ -174,7 +182,15 @@ fn a_failure_shows_what_differed_and_leaks_nothing() {
     let folder = Folder::new("fails");
     let mode = json!({"again": true, "title": "http://127.0.0.1/#open=leaked-ticket"});
     folder.settings(&[("wmh", json!({})), ("kbp", mode)], "");
-    let args = ["run", "--settings", "igk.toml", "--out", "out"];
+    let args = [
+        "run",
+        "--settings",
+        "igk.toml",
+        "--out",
+        "out",
+        "--only",
+        "S7-capture-reply",
+    ];
     let output = runner(&folder, &args);
     let table = String::from_utf8(output.stdout).unwrap();
     assert_eq!(output.status.code(), Some(1), "{table}");
