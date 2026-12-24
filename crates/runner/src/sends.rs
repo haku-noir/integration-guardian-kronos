@@ -567,7 +567,7 @@ fn strs(words: &[String]) -> Vec<&str> {
 }
 
 /// 変更の返事にある、`of` の種類の、初めの参照。
-fn first(reply: &Value, of: &str) -> Step<String> {
+pub(crate) fn first(reply: &Value, of: &str) -> Step<String> {
     let mut refs = list(&reply["data"]["items"]).filter_map(|item| item["ref"].as_str());
     let found = refs.find(|entry| kind(entry) == of);
     let found = found.ok_or_else(|| format!("返事に {of} がない: {reply}"))?;
