@@ -276,3 +276,45 @@ fn start(t: &Trial, label: &str, port: u16) -> Step<usize> {
         thread::sleep(PAUSE);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 3つのうち1つでも、偽のものでなければ動かさない。書いていないと、本物が `PATH` から見つかる。
+    #[test]
+    fn a_real_provider_is_never_started() {
+        let dir = std::env::temp_dir().join(format!("igk-desk-{}", std::process::id()));
+        for name in ["real", "relay", "config", "work"] {
+            fs::create_dir_all(dir.join(name)).unwrap();
+        }
+        let place = Place { dir: dir.clone() };
+        let real = dir.join(format!("real/acz{EXE_SUFFIX}"));
+        let relay = json!({"real": {"acz": real}}).to_string();
+        fs::write(dir.join("relay/relay.json"), relay).unwrap();
+        assert!(configure(&place).unwrap_err().contains("fake-claude"));
+        for (_, fake) in FAKES {
+            fs::write(exe_at(&place, fake), "").unwrap();
+        }
+        configure(&place).unwrap();
+        assert_eq!(only_fakes(&place), Ok(()));
+        let config = dir.join("config/acz.toml");
+        let good = fs::read_to_string(&config).unwrap();
+        for (name, fake) in FAKES {
+            let line = good.lines().find(|line| line.starts_with(name)).unwrap();
+            for other in [
+                "",
+                &format!("{name} = \"{name}\""),
+                &line.replace(fake, name),
+            ] {
+                fs::write(&config, good.replace(line, other)).unwrap();
+                assert!(only_fakes(&place).unwrap_err().contains(name), "{other}");
+            }
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn exe_at(place: &Place, name: &str) -> PathBuf {
+        place.dir.join(format!("real/{name}{EXE_SUFFIX}"))
+    }
+}

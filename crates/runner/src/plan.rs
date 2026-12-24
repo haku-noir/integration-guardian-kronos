@@ -8,6 +8,7 @@ use crate::PRODUCTS;
 use crate::place::is_fixed;
 
 /// 中継役の台本の1行と、それが起きるはずの呼び出し。
+#[derive(Clone)]
 pub struct Fault {
     /// 進行役の呼び出しの名前。ここに書いた呼び出しのすべてで起き、ほかでは起きない。
     pub at: Vec<&'static str>,
@@ -18,7 +19,15 @@ impl Fault {
     pub fn name(&self) -> &str {
         self.row["name"].as_str().unwrap_or_default()
     }
+
+    /// 中継役ではなく、進行役が起こす（`"product": "desk"`）。ACZの口は、中継役を通らないため。
+    pub fn by_runner(&self) -> bool {
+        self.row["product"] == "desk"
+    }
 }
+
+/// 進行役が起こせること。`drop_reply` は返事を捨て、`new_op` は操作IDを作り直す。
+const BY_RUNNER: [&str; 2] = ["drop_reply", "new_op"];
 
 /// 製品が自分から行った呼び出しを指すときの名前。
 pub const BY_PRODUCT: &str = "製品からの呼び出し";
@@ -150,6 +159,18 @@ impl Plan {
         wrong(
             repeats(faults.iter().map(|f| f.name())),
             "台本の行の名前が重なる",
+        );
+        let desk = |fault: &&&Fault| fault.by_runner();
+        let does = |fault: &&Fault| BY_RUNNER.iter().any(|act| fault.row["do"] == *act);
+        wrong(
+            !faults.iter().filter(desk).all(does),
+            "進行役に起こせない失敗がある",
+        );
+        // 守りを外す前の比べ方が、中継役を通る呼び出しと混ざる形に、まだ対応していない。
+        wrong(
+            faults.iter().any(|fault| desk(&fault))
+                && (self.uses != ["acz"] || !faults.iter().all(|fault| desk(&fault))),
+            "進行役が起こす失敗は、ACZだけのシナリオでしか使えない",
         );
         let moves = |fault: &&Fault| {
             let named = |key: &str, test: fn(&str) -> bool| {

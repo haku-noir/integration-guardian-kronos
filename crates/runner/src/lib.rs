@@ -26,6 +26,7 @@ pub mod scenarios;
 pub mod sends;
 pub mod settings;
 pub mod suite;
+pub mod told;
 pub mod trial;
 pub mod ulid;
 pub mod verdict;
