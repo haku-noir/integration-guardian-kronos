@@ -207,6 +207,7 @@
 | `backup restore` | `backup`（控えの番号）か `place` | `accept_loss` |
 | `export` | `to`（書き出すファイル） | — |
 
+- 親、目標、結ぶ相手、待つ相手、受け入れる報告、置き換える文書のように、対象の全体を指す項目には、箇所を付けられない。付ければ `invalid_input` で断る。版は省ける。付けたときは、今の版なら通し、違えば `conflict` で読み直しを求める。
 - `run report` の `artifacts` に挙げる `ref` は、成果物の版まで。版の全体を挙げるので、箇所（`#line=5` など）を付ければ `invalid_input` で断る。
 - `run report` の `artifacts` で、前からある成果物（`artifact`）に新しい版を足すときは、`kind` を渡せない。種類は変えられないため、渡せば `invalid_input` で断る。
 - `init` に、操作する人の指定は要らない。

@@ -3335,7 +3335,7 @@
         "type": "array",
         "items": {
          "type": "string",
-         "pattern": "^wmh:(goal)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?(#.+)?$"
+         "pattern": "^wmh:(goal)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?$"
         }
        }
       },
@@ -3439,7 +3439,7 @@
         "type": "array",
         "items": {
          "type": "string",
-         "pattern": "^wmh:(goal)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?(#.+)?$"
+         "pattern": "^wmh:(goal)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?$"
         }
        }
       },
@@ -3526,7 +3526,7 @@
     },
     "child": {
      "type": "string",
-     "pattern": "^wmh:(goal)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?(#.+)?$"
+     "pattern": "^wmh:(goal)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?$"
     },
     "remove": {
      "type": "boolean"
@@ -3664,7 +3664,7 @@
        "type": "array",
        "items": {
         "type": "string",
-        "pattern": "^wmh:(goal|task)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?(#.+)?$"
+        "pattern": "^wmh:(goal|task)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?$"
        }
       },
       "person_only": {
@@ -3806,7 +3806,7 @@
           "type": "array",
           "items": {
            "type": "string",
-           "pattern": "^wmh:(goal|task)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?(#.+)?$"
+           "pattern": "^wmh:(goal|task)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?$"
           }
          },
          "person_only": {
@@ -3950,7 +3950,7 @@
      "type": "array",
      "items": {
       "type": "string",
-      "pattern": "^wmh:(goal|task)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?(#.+)?$"
+      "pattern": "^wmh:(goal|task)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?$"
      }
     },
     "person_only": {
@@ -4053,7 +4053,7 @@
         "properties": {
          "question": {
           "type": "string",
-          "pattern": "^wmh:(question)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?(#.+)?$"
+          "pattern": "^wmh:(question)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?$"
          },
          "expect": {
           "type": "integer",
@@ -4183,7 +4183,7 @@
      "anyOf": [
       {
        "type": "string",
-       "pattern": "^wmh:(task)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?(#.+)?$"
+       "pattern": "^wmh:(task)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?$"
       },
       {
        "type": "null"
@@ -4194,7 +4194,7 @@
      "type": "array",
      "items": {
       "type": "string",
-      "pattern": "^wmh:(goal)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?(#.+)?$"
+      "pattern": "^wmh:(goal)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?$"
      }
     },
     "projects": {
@@ -4308,7 +4308,7 @@
      "anyOf": [
       {
        "type": "string",
-       "pattern": "^wmh:(task)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?(#.+)?$"
+       "pattern": "^wmh:(task)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?$"
       },
       {
        "type": "null"
@@ -4319,7 +4319,7 @@
      "type": "array",
      "items": {
       "type": "string",
-      "pattern": "^wmh:(goal)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?(#.+)?$"
+      "pattern": "^wmh:(goal)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?$"
      }
     },
     "projects": {
@@ -4413,7 +4413,7 @@
       },
       "on": {
        "type": "string",
-       "pattern": "^wmh:(question)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?(#.+)?$"
+       "pattern": "^wmh:(question)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?$"
       },
       "text": {
        "type": "string"
@@ -4444,7 +4444,7 @@
    "properties": {
     "on": {
      "type": "string",
-     "pattern": "^wmh:(task)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?(#.+)?$"
+     "pattern": "^wmh:(task)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?$"
     },
     "kind": {
      "enum": [
@@ -4470,7 +4470,7 @@
    "properties": {
     "report": {
      "type": "string",
-     "pattern": "^wmh:(report)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?(#.+)?$"
+     "pattern": "^wmh:(report)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?$"
     },
     "meets_current": {
      "type": "boolean"
@@ -4518,7 +4518,7 @@
      "type": "array",
      "items": {
       "type": "string",
-      "pattern": "^wmh:(task)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?(#.+)?$"
+      "pattern": "^wmh:(task)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?$"
      }
     },
     "end_runs": {
@@ -4577,7 +4577,7 @@
     },
     "corrects": {
      "type": "string",
-     "pattern": "^wmh:(report)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?(#.+)?$"
+     "pattern": "^wmh:(report)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?$"
     },
     "executor": {
      "$ref": "#/$defs/actor_ref"
@@ -4604,7 +4604,7 @@
         "properties": {
          "artifact": {
           "type": "string",
-          "pattern": "^wmh:(artifact)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?(#.+)?$"
+          "pattern": "^wmh:(artifact)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?$"
          },
          "place": {
           "type": "string"
@@ -4968,7 +4968,7 @@
     },
     "replaced_by": {
      "type": "string",
-     "pattern": "^wmh:(doc)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?(#.+)?$"
+     "pattern": "^wmh:(doc)/[0-9A-HJKMNP-TV-Z]{26}(@[1-9][0-9]*)?$"
     },
     "note": {
      "type": "string"
