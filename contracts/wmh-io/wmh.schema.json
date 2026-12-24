@@ -4591,7 +4591,7 @@
         "properties": {
          "ref": {
           "type": "string",
-          "pattern": "^wmh:(artifact)/[0-9A-HJKMNP-TV-Z]{26}@[1-9][0-9]*(#.+)?$"
+          "pattern": "^wmh:(artifact)/[0-9A-HJKMNP-TV-Z]{26}@[1-9][0-9]*$"
          }
         },
         "required": [

@@ -207,6 +207,7 @@
 | `backup restore` | `backup`（控えの番号）か `place` | `accept_loss` |
 | `export` | `to`（書き出すファイル） | — |
 
+- `run report` の `artifacts` に挙げる `ref` は、成果物の版まで。版の全体を挙げるので、箇所（`#line=5` など）を付ければ `invalid_input` で断る。
 - `run report` の `artifacts` で、前からある成果物（`artifact`）に新しい版を足すときは、`kind` を渡せない。種類は変えられないため、渡せば `invalid_input` で断る。
 - `init` に、操作する人の指定は要らない。
 - `grant take-over` は、管理者が権利を引き取る、WMHだけの操作。

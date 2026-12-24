@@ -290,9 +290,10 @@ example("history.ok", "いつ、誰が、何をしたか。版が決まったこ
 example("history.report-returned", "差し戻された報告の履歴。差し戻しと理由は、報告の側に残る", [r("R1")], {"ref": r("R1"), "events": [
     event(55, "created", r("R1"), "K", "h10", turn("K", 11), None, "pending"),
     event(58, "acceptance", r("R1"), "L", "h3", turn("L", 11), "pending", "returned", W["R1"]["returned"]["reason"])]}, env=CLAUDE)
-example("diff.task", "Taskの二つの版の違い", [r("T2", 1), r("T2", 2)], {"from": r("T2", 1), "to": r("T2", 2), "changes": [
+example("diff.task", "Taskの二つの版の違い。参照する資料は、第2版で足した", [r("T2", 1), r("T2", 2)], {"from": r("T2", 1), "to": r("T2", 2), "changes": [
     {"field": "conditions", "before": ["撮影日のある写真は、その日付を読み取る"],
-     "after": ["撮影日のある写真は、その日付を読み取る", "撮影日のない写真は、日付なしとして残す"]}]}, env=CLAUDE)
+     "after": ["撮影日のある写真は、その日付を読み取る", "撮影日のない写真は、日付なしとして残す"]},
+    {"field": "inputs", "before": [], "after": [r("N1", 2)]}]}, env=CLAUDE)
 example("diff.doc", "文書の二つの版の違い", [r("N1", 1), r("N1", 2)], {"from": r("N1", 1), "to": r("N1", 2), "changes": [
     {"field": "body", "before": None, "after": None,
      "unified": "@@ -3 +3 @@\n-写真の中の記録を先に見る。なければ、ファイルの更新日を使う。\n+写真の中の記録を先に見る。なければ、日付なしとする。ファイルの更新日は使わない。\n"}]},
@@ -375,8 +376,8 @@ example("task-check.missing", "依頼に足りないもの", [r("T4")], {"ref": 
 example("task-check.notes", "依頼はできるが、気を付けること", [r("T12", 1)], {"ref": r("T12", 1), "can_ready": True, "missing": [],
         "notes": [{"code": "not_for_all_providers", "message": "codex には送れない"},
                   {"code": "no_assignee", "message": "担当が決まっていない"}]}, env=CLAUDE)
-def use(key, role, to, match="object", other=False):
-    return {"ref": cur(key), "role": role, "title": W[key]["title"], "state": W[key]["state"], "to": to, "match": match, "other_version": other}
+def use(key, role, to, match="object", other=False, at=None):
+    return {"ref": at or cur(key), "role": role, "title": W[key]["title"], "state": W[key]["state"], "to": to, "match": match, "other_version": other}
 
 
 example("links.ok", "その参照を使っている対象", [r("N1")], {"ref": r("N1"), "items": [
@@ -389,10 +390,30 @@ example("links.range", "映像の一時点から、その時刻を含む区間�
             use(k, role, r(a, v) + part, "overlap" if part else "whole", v != 2) for k, role, a, v, part in USES]}, env=CLAUDE)
 example("links.restricted", "使っている側に制限があるときも、参照と値だけを分ける", [r("N3")], {"ref": r("N3"), "items": [], "restricted": [line("T12", 1)]}, actor="K",
         env=WITH_FILE, ai_file=([{"ai": ALLOW}], [{"ai": ALLOW}]))
-example("links.thread", "ほかの製品の参照も、文字列で引ける。箇所を省くと、そのThreadの全部", ["acz:thread/" + ulid("thread-K"), "--limit", "2"],
-        {"ref": "acz:thread/" + ulid("thread-K"), "items": [
-            use("E2", "source", W["E2"]["source"]), use("Q1", "source", W["Q1"]["source"])]}, env=CLAUDE,
-        more={"limited": 9, "withheld": 0, "next": W["Q1"]["id"]})
+def said_by_k():
+    """実装担当のThreadを発端にする操作が、変えたもののすべて。使った時の版を付け、更新の新しい順に並べる。
+
+    実行の開始は実行を、報告は実行、報告、成果物、成功ならTaskも変える。T2は、初めの実行と同じ発端で引き受けている。
+    """
+    found = {("T2", 1, W["E1"]["source"])}
+    for key, o in W.items():
+        if o["kind"] == "question" and o["by"] == "K":
+            found.add((key, 1, o["source"]))
+        if o["kind"] == "run" and o["executor"] == "K":
+            found.add((key, None, o["source"]))
+            if o["report"]:
+                told = W[o["report"]]
+                parts = [(key, None), (o["report"], None)] + told["artifacts"]
+                parts += [(o["task"], o["tver"])] if o["state"] == "succeeded" else []
+                found |= {(k, v, told["source"]) for k, v in parts}
+    order = sorted(found, key=lambda own: (W[own[0]]["updated"], W[own[0]]["id"]), reverse=True)
+    return [use(k, "source", to, at=r(k, v)) for k, v, to in order]
+
+
+SAID = said_by_k()
+example("links.thread", "ほかの製品の参照も、文字列で引ける。箇所を省くと、そのThreadの全部。発端は、その操作が変えたもののすべてについて、使った時の版を付けて返す",
+        ["acz:thread/" + ulid("thread-K"), "--limit", "2"], {"ref": "acz:thread/" + ulid("thread-K"), "items": SAID[:2]}, env=CLAUDE,
+        more={"limited": len(SAID) - 2, "withheld": 0, "next": SAID[1]["ref"].split("/")[1].split("@")[0]})
 GEN = ulid("generation", 0)
 example("changes.start", "今の位置だけを知る。全体を読む前に呼ぶ", [], {"position": GEN + ":412", "items": []}, actor="U", env={"WMH_FOR": "human"})
 example("changes.ok", "位置の後に変わったもの。題と要点は含めない", ["--after", GEN + ":407"], {"position": GEN + ":412", "items": [

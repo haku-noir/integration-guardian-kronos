@@ -43,12 +43,12 @@ def enum(*v):
     return {"enum": list(v)}
 
 
-def wref(*kinds, version=False):
-    """WMHの参照。version=True なら版まで要る。今の値だけの種類（NOW）は、版も箇所も持たない。"""
+def wref(*kinds, version=False, spot=True):
+    """WMHの参照。version=True なら版まで要る。spot=False なら箇所を付けられない。今の値だけの種類（NOW）は、版も箇所も持たない。"""
     kinds = kinds or KINDS
     now, rest = [k for k in kinds if k in NOW], [k for k in kinds if k not in NOW]
     v = "@[1-9][0-9]*" if version else "(@[1-9][0-9]*)?"
-    parts = (["%s/%s" % (now[0] if len(now) == 1 else "(%s)" % "|".join(now), ULID)] if now else []) + (["(%s)/%s%s(#.+)?" % ("|".join(rest), ULID, v)] if rest else [])
+    parts = (["%s/%s" % (now[0] if len(now) == 1 else "(%s)" % "|".join(now), ULID)] if now else []) + (["(%s)/%s%s%s" % ("|".join(rest), ULID, v, "(#.+)?" if spot else "")] if rest else [])
     return {"type": "string", "pattern": "^wmh:%s$" % (parts[0] if len(parts) == 1 else "(%s)" % "|".join(parts))}
 
 
@@ -291,7 +291,7 @@ inputs = {
     "run start": obj({}),
     "run report": obj({"result": enum("succeeded", "failed", "interrupted"), "summary": SUMMARY, "body": S},
                       dict({"checked": S, "unchecked": S, "corrects": wref("report"), "executor": ref("actor_ref"),
-                       "artifacts": arr({"anyOf": [obj({"ref": wref("artifact", version=True)}),
+                       "artifacts": arr({"anyOf": [obj({"ref": wref("artifact", version=True, spot=False)}),
                                                    obj({"artifact": wref("artifact"), "place": S}, {k: v for k, v in artifact_new.items() if k != "kind"}, extra=False),
                                                    obj({"title": TITLE, "kind": S, "place": S}, artifact_new)]})}, **vis)),
     "run settle": obj({"to": enum("unknown", "failed", "interrupted"), "reason": S}),
