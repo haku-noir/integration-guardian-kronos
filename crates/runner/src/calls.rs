@@ -231,10 +231,13 @@ impl Left {
                 row[key] = decoded_at(key, &end[key]);
             }
             // 控えのファイルの名前には、作った時刻の分と、同じ分の中の番号が入る。
-            for at in ["/data/backup/place", "/data/previous_place"] {
-                let place = row["stdout"].pointer_mut(at);
-                if let Some(place) = place.filter(|place| place.is_string()) {
-                    *place = json!("<控えの場所>");
+            // 台本の行を使うと、呼ぶ側に渡した返事も、`sent` に残る。
+            for reply in ["/stdout", "/sent/stdout"] {
+                for at in ["/data/backup/place", "/data/previous_place"] {
+                    let place = row.pointer_mut(&format!("{reply}{at}"));
+                    if let Some(place) = place.filter(|place| place.is_string()) {
+                        *place = json!("<控えの場所>");
+                    }
                 }
             }
             if did.labels.contains_key(&call) {
@@ -515,6 +518,7 @@ mod tests {
         let trace = |stdout: Value| {
             let (mut left, did) = left();
             left.rows[3]["stdout"] = json!(stdout.to_string());
+            left.rows[3]["sent"] = json!({"stdout": stdout.to_string()});
             left.trace(&plan(), &did, &mut Leveler::new(""))
         };
         let reply = |at: &str| json!({"data": {"backup": {"place": at}, "previous_place": at}});

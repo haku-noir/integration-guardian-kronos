@@ -319,7 +319,7 @@ impl Stage<'_> {
     }
 
     /// 控えを作り、その番号を返す。
-    fn backup(&self, product: &'static str) -> Step<String> {
+    pub(crate) fn backup(&self, product: &'static str) -> Step<String> {
         let ask = self
             .person
             .ask(product, "控えを作る", &["backup", "create"]);
