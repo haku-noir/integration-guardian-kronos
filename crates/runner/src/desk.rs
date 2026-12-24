@@ -111,12 +111,19 @@ impl<'t> Desk<'t> {
         let mut told = json!({"label": label, "method": method, "path": path, "body": body});
         let mut given = body;
         if let Some((name, act)) = self.t.fault(label) {
-            told["fault"] = json!(name);
-            // 処理が済むまで待ち、返事は記録にだけ残して、手順には渡さない。
-            told["dropped"] = json!(act == "drop_reply");
-            if let (Some(given), "new_op") = (&mut given, act.as_str()) {
-                given["operation"] = json!(self.t.id());
-                told["called"] = given.clone();
+            // 起こせなかった失敗には名前を書かない。起きていないとして、無効になる。
+            match (act.as_str(), &mut given) {
+                // 処理が済むまで待ち、返事は記録にだけ残して、手順には渡さない。
+                ("drop_reply", _) => {
+                    told["fault"] = json!(name);
+                    told["dropped"] = json!(true);
+                }
+                ("new_op", Some(given)) => {
+                    given["operation"] = json!(self.t.id());
+                    told["fault"] = json!(name);
+                    told["called"] = given.clone();
+                }
+                _ => {}
             }
         }
         let answer = self
@@ -140,7 +147,16 @@ impl<'t> Desk<'t> {
 
     /// 台本を置いた作業場所を登録し、会話を作る。
     pub fn talk(&self, folder: &str, provider: &str, script: &[Value]) -> Step<Talk> {
-        fake::script(self.t.place, folder, script)?;
+        let label = format!("{folder}の台本");
+        let mut told = json!({"label": label, "script": script});
+        let mut script = script.to_vec();
+        if let Some((name, _)) = self.t.fault(&label).filter(|(_, act)| act == "skip_ask")
+            && fake::skip_ask(&mut script)
+        {
+            told["fault"] = json!(name);
+        }
+        fake::script(self.t.place, folder, &script)?;
+        self.t.tell(told)?;
         let made = |what: &str, path: &str, body: Value| -> Step<String> {
             let label = format!("{folder}の{what}");
             let reply = fine(&self.change(&label, path, &self.t.id(), body)?)?;

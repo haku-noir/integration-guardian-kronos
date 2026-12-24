@@ -125,6 +125,13 @@ fn a_data_root_outside_the_place_stops_the_call() {
     assert!(check(&["version"]).is_err());
     fs::remove_file(&config).unwrap();
 
+    // 置くのは、場所の中の、まだないファイルだけ。
+    let planted = place.plant("work/a/b", "中身").unwrap();
+    assert_eq!(read(planted.into()), "中身");
+    assert!(place.plant("work/a/b", "").is_err());
+    assert!(place.plant("../outside", "").is_err());
+    assert!(!stage.0.join("places/outside").exists());
+
     // フォルダを、外へのリンクに替えたもの。リンクを作れない環境では、この部分だけ試さない。
     let file = place.dir.join("turn/a.json");
     fs::write(&file, "中身").unwrap();

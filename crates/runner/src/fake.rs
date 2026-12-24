@@ -27,6 +27,20 @@ pub fn script(place: &Place, folder: &str, lines: &[Value]) -> Step<()> {
         .map_err(|e| format!("偽のプロバイダの台本を置けない: {e}"))
 }
 
+/// すぐ後に `run` がある `ask` を発言に替え、尋ねずに動かす台本にする。替えたかを返す。
+///
+/// 消すだけでは、`run` が、その前にある別の `ask` の実行とみなされることがある。
+pub fn skip_ask(lines: &mut [Value]) -> bool {
+    let mut found = false;
+    for at in 1..lines.len() {
+        if lines[at]["do"] == "run" && lines[at - 1]["do"] == "ask" {
+            lines[at - 1] = json!({"do": "say", "text": "尋ねずに動かします"});
+            found = true;
+        }
+    }
+    found
+}
+
 /// 起動ごとの記録。まだ起動していなければ、空。
 fn launches(place: &Place, folder: &str) -> Step<Vec<Vec<Value>>> {
     let folder = place.work().join(folder).join(format!("{SCRIPT}.records"));
@@ -56,6 +70,13 @@ pub fn inputs(place: &Place, folder: &str) -> Step<Value> {
     Ok(launches.iter().map(texts).collect())
 }
 
+/// 偽のプロバイダが、実際に動かしたコマンドの数。
+pub fn ran(place: &Place, folder: &str) -> Step<usize> {
+    let launches = launches(place, folder)?;
+    let rows = launches.iter().flatten();
+    Ok(rows.filter(|row| row["kind"] == "command").count())
+}
+
 /// 標準入力の1行が利用者の入力なら、その文。書き方は、プロバイダごとに違う。
 fn input(row: &Value) -> Option<Value> {
     let line = &row["line"];
@@ -78,6 +99,16 @@ fn input(row: &Value) -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_ask_before_a_run_is_skipped() {
+        let line = |act: &str| json!({ "do": act });
+        let mut lines = ["ask", "ask", "run", "ask"].map(line);
+        assert!(skip_ask(&mut lines));
+        let acts = lines.each_ref().map(|line| line["do"].as_str().unwrap());
+        assert_eq!(acts, ["ask", "say", "run", "ask"]);
+        assert!(!skip_ask(&mut [line("ask"), line("say"), line("run")]));
+    }
 
     /// 3種の入力を起動ごとに読み、書きかけと、ほかの行は数えない。
     #[test]
@@ -107,9 +138,11 @@ mod tests {
         write("launch-003/000001.json", stdin(codex));
         let agy = json!({"method": "session/prompt", "params": {"prompt": text}});
         write("launch-004/000001.json", stdin(agy));
+        write("launch-004/000002.json", json!({"kind": "command"}));
         write("session-x.json", user("起動の外"));
         let expected = json!([["一", "二"], [], ["三"], ["三"]]);
         assert_eq!(inputs(&place, "a"), Ok(expected));
+        assert_eq!(ran(&place, "a"), Ok(1));
         fs::remove_dir_all(dir).unwrap();
     }
 }

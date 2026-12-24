@@ -281,8 +281,12 @@ impl<'t> Trial<'t> {
 
     /// 作業フォルダに、合図の空のファイルを置く。
     pub fn put(&self, folder: &str, name: &str) -> Step<()> {
-        let path = self.place.work().join(folder).join(name);
-        fs::write(path, "").map_err(|e| format!("合図を置けない: {e}"))
+        self.plant(&format!("work/{folder}/{name}"), "").map(drop)
+    }
+
+    /// 場所の中に、まだないファイルを置く。返すのは、その絶対パス（`/` 区切り）。
+    pub fn plant(&self, name: &str, text: &str) -> Step<String> {
+        self.place.plant(name, text)
     }
 
     /// 確かめたことを残す。`call` は、もとにした呼び出し。

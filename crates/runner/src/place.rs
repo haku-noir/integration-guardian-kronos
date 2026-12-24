@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::ffi::OsString;
 use std::fs;
-use std::io;
+use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf, absolute};
 use std::process::{Command, Stdio};
 use std::sync::LazyLock;
@@ -289,6 +289,18 @@ impl Place {
             }
         }
         Ok(found)
+    }
+
+    /// まだないファイルを、場所の中に作る。返すのは、その絶対パス（`/` 区切り）。
+    pub fn plant(&self, name: &str, text: &str) -> Result<String, String> {
+        let failed = |e: io::Error| format!("ファイルを置けない（{name}）: {e}");
+        let path = self.dir.join(name);
+        let folder = path.parent().unwrap_or(&self.dir);
+        self.inside("置くファイル", &path)?;
+        fs::create_dir_all(folder).map_err(failed)?;
+        let mut file = fs::File::create_new(&path).map_err(failed)?;
+        file.write_all(text.as_bytes()).map_err(failed)?;
+        Ok(path.to_string_lossy().replace('\\', "/"))
     }
 
     /// 製品のDB本体の場所と中身。触れてよいのは、この場所の中の、決まったものだけ。
