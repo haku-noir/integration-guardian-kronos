@@ -153,7 +153,7 @@
 |---|---|
 | `--as` `--decided-by` `--channel` `--source` `--expect` `--op` `--space` `--for` | 約束の3章と4章のとおり。環境変数で渡された操作する人と読む相手を、別の値に替えると `not_permitted` で断る（例は `task-add.other-actor`、`show.other-reader`）。`--for ai` に狭めることはできる（例は `show.narrower-reader`） |
 | `--input <ファイル>`、`--input -` | 下の表の項目をJSONで渡す。短いものは `--reason` のように引数でも渡せる |
-| `--dry-run` | 何が変わるかを返し、保存しない |
+| `--dry-run` | 何が変わるかを返し、保存しない。`init`・`backup create`・`export` では使えない（約束の1章） |
 | `--secret-checked` | 秘密らしい文字列を、秘密ではないと確かめた |
 
 ### 操作ごとの入力
