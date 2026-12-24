@@ -138,7 +138,9 @@ fn a_child_left_by_a_call_is_reported_with_the_call() {
         let (file, good) = (folder.join("wmh.sqlite3"), "SQLite format 3\0");
         fs::create_dir_all(&folder).unwrap();
         fs::write(&file, good).unwrap();
-        assert!(t.break_wmh().unwrap_err().contains("「版」が残っている"));
+        for refused in [t.break_wmh(), t.lose("wmh")] {
+            assert!(refused.unwrap_err().contains("「版」が残っている"));
+        }
         assert_eq!(fs::read_to_string(&file).unwrap(), good);
         Ok(())
     });

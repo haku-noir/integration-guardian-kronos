@@ -269,15 +269,36 @@ impl Place {
         fs::read(path).map_err(failed)
     }
 
-    /// WMHのDB本体を、読めない中身に替える。触れるのは、この場所の中の、決まった1つだけ。
-    pub fn break_wmh(&self) -> Result<(), String> {
-        let path = self.dir.join("data/cosmos/main/underworld/wmh.sqlite3");
+    /// 製品のDB本体の場所と中身。触れてよいのは、この場所の中の、決まったものだけ。
+    fn database(&self, product: &str) -> Result<(PathBuf, Vec<u8>), String> {
+        let path = self.dir.join("data/cosmos/main").join(match product {
+            "wmh" => "underworld/wmh.sqlite3",
+            "kbp" => "ocean/kbp.sqlite3",
+            _ => return Err(format!("DBの場所を知らない製品: {product}")),
+        });
         // リンクと、場所の外を指すものは、ここで断る。
         let text = self.read_file(&path)?;
         if !text.starts_with(b"SQLite format 3\0") {
             return Err(format!("SQLiteのDBでない: {}", path.display()));
         }
+        Ok((path, text))
+    }
+
+    /// WMHのDB本体を、読めない中身に替える。
+    pub fn break_wmh(&self) -> Result<(), String> {
+        let (path, text) = self.database("wmh")?;
         fs::write(&path, vec![0xFF; text.len()]).map_err(|e| format!("DBを壊せない: {e}"))
+    }
+
+    /// 製品のデータを、フォルダごと消す。控えも、その中にある。
+    pub fn lose(&self, product: &str) -> Result<(), String> {
+        let (path, _) = self.database(product)?;
+        let failed = |e: io::Error| format!("データを消せない: {e}");
+        let folder = path.parent().ok_or("データのフォルダがない")?;
+        if !folder.symlink_metadata().map_err(failed)?.is_dir() {
+            return Err(format!("ふつうのフォルダでない: {}", folder.display()));
+        }
+        fs::remove_dir_all(folder).map_err(failed)
     }
 
     /// リンクをたどった先が、場所の中か。

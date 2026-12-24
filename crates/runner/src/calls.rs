@@ -123,7 +123,11 @@ impl Left {
             for found in found.into_iter().flatten() {
                 let kind = text(&found["kind"]);
                 let mut message = format!("{}: {}", text(&found["at"]), text(&found["message"]));
-                if matches!(kind, "caller_input" | "unknown_op") {
+                // 約束にない操作は、シナリオに書いた呼び出しのものだけを、違反として渡し、件数を後で見る。
+                let known = (did.label(*call), product, "unknown_op");
+                let known = kind == known.2
+                    && (plan.allows.iter()).any(|a| (a.at, a.product, a.kind) == known);
+                if matches!(kind, "caller_input" | "unknown_op") && !known {
                     // 呼んだ側の誤り。
                     if let Some(label) = did.labels.get(call) {
                         problems.push(format!(
@@ -292,7 +296,7 @@ fn text(value: &Value) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::plan::{Fault, Unguarded, Varies};
+    use crate::plan::{Allowed, Fault, Unguarded, Varies};
 
     fn plan() -> Plan {
         let row = json!({"name": "捨てる", "product": "kbp", "op": "capture", "do": "drop_reply"});
@@ -454,6 +458,28 @@ mod tests {
             assert_eq!((violations.len(), problems.len()), (1, 0));
             assert_eq!(violations[0].op, "capture");
             assert_eq!(violations[0].message, "$.data: 違う");
+        }
+        // 約束にない操作は、シナリオに書いた呼び出しのものだけを、許すかを後で見る違反にする。
+        let mut plan = plan();
+        plan.allows.push(Allowed {
+            at: "1回目",
+            count: 1,
+            product: "kbp",
+            op: "",
+            kind: "unknown_op",
+            reason: "KBPだけの操作",
+        });
+        let (own, input) = ("unknown_op", "caller_input");
+        for (label, kind, expected) in [("1回目", own, 1), ("用意", own, 0), ("1回目", input, 0)]
+        {
+            let (mut left, mut did) = left();
+            did.labels.insert(1, label.to_owned());
+            left.rows[3]["check"]["violations"] = json!([{"kind": kind}]);
+            assert_eq!(
+                left.examine(&plan, true, &did).0.len(),
+                expected,
+                "{label} {kind}"
+            );
         }
         for kind in ["caller_input", "unknown_op"] {
             // 進行役の呼び方の誤りは、試験の誤り。製品の呼び方の誤りは、製品の誤り。

@@ -148,11 +148,16 @@ fn only_the_database_of_the_place_is_broken() {
     place.break_wmh().unwrap();
     assert_eq!(fs::read(&file).unwrap(), vec![0xFF; good.len()]);
 
-    fs::remove_dir_all(&folder).unwrap();
+    // 失うのも同じ。DBでなくなったものは、消さない。
+    assert!(place.lose("wmh").is_err() && place.lose("acz").is_err());
+    fs::write(&file, good).unwrap();
+    place.lose("wmh").unwrap();
+    assert!(!folder.exists() && place.dir.join("data/cosmos/main").exists());
+
     let outside = stage.0.join("wmh.sqlite3");
     fs::write(&outside, good).unwrap();
     if link(&stage.0, &folder) {
-        assert!(place.break_wmh().is_err());
+        assert!(place.break_wmh().is_err() && place.lose("wmh").is_err());
         assert_eq!(read(outside), good);
     }
 }

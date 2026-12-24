@@ -3,6 +3,7 @@
 use serde_json::{Value, json};
 
 use crate::actor::{Agent, Ask, Entries, Person, named};
+use crate::copies;
 use crate::init::one_after_another;
 use crate::outage;
 use crate::plan::Unguarded;
@@ -30,6 +31,7 @@ pub fn all() -> Vec<Scenario> {
         one_after_another("S10-init-kbp-first", ["kbp", "wmh"]),
     ]);
     all.extend(restore::all());
+    all.extend(copies::all());
     all
 }
 

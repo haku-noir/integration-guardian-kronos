@@ -97,6 +97,13 @@ impl<'t> Trial<'t> {
         found.for_each(|at| self.learn(at));
     }
 
+    /// 飛ばした番号のように、毎回変わる番号。返事で受け取った値だけを渡す。
+    pub fn learn_number(&self, value: &Value) {
+        if value.is_u64() {
+            self.learn(&value.to_string());
+        }
+    }
+
     /// 台本の印を、値に替える。次の呼び出しから効く。`None` は、印に戻す。
     pub fn mark(&self, mark: &str, value: Option<&str>) -> Step<()> {
         let calls = self.rows()?;
@@ -132,15 +139,27 @@ impl<'t> Trial<'t> {
 
     /// WMHのDBを読めなくする。製品のプロセスが残っていれば、書かずに誤りにする。
     pub fn break_wmh(&self) -> Step<()> {
+        self.quiet()?;
+        self.place.break_wmh()
+    }
+
+    /// 製品のデータと控えを、両方とも失う。製品のプロセスが残っていれば、消さずに誤りにする。
+    pub fn lose(&self, product: &str) -> Step<()> {
+        self.quiet()?;
+        self.place.lose(product)
+    }
+
+    /// 動いている製品がない。
+    fn quiet(&self) -> Step<()> {
         let until = Instant::now() + self.settings.limits.stop();
         for one in &self.state.borrow().active {
             let left = one.process.left(until)?;
             if !left.is_empty() {
                 let (label, left) = (&one.label, left.join("、"));
-                return Err(format!("DBを壊す前に、「{label}」が残っている: {left}"));
+                return Err(format!("DBに触れる前に、「{label}」が残っている: {left}"));
             }
         }
-        self.place.break_wmh()
+        Ok(())
     }
 
     /// 確かめたことを残す。`call` は、もとにした呼び出し。

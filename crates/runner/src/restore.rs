@@ -305,7 +305,7 @@ fn tighten() -> Scenario {
 
 impl Stage<'_> {
     /// 版1の作業を作り、その参照を返す。
-    fn task(&self) -> Step<String> {
+    pub(crate) fn task(&self) -> Step<String> {
         let add = self.person.ask("wmh", "作業を作る", &["task", "add"]);
         let task = json!({"title": "架空の作業", "purpose": "架空の目的", "scope": "架空の範囲",
                           "conditions": ["架空の条件"], "assignee": self.lead, "ready": true});
@@ -334,18 +334,18 @@ impl Stage<'_> {
     }
 }
 
-fn text(value: &Value) -> Step<String> {
+pub(crate) fn text(value: &Value) -> Step<String> {
     let found = value.as_str().map(str::to_owned);
     found.ok_or_else(|| format!("文字列でない: {value}"))
 }
 
 /// `ok` か、断りの記号。台本で止めたときは、返事がない。
-fn told(call: &Call) -> Value {
+pub(crate) fn told(call: &Call) -> Value {
     call.reply().map_or(json!(NONE), |reply| answer(&reply))
 }
 
 /// 戻した答えと、番号を引き継いだか。
-fn numbers(restored: &Call) -> Value {
+pub(crate) fn numbers(restored: &Call) -> Value {
     let numbers = restored.reply().map(|r| r["data"]["numbers"].clone());
     json!([told(restored), numbers.unwrap_or_default()])
 }
@@ -369,6 +369,6 @@ fn status(call: &Call) -> Step<Value> {
 }
 
 /// 開いた返事のどこかに、`words` が出るか。
-fn shows(call: &Call, words: &str) -> Step<bool> {
+pub(crate) fn shows(call: &Call, words: &str) -> Step<bool> {
     Ok(call.reply()?.to_string().contains(words))
 }
