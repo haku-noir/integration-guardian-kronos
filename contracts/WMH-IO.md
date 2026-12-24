@@ -228,6 +228,6 @@
 | `needs_person` | `grant-take-over.by-agent`、`visibility.agent-reaches-links`、`question-conclude.person-only`、`visibility.agent-loosens`、`export.by-agent`、`backup-create.to-by-agent`、`backup-restore.by-agent`、`review.by-proxy` | WMH-25、26、41 |
 | `blocked` | `task-ready.missing`、`task-accept.old-version`、`task-accept.children`、`task-cancel.running`、`run-start.waiting`、`task-depend.cancelled`、`task-edit.cycle`、`goal-achieve.unmet`、`doc-add.secret`、`actor-edit.last-admin`、`backup-restore.cannot-reapply`、`init.other-place`、`redact.count-needed` | WMH-1、2、4、5、6、15、16、18、24、27、28、37 |
 | `conflict` | `task-accept.conflict`、`question-conclude.target-changed` | WMH-1、11 |
-| `op_mismatch` | `run-start.op-mismatch` | WMH-10 |
+| `op_mismatch` | `run-start.op-mismatch`、`redact.op-mismatch` | WMH-10 |
 | `resync` | `changes.resync` | — |
 | `busy`、`unavailable`、`internal`、`unsupported` | `task-add.busy`、`resolve.unavailable`、`task-add.value-file-unreadable`、`resolve.internal`、`list.unsupported`、`resolve.newer-database` | WMH-33、38 |
