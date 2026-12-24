@@ -185,8 +185,8 @@ show_value = lambda v: v if isinstance(v, str) or v is None else json.dumps(v, e
 def inbox_item(key):
     p = P[key]
     field, before, after = p["changes"][0]
-    if p["action"] == "scope":          # 伏せられた知識：採用すると、前の値に戻る
-        before, after = DENY, p["new_ai"]
+    if p["action"] == "scope":          # 公開範囲：今の値と、採用した後の値
+        before, after = K[p["target"]]["ai"], p["new_ai"]
     x = {"kind": "proposal", "ref": pref(key), "rev": p["rev"], "title": p["title"], "summary": p["summary"], "action": p["action"], "why": p["why"],
          "why_text": WHY[p["why"]], "before": show_value(before), "after": show_value(after), "reason": p["reason"], "from": wmh(p["author"]),
          "since": p["created"], "target": kref(p["target"]) if p["target"] else None, "impact": K[p["target"]]["impact"] if p["target"] else None}
@@ -525,8 +525,8 @@ ex("capture.actor-remembered", "capture", "WMHに尋ねられない間の、前�
 ex("capture.busy", "capture", "混み合っている。ほかの変更、控え、控えから戻す操作のどれかが行われている", [], error=err("busy", "ほかの操作が書き込んでいる。同じ操作IDでやり直してください"), who="K", session=START, given=memo)
 
 # ---- 変える：変更案 ----
-ex("inbox.person", "inbox", "利用者だけが決める変更案と、まだ確かめていない代理の記録。二つ目は、エージェントが伏せた影響の大きい知識を、元に戻すかどうか", [], {"items": [
-    inbox_item("P2"), inbox_item("P4"), proxy_item("P7"), proxy_item("P8")]}, who="U", reader="human")
+ex("inbox.person", "inbox", "利用者だけが決める変更案と、まだ確かめていない代理の記録。一つ目は、公開範囲を緩めるもの。三つ目は、エージェントが伏せた影響の大きい知識を、元に戻すかどうか", [], {"items": [
+    inbox_item("P12"), inbox_item("P2"), inbox_item("P4"), proxy_item("P7"), proxy_item("P8")]}, who="U", reader="human")
 ex("proposal-show.person", "proposal show", "利用者が、採否を決める前に中身を見る", [pref("P2")], proposal("P2"), who="U", reader="human")
 ex("proposal-show.agent", "proposal show", "確認するエージェントが、根拠と機械検査の結果を見る", [pref("P1")], proposal("P1", ["K2"]), who="L", session=START)
 ex("proposal-show.stale", "proposal show", "対象の知識が先に改訂されている。直さないと採用できない", [pref("P6")], proposal("P6"), who="L", session=START)
@@ -551,8 +551,10 @@ said = ["--decided-by", wmh("U"), "--source", thread("L", 21)]
 ex("proposal-accept.by-proxy", "proposal accept", "利用者が会話で採ると答えた。担当が代わりに記録する", [pref("P2"), "--expect", "2"] + said, {"items": [
     changed(pref("P2"), "accepted", 2, 3), changed(kref("K3"), "retired", 1, 4)]}, who="L", session=START, given={},
    warnings=[("proxy_unreviewed", "代理の記録。利用者が確かめるまで「未確認」と示す", pref("P2"))])
-ex("proposal-accept.proxy-loosen", "proposal accept", "公開範囲を緩める変更は、代わりに記録できない", [pref("P4"), "--expect", "1"] + said, error=err("needs_person",
-   "公開範囲を緩める変更は、利用者が画面かコマンドで決める", rule="KBP-7", refs=[kref("K6")], next=["inbox"]), who="L", session=START, given={})
+ex("proposal-accept.withheld", "proposal accept", "送れない変更案。何の変更案か、どの知識が対象かは示さない", [pref("P4"), "--expect", "1"] + said, error=err("withheld", "claude には送れない", rule="KBP-11",
+   refs=[pref("P4")]), who="L", session=START, given={})
+ex("proposal-accept.proxy-loosen", "proposal accept", "公開範囲を緩める変更は、代わりに記録できない", [pref("P12"), "--expect", "1"] + said, error=err("needs_person",
+   "公開範囲を緩める変更は、利用者が画面かコマンドで決める", rule="KBP-7", refs=[kref("K5")], next=["inbox"]), who="L", session=START, given={})
 ex("proposal-accept.proxy-no-source", "proposal accept", "代理の記録に、発端の発言がない", [pref("P2"), "--expect", "2", "--decided-by", wmh("U")], error=err("invalid_input",
    "代わりに記録するときは、利用者の発言への参照が要る", rule="KBP-31", missing=[{"field": "source", "message": "発端の発言"}]), who="L", session=START, given={})
 ex("proposal-accept.proxy-for-agent", "proposal accept", "ほかのエージェントの判断を、代わりに記録しようとした", [pref("P1"), "--expect", "1", "--decided-by", wmh("L"), "--source", thread("K", 19)],
