@@ -432,10 +432,11 @@ example("changes.acceptance", "受入の取り消し。Taskの状態と、報告
     "position": GEN + ":415", "items": [
         {"ref": r("T6", 1), "type": "state", "source": W["T6"]["source"], "actor": r("L"), "op": ulid("h7", 97), "at": at(97)},
         {"ref": r("R4"), "type": "acceptance", "source": W["R4"]["source"], "actor": r("L"), "op": ulid("h7", 97), "at": at(97)}]}, actor="X", env=INDEX)
-example("changes.visibility", "公開範囲が変わった対象を1件ずつ返す。どこにも送れなくなったものも、参照だけは返す", ["--after", GEN + ":412", "--type", "visibility,redacted"], {
+example("changes.visibility", "公開範囲が変わった対象を1件ずつ返す。報告を厳しくすると、一緒に登録した成果物にも伝わる。どこにも送れなくなったものも、参照だけは返す", ["--after", GEN + ":412", "--type", "visibility,redacted"], {
     "position": GEN + ":416", "items": [
         {"ref": r("N1", 2), "type": "visibility", "source": W["N1"]["source"], "actor": r("U"), "op": ulid("h8", 98), "at": at(98)},
         {"ref": r("R2"), "type": "visibility", "source": W["R2"]["source"], "actor": r("U"), "op": ulid("h8", 98), "at": at(98)},
+        {"ref": r("A1", 2), "type": "visibility", "source": W["A1"]["source"], "actor": r("U"), "op": ulid("h8", 98), "at": at(98)},
         {"ref": r("N1", 1), "type": "redacted", "source": W["N1"]["source"], "actor": r("U"), "op": ulid("h9", 99), "at": at(99)}]}, actor="X", env=INDEX)
 example("changes.wait-timeout", "待っても変化がなかったとき", ["--after", GEN + ":412", "--wait", "30"], {"position": GEN + ":412", "items": []},
         actor="U", env={"WMH_FOR": "human"})
