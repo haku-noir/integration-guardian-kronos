@@ -76,6 +76,8 @@ pub struct Seen {
     pub trace: Value,
     /// 守りを外す呼び出しが始まるまでの記録。そこまで進んでいなければ `None`。
     pub start: Option<Value>,
+    /// `git` の門を通った回数。
+    pub git: usize,
 }
 
 #[derive(Debug, Clone, Serialize)]

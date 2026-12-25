@@ -1,0 +1,121 @@
+//! `git` の門。変えるのは、読む設定の場所だけ。
+
+mod common;
+
+use std::env::{self, consts::EXE_SUFFIX};
+use std::fs;
+use std::io::Write;
+use std::path::PathBuf;
+use std::process::{Command, Output, Stdio};
+
+use common::*;
+use runner::gate;
+
+struct Gate {
+    folder: Folder,
+    real: PathBuf,
+}
+
+impl Gate {
+    fn new(name: &str) -> Gate {
+        let folder = Folder::new(name);
+        for name in ["home", "work"] {
+            fs::create_dir_all(folder.0.join(name)).unwrap();
+        }
+        let real = gate::find(&env::var_os("PATH").unwrap()).unwrap();
+        gate::install(&folder.0, &launcher(), &real).unwrap();
+        Gate { folder, real }
+    }
+
+    fn at(&self, name: &str) -> String {
+        self.folder
+            .0
+            .join(name)
+            .to_string_lossy()
+            .replace('\\', "/")
+    }
+
+    /// 利用者の設定を読まない形で動かす。門には、ACZと同じように `GIT_*` を渡さない。
+    fn run(&self, gated: bool, args: &[&str], given: &[u8]) -> Output {
+        let gate = self.folder.0.join(format!("relay/git{EXE_SUFFIX}"));
+        let mut command = Command::new(if gated { &gate } else { &self.real });
+        for (name, _) in env::vars_os() {
+            if name.to_string_lossy().starts_with("GIT_") {
+                command.env_remove(name);
+            }
+        }
+        if !gated {
+            command.env("GIT_CONFIG_NOSYSTEM", "1");
+        }
+        command.env("HOME", self.at("home")).args(args);
+        command.current_dir(self.at("work")).stdin(Stdio::piped());
+        let mut child = command
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        // 読まずに終わる命令には、書けなくてよい。
+        let _ = child.stdin.take().unwrap().write_all(given);
+        child.wait_with_output().unwrap()
+    }
+}
+
+#[test]
+fn arguments_streams_and_exit_codes_pass_through() {
+    let gate = Gate::new("gate-same");
+    // 1回も通らなければ、閉じ込めたとは言えない。
+    let (count, found) = gate::passed(&gate.folder.0);
+    assert!(count == 0 && found[0].contains("1回も通っていない"));
+    let bytes: Vec<u8> = (0..=255).cycle().take(300_000).collect();
+    let odd = [
+        "rev-parse",
+        "--sq-quote",
+        "a b",
+        "",
+        "\"",
+        r"c\",
+        r#"d\" e"#,
+        "架空",
+        "*",
+        "%PATH%",
+    ];
+    let calls: [(&[&str], i32); 6] = [
+        (&["init", "--quiet", "--template=", "."], 0),
+        (&odd, 0),
+        (&["hash-object", "-w", "--stdin"], 0),
+        (
+            &[
+                "cat-file",
+                "blob",
+                "0123456789012345678901234567890123456789",
+            ],
+            128,
+        ),
+        (&["config", "--get", "no.thing"], 1),
+        (&["ない命令"], 1),
+    ];
+    for (args, code) in calls {
+        let [plain, gated] = [false, true].map(|gated| gate.run(gated, args, &bytes));
+        assert_eq!(plain, gated, "{args:?}");
+        assert_eq!(gated.status.code(), Some(code), "{args:?}");
+    }
+    let blob = gate.run(true, &["hash-object", "--stdin"], &bytes).stdout;
+    let blob = String::from_utf8(blob).unwrap();
+    assert_eq!(
+        gate.run(true, &["cat-file", "blob", blob.trim()], b"")
+            .stdout,
+        bytes
+    );
+    assert_eq!(gate::passed(&gate.folder.0), (calls.len() + 2, vec![]));
+}
+
+/// `GIT_*` を外されても、場所の外の設定は読まない。
+#[test]
+fn only_settings_inside_the_place_are_read() {
+    let gate = Gate::new("gate-config");
+    fs::write(gate.at("home/.gitconfig"), "[igk]\n\tmark = home\n").unwrap();
+    let told = gate.run(true, &["config", "--list", "--show-scope"], b"");
+    // PC全体の設定（`system`）は、1行も出ない。
+    let told = String::from_utf8(told.stdout).unwrap();
+    assert_eq!(told.trim(), "global\tigk.mark=home");
+}

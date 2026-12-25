@@ -10,6 +10,7 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
 use crate::PRODUCTS;
+use crate::gate;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -78,6 +79,8 @@ pub struct Product {
 pub struct Settings {
     /// `launch` を持つ、進行役の実行ファイル。
     pub launcher: PathBuf,
+    /// 本物の `git` の絶対パス。
+    pub git: PathBuf,
     pub relay: PathBuf,
     pub relay_sha256: String,
     pub contracts: PathBuf,
@@ -141,6 +144,7 @@ impl Settings {
         let relay = from_base(file.relay);
         Ok(Settings {
             launcher: env::current_exe().map_err(|e| format!("自分の場所が分からない: {e}"))?,
+            git: gate::find(&env::var_os("PATH").unwrap_or_default())?,
             relay_sha256: file_digest(&relay)?,
             relay,
             contracts: from_base(file.contracts),

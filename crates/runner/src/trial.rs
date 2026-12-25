@@ -16,6 +16,7 @@ use serde_json::{Map, Value, json};
 use crate::actor::list;
 use crate::calls::{self, Did, Left};
 use crate::fake;
+use crate::gate;
 use crate::http::Secret;
 use crate::marks::{self, Marked};
 use crate::place::{Place, pieces};
@@ -509,7 +510,12 @@ impl<'t> Trial<'t> {
             }
         }
 
-        if plan.uses.contains(&"acz") {
+        let mut git = 0;
+        // 版を尋ねるだけの場所には、確かめがなく、ACZのサーバーも動かさない。
+        if plan.uses.contains(&"acz") && !plan.checks.is_empty() {
+            let (count, found) = gate::passed(&place.dir);
+            git = count;
+            problems.extend(found);
             match fake::clashes(place) {
                 Ok(found) => problems.extend(found),
                 Err(message) => problems.push(message),
@@ -557,6 +563,7 @@ impl<'t> Trial<'t> {
             marks: state.marks,
             trace,
             start,
+            git,
         }
     }
 }

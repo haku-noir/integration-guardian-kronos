@@ -13,6 +13,7 @@ pub mod current;
 pub mod desk;
 pub mod fake;
 pub mod filtered;
+pub mod gate;
 pub mod hidden;
 pub mod http;
 pub mod init;
