@@ -18,6 +18,7 @@ use crate::refusal;
 use crate::restore;
 use crate::round;
 use crate::scenario::Scenario;
+use crate::search_restricted;
 use crate::search_sealed;
 use crate::sends::Sent;
 use crate::trial::{Step, Trial};
@@ -72,6 +73,7 @@ pub fn all() -> Vec<Scenario> {
     all.extend(refusal::all());
     all.extend(filtered::all());
     all.extend(search_sealed::all());
+    all.extend(search_restricted::all());
     all.extend(copies::all());
     all.extend(current::all());
     all.extend(untouched::all());
