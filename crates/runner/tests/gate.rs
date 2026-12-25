@@ -12,7 +12,7 @@ use std::thread;
 use std::time::Duration;
 
 use common::*;
-use runner::gate::{self, Hold};
+use runner::gate::{self, Hold, Reads};
 
 struct Gate {
     folder: Folder,
@@ -21,12 +21,16 @@ struct Gate {
 
 impl Gate {
     fn new(name: &str) -> Gate {
+        Gate::with(name, Reads::Inside)
+    }
+
+    fn with(name: &str, reads: Reads) -> Gate {
         let folder = Folder::new(name);
         for name in ["home", "work"] {
             fs::create_dir_all(folder.0.join(name)).unwrap();
         }
         let real = gate::find(&env::var_os("PATH").unwrap()).unwrap();
-        gate::install(&folder.0, &launcher(), &real).unwrap();
+        gate::install(&folder.0, &launcher(), &real, reads).unwrap();
         Gate { folder, real }
     }
 
@@ -213,4 +217,62 @@ fn a_gate_is_never_taken_for_the_real_one() {
     assert_eq!(gate::find(&both.unwrap()).unwrap(), gate.real);
     assert!(gate.real.is_absolute());
     assert!(gate::find(&OsString::from(Path::new(&relay))).is_err());
+}
+
+/// KBPの場所では、渡された指定のまま動かす。場所の外を読む指定と、指定のないものは、動かさずに断る。
+#[test]
+fn given_settings_are_kept_and_outside_ones_are_refused() {
+    let gate = Gate::with("gate-given", Reads::Given);
+    fs::write(gate.at("home/.gitconfig"), "[igk]\n\tmark = home\n").unwrap();
+    let (inside, outside) = (gate.at("home/.gitconfig"), gate.at("../gate-given-other"));
+    let folder = gate.at("work");
+    let names = ["GIT_CONFIG_COUNT"];
+    gate::strip(&gate.folder.0, Path::new(&folder), &names).unwrap();
+    let none = ("GIT_CONFIG_GLOBAL", "/dev/null");
+    let (no_system, home) = (("GIT_CONFIG_NOSYSTEM", "1"), gate.at("home"));
+    type Case<'c> = (&'c [(&'c str, &'c str)], Option<&'c str>);
+    let cases: [Case; 7] = [
+        (&[no_system, none], Some("")),
+        (&[no_system, ("GIT_CONFIG_GLOBAL", &inside)], Some("home")),
+        (&[no_system, ("HOME", &home)], Some("home")),
+        (&[no_system, ("GIT_CONFIG_GLOBAL", &outside)], None),
+        (
+            &[no_system, ("HOME", &home), ("XDG_CONFIG_HOME", &outside)],
+            None,
+        ),
+        (&[no_system], None),
+        (&[none], None),
+    ];
+    let exe = gate.folder.0.join(format!("relay/git{EXE_SUFFIX}"));
+    let run = |given: &[(&str, &str)], args: &[&str]| {
+        let mut command = Command::new(&exe);
+        command.env_clear().envs(given.iter().copied());
+        command.envs(env::var_os("SystemRoot").map(|root| ("SystemRoot", root)));
+        command.args(args).current_dir(gate.at("work"));
+        command.output().unwrap()
+    };
+    for (given, expected) in cases {
+        let told = run(given, &["config", "--get", "igk.mark"]);
+        let refused = told.status.code() == Some(125);
+        let text = String::from_utf8(told.stdout).unwrap();
+        assert_eq!((!refused).then_some(text.trim()), expected, "{given:?}");
+    }
+    let (count, found) = gate::passed(&gate.folder.0);
+    assert_eq!((count, found.len()), (7, 4));
+    assert!(
+        found
+            .iter()
+            .all(|one| one.contains("場所の外の設定を読むこと"))
+    );
+    // 頼んだフォルダで動かすときだけ、頼んだものを外す。
+    let more = [
+        ("GIT_CONFIG_COUNT", "1"),
+        ("GIT_CONFIG_KEY_0", "igk.mark"),
+        ("GIT_CONFIG_VALUE_0", "x"),
+    ];
+    let given = [&[no_system, none][..], &more].concat();
+    for (folder, expected) in [(folder, ""), (home, "x")] {
+        let told = run(&given, &["-C", &folder, "config", "--get", "igk.mark"]);
+        assert_eq!(String::from_utf8(told.stdout).unwrap().trim(), expected);
+    }
 }

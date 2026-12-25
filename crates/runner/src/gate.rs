@@ -1,10 +1,13 @@
-//! ACZとエージェントの `git` の前に立つ門。進行役の実行ファイルを `git` の名前で置いたものが、門になる。
+//! ACZ、KBP、エージェントの `git` の前に立つ門。進行役の実行ファイルを `git` の名前で置いたものが、門になる。
 //!
 //! ACZは、自分が動かす `git` から `GIT_*` を外し、PC全体の設定を読む。門は、読む設定の場所を場所の中に
 //! 替えて、本物をそのまま動かす。引数、標準入出力、終了コードは変えない。通ったことは、毎回記録する。
+//! KBPの場所では、KBPが渡した `GIT_*` を替えずに記録する（[`Reads::Given`]）。門のせいで、守りが強く見えない
+//! ようにするため。場所の外の設定を読む指定なら、動かさずに断る。
 //! 頼まれたときだけ、`push` を、動かす直前か、終わった直後で止める（[`hold`]）。
 //! 本物の `git` が中で動かす `git` は、門を通らないが、替えた後の環境を受け継ぐ。
 
+use std::collections::BTreeMap;
 use std::env::consts::EXE_SUFFIX;
 use std::ffi::{OsStr, OsString};
 use std::fs;
@@ -47,6 +50,11 @@ const VALUED: [&str; 7] = [
     "--config-env",
     "--attr-source",
 ];
+/// 断った記録の名前の終わりと、断ったこと。
+const REFUSALS: [(&str, &str); 2] = [
+    ("-refused.json", "との通信"),
+    ("-config.json", "の設定を読むこと"),
+];
 /// 門が、動かさずに終わるときの終了コード。
 const REFUSED: i32 = 125;
 
@@ -59,10 +67,20 @@ pub fn find(path: &OsStr) -> Result<PathBuf, String> {
     absolute(real.ok_or("`git` が見つからない")?).map_err(|e| format!("`git` の場所: {e}"))
 }
 
+/// 読む設定を、どう扱うか。
+#[derive(Clone, Copy, PartialEq)]
+pub enum Reads {
+    /// 場所の中のものに替える。ACZの場所で使う。
+    Inside,
+    /// 渡された指定のまま動かす。場所の外を読む指定なら断る。KBPの場所で使う。
+    Given,
+}
+
 /// 場所 `dir` に門を置く。`runner` は、進行役の実行ファイル。
-pub fn install(dir: &Path, runner: &Path, real: &Path) -> Result<(), String> {
+pub fn install(dir: &Path, runner: &Path, real: &Path, reads: Reads) -> Result<(), String> {
     let gate = dir.join(format!("relay/git{EXE_SUFFIX}"));
-    let config = json!({"git": real, "place": dir}).to_string();
+    let given = reads == Reads::Given;
+    let config = json!({"git": real, "place": dir, "given": given}).to_string();
     fs::create_dir_all(dir.join(RECORDS))
         .and_then(|()| crate::place::link(runner, &gate))
         .and_then(|()| fs::write(dir.join(CONFIG), config))
@@ -125,6 +143,15 @@ pub fn real(dir: &Path) -> Result<PathBuf, String> {
         .ok_or("門の設定に、`git` がない".into())
 }
 
+/// `folder` で動かす `git` から、環境変数 `names` を外す。守りを外すときだけに使う。
+pub fn strip(dir: &Path, folder: &Path, names: &[&str]) -> Result<(), String> {
+    let failed = |e: &dyn std::fmt::Display| format!("門の設定を替えられない: {e}");
+    let text = fs::read_to_string(dir.join(CONFIG)).map_err(|e| failed(&e))?;
+    let mut config: Value = serde_json::from_str(&text).map_err(|e| failed(&e))?;
+    config["strip"] = json!({"folder": folder, "names": names});
+    fs::write(dir.join(CONFIG), config.to_string()).map_err(|e| failed(&e))
+}
+
 /// 門を通った回数と、試験の側の誤り。
 ///
 /// 1回も通っていなければ、別の道で `git` が動いていて、閉じ込めたとは言えない。
@@ -137,10 +164,10 @@ pub fn passed(dir: &Path) -> (usize, Vec<String>) {
         Ok(names) => names,
         Err(message) => return (0, vec![message]),
     };
-    let refused = names.iter().filter(|name| name.ends_with("-refused.json"));
-    let refused = refused.map(|name| {
+    let refused = names.iter().filter_map(|name| {
+        let (_, why) = REFUSALS.iter().find(|one| name.ends_with(one.0))?;
         let args = fs::read_to_string(folder.join(name)).unwrap_or_default();
-        format!("`git` の門が、場所の外との通信を断った: {args}")
+        Some(format!("`git` の門が、場所の外{why}を断った: {args}"))
     });
     (names.len(), refused.collect())
 }
@@ -162,22 +189,49 @@ fn run(me: &Path, args: &[OsString]) -> Result<i32, String> {
     let at = |key: &str| config[key].as_str().map(PathBuf::from).ok_or("設定がない");
     let (real, place) = (at("git")?, at("place")?);
     let given = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
-    let astray = |name: &str| given(name).is_none_or(|to| under(to.as_ref(), &place) != Ok(true));
-    let reads = READS.into_iter().filter(|(name, _)| astray(name));
+    let inside = |to: &OsStr| under(to.as_ref(), &place) == Ok(true);
+    let astray = |name: &str| given(name).is_none_or(|to| !inside(&to));
+    let keeps = config["given"] == true;
+    let reads = READS.into_iter().filter(|(name, _)| !keeps && astray(name));
     let reads: Vec<_> = reads.map(|(name, to)| (name, place.join(to))).collect();
+    let words: Vec<String> = args.iter().map(|a| a.to_string_lossy().into()).collect();
+    let at_folder = config["strip"]["folder"].as_str();
+    let at_folder =
+        at_folder.is_some_and(|to| words.windows(2).any(|w| w[0] == "-C" && w[1] == to));
+    let strips = config["strip"]["names"].as_array().filter(|_| at_folder);
+    let strips: Vec<&str> = strips
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
     let git = || {
         let mut command = Command::new(&real);
         command.envs(reads.iter().cloned());
+        for name in &strips {
+            command.env_remove(name);
+        }
         command
     };
-    let out = outside(&git, args, &place)?;
-    let words: Vec<String> = args.iter().map(|a| a.to_string_lossy().into()).collect();
+    let astray = keeps && reads_outside(&|name| std::env::var_os(name), &inside);
+    let out = !astray && outside(&git, args, &place)?;
     let now = SystemTime::now().duration_since(UNIX_EPOCH);
     let now = now.map_err(|e| e.to_string())?.as_micros();
-    let mark = if out { "-refused" } else { "" };
-    let name = format!("{RECORDS}/{now}-{}{mark}.json", std::process::id());
+    let mark = match (astray, out) {
+        (true, _) => REFUSALS[1].0,
+        (_, true) => REFUSALS[0].0,
+        _ => ".json",
+    };
+    let name = format!("{RECORDS}/{now}-{}{mark}", std::process::id());
+    let mut told = json!(words);
+    if keeps {
+        let ours = std::env::vars().filter(|(name, _)| name.starts_with("GIT_"));
+        told = json!({"args": words, "env": ours.collect::<BTreeMap<_, _>>(), "strips": strips});
+    }
     // 記録を書けなければ、動かさない。通ったことを、数え落とさないため。
-    fs::write(place.join(name), json!(words).to_string()).map_err(|e| e.to_string())?;
+    fs::write(place.join(name), told.to_string()).map_err(|e| e.to_string())?;
+    if astray {
+        return Err("場所の外の設定を読む指定".into());
+    }
     if out {
         return Err("送り先が、試験の場所の外".into());
     }
@@ -190,6 +244,25 @@ fn run(me: &Path, args: &[OsString]) -> Result<i32, String> {
         Hold::After.wait(&place)?;
     }
     Ok(status.code().unwrap_or(REFUSED))
+}
+
+/// 渡された環境で、場所の外の設定を読むか。読む所が分からなければ、読むとみなす。
+///
+/// 場所を指していなければ、PC全体のものは決まった場所、利用者のものは `HOME` などから探される。
+fn reads_outside(
+    given: &dyn Fn(&str) -> Option<OsString>,
+    inside: &dyn Fn(&OsStr) -> bool,
+) -> bool {
+    let nothing = |to: &OsStr| ["", "/dev/null", "NUL"].iter().any(|none| to == *none);
+    let fine = |name: &str| given(name).is_some_and(|to| nothing(&to) || inside(&to));
+    let no_system = given("GIT_CONFIG_NOSYSTEM").is_some_and(|on| on == "1" || on == "true");
+    let home = given("HOME").is_some_and(|to| inside(&to))
+        && given("XDG_CONFIG_HOME").is_none_or(|to| inside(&to));
+    let global = match given("GIT_CONFIG_GLOBAL") {
+        Some(_) => fine("GIT_CONFIG_GLOBAL"),
+        None => home,
+    };
+    !(global && (no_system || fine("GIT_CONFIG_SYSTEM")))
 }
 
 /// 命令（`push` など）が、何番目の引数か。

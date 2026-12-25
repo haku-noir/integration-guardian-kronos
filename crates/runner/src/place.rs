@@ -142,9 +142,13 @@ impl Place {
             write("faults.json", script)?;
         }
 
-        // `PATH` の先頭は中継役のフォルダなので、ACZもエージェントも、門を先に見つける。
-        if uses.contains(&"acz") {
-            gate::install(&place.dir, &settings.launcher, &settings.git)?;
+        // `PATH` の先頭は中継役のフォルダなので、製品もエージェントも、門を先に見つける。
+        let reads = match (uses.contains(&"acz"), uses.contains(&"kbp")) {
+            (true, _) => Some(gate::Reads::Inside),
+            (false, kbp) => kbp.then_some(gate::Reads::Given),
+        };
+        if let Some(reads) = reads {
+            gate::install(&place.dir, &settings.launcher, &settings.git, reads)?;
         }
         let made = Command::new(&settings.git)
             .args(["init", "--quiet", "--bare", "--template=", "remote.git"])
