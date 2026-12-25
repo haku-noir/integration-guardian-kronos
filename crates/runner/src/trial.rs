@@ -15,6 +15,7 @@ use serde_json::{Map, Value, json};
 
 use crate::actor::list;
 use crate::calls::{self, Did, Left};
+use crate::fake;
 use crate::http::Secret;
 use crate::marks::{self, Marked};
 use crate::place::{Place, pieces};
@@ -498,6 +499,13 @@ impl<'t> Trial<'t> {
             match told::leaks(place, secrets) {
                 Ok(names) if names.is_empty() => {}
                 Ok(names) => problems.push(format!("鍵か符号が残った: {}", names.join("、"))),
+                Err(message) => problems.push(message),
+            }
+        }
+
+        if plan.uses.contains(&"acz") {
+            match fake::clashes(place) {
+                Ok(found) => problems.extend(found),
                 Err(message) => problems.push(message),
             }
         }
