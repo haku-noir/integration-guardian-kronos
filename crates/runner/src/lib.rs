@@ -9,6 +9,7 @@ pub mod copies;
 pub mod crowd;
 pub mod desk;
 pub mod fake;
+pub mod hidden;
 pub mod http;
 pub mod init;
 pub mod marks;
@@ -19,6 +20,7 @@ pub mod place;
 pub mod plan;
 pub mod process;
 pub mod redact;
+pub mod refusal;
 pub mod report;
 pub mod restore;
 pub mod round;
@@ -33,6 +35,7 @@ pub mod trial;
 pub mod ulid;
 pub mod verdict;
 pub mod versions;
+pub mod visibility;
 pub mod wmh;
 
 /// 3製品。

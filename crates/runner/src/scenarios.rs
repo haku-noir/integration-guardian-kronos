@@ -5,17 +5,20 @@ use serde_json::{Value, json};
 use crate::actor::{Agent, Ask, Entries, Person, named};
 use crate::acz;
 use crate::copies;
+use crate::hidden;
 use crate::init::one_after_another;
 use crate::outage;
 use crate::person_only;
 use crate::plan::Unguarded;
 use crate::redact;
+use crate::refusal;
 use crate::restore;
 use crate::round;
 use crate::scenario::Scenario;
 use crate::sends::Sent;
 use crate::trial::{Step, Trial};
 use crate::versions;
+use crate::visibility;
 
 pub fn all() -> Vec<Scenario> {
     use Sent::{
@@ -58,6 +61,9 @@ pub fn all() -> Vec<Scenario> {
     all.push(versions::init());
     all.extend(person_only::all());
     all.extend(restore::all());
+    all.extend(visibility::all());
+    all.extend(hidden::all());
+    all.extend(refusal::all());
     all.extend(copies::all());
     all.extend(redact::all());
     all.extend(round::all());

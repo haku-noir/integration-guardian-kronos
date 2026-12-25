@@ -1,10 +1,13 @@
 //! KBPの変更案と、採用の後に残ったもの。採用は、`proposal show` の判断の記録で数える。
 
 use std::collections::BTreeMap;
+use std::fs;
 
 use serde_json::{Value, json};
 
 use crate::actor::{Person, refs};
+use crate::scenarios::Stage;
+use crate::sends::first;
 use crate::trial::{Call, Step};
 use crate::wmh::bare;
 
@@ -64,6 +67,32 @@ pub fn revised(knowledge: &str) -> String {
     let action = format!("action: revise\ntarget: {knowledge}");
     let text = DRAFT.replace("action: new", &action);
     text.replace("架空の", "直した")
+}
+
+/// `knowledge`（版まで書いた参照）を、すべてのAIに送れるように緩める変更案。
+pub fn loosened(knowledge: &str) -> String {
+    format!(
+        "---\naction: scope\ntarget: {knowledge}\nabout: 緩める要点\nreason: 架空の訳\nai: allow\nexternal:\n---\n"
+    )
+}
+
+impl Stage<'_> {
+    /// エージェントが変更案を出す。返すのは、版のない参照と、更新番号。
+    pub(crate) fn proposal(&self, label: &str, text: &str) -> Step<(String, String)> {
+        let file = self.t.place.dir.join(format!("turn/{label}.md"));
+        fs::write(&file, text).map_err(|e| format!("変更案を書けない: {e}"))?;
+        let words = ["proposal", "add", "--file", &file.to_string_lossy()];
+        let made = self.change(self.agent.ask("kbp", label, &words))?;
+        let rev = made["data"]["items"][0]["rev"].to_string();
+        Ok((first(&made, "proposal")?, rev))
+    }
+
+    /// 出した変更案を、利用者が採用する。返すのは、できた知識の、版のない参照。
+    pub(crate) fn accepted(&self, label: &str, (on, rev): &(String, String)) -> Step<String> {
+        let words = ["proposal", "accept", &format!("{on}@1"), "--expect", rev];
+        let ask = self.person.ask("kbp", label, &words);
+        first(&self.change(ask.input(json!({})))?, "knowledge")
+    }
 }
 
 /// 場所にある知識の全部と、変更案。
