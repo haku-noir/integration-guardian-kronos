@@ -30,8 +30,6 @@ pub struct Desk<'t> {
     key: Rc<Secret>,
     /// 今のサーバー。
     server: Cell<usize>,
-    /// 作った会話の数。
-    talks: Cell<u64>,
     /// 同時に呼んだことがある。
     crowded: Cell<bool>,
 }
@@ -113,7 +111,6 @@ impl<'t> Desk<'t> {
             port,
             key,
             server,
-            talks: Cell::new(0),
             crowded: Cell::new(false),
         })
     }
@@ -236,8 +233,7 @@ impl<'t> Desk<'t> {
                 told["fault"] = json!(name);
             }
         }
-        fake::script(self.t.place, folder, &script, self.talks.get())?;
-        self.talks.set(self.talks.get() + 1);
+        fake::script(self.t.place, folder, &script)?;
         self.t.tell(told)?;
         let made = |what: &str, path: &str, body: Value| -> Step<String> {
             let label = format!("{folder}の{what}");
