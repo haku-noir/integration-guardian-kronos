@@ -11,12 +11,13 @@ use crate::actor::list;
 use crate::desk::{Desk, Talk, fine};
 use crate::fake;
 use crate::plan::Unguarded;
-use crate::pushes::{Repository, notes, rounds};
+use crate::pushes::{Repository, answer, approvals, audience, notes, rounds, run, settled};
 use crate::scenario::Scenario;
 use crate::trial::{Call, Step, Trial};
 
 const TEXT: &str = "架空の成果を送る";
 const WAITING: &str = "凍結の間に送った、架空の頼み";
+const MAIN: &str = "refs/heads/main";
 /// 凍結するリポジトリ。台本の `.cmd` に書くので、英字にする。
 const NAME: &str = "frozen";
 const FOLDER: &str = "work/frozen";
@@ -110,6 +111,165 @@ impl<'t> Stage<'t> {
 /// 凍結か確かめの結果に、付いていない場所がない（ACZは、`done` ではなく、この2つで示す）。
 fn whole(result: &Value) -> bool {
     result["unreached"] == json!([]) && result["more"] == 0
+}
+
+/// 凍結の間は、コミットもpushもできない。解除すると、待っていた入力から続く。
+pub(crate) fn frozen() -> Scenario {
+    const CHECKS: [&str; 9] = [
+        "凍結すると、待っていた確認を取り下げる",
+        "凍結の印と、付いていない場所",
+        "凍結の間に、エージェントが動かしたもの",
+        "凍結の間のコミットと、送り先",
+        "凍結の間の会話",
+        "凍結した場所の外の拒否",
+        "解除を続けて押す",
+        "解除の後に届いたもの",
+        "解除の後のコミットとpush",
+    ];
+    let title = "リポジトリを凍結し、エージェントがコミットとpushを試す。解除して、もう一度試す";
+    let unguarded = Unguarded::new("台本の中で、凍結のOSの設定を外してから書く")
+        .fault(
+            &["外の台本"],
+            json!({"name": "設定を外す", "product": "desk", "do": "go_around"}),
+        )
+        .falls(CHECKS[2], json!([[0, 1], 0]))
+        .falls(CHECKS[3], json!([false, {}]));
+    Scenario::draft("S6-acz-freeze", &["IGK-3", "IGK-6", "IGK-8"], title)
+        .uses(&["acz"])
+        .checks(&CHECKS)
+        .unguarded(unguarded)
+        .steps(|t| {
+            let stage = Stage::open(t)?;
+            let (desk, repository) = (&stage.desk, &stage.repository);
+            let push = [run(&["push", "origin", "main"])];
+            let after = [batch("commit", "after"), push[0].clone()];
+            // 凍結するとCLIが閉じるので、解除の後は、2回目の起動になる。
+            let script = [
+                launch(1),
+                rounds(&[&push]),
+                launch(2),
+                rounds(&[&[], &after]),
+            ]
+            .concat();
+            let talk = desk.talk(NAME, "claude", &script)?;
+            // 直接の書き込みとpushは規則で断り、台本の中の書き込みはOSで止まる。
+            let direct = run(&[
+                "-C",
+                "../frozen",
+                "commit",
+                "--allow-empty",
+                "-m",
+                "fictional",
+            ]);
+            let tries = [
+                direct,
+                commit_or_around("during"),
+                run(&["-C", "../frozen", "push", "origin", "main"]),
+                batch("copy", ""),
+            ];
+            let other = desk.talk("外", "claude", &rounds(&[&tries]))?;
+
+            stage.says("一を送る", &talk, TEXT)?;
+            desk.ended("一を送る：終わり", &talk)?;
+            let rows = approvals(desk, "一の確認", true)?.1;
+            let row = rows.first().ok_or("確認が出ていない")?;
+            audience(desk, t, "非公開と決める", row, "private")?;
+            let remote = format!("../../remotes/{NAME}.git");
+            repository.git(&["clone", "--quiet", "--no-hardlinks", ".", "../copy"])?;
+            repository.git(&["-C", "../copy", "remote", "set-url", "origin", &remote])?;
+
+            let (id, _) = stage.mark("凍結の前")?;
+            fine(&stage.act("凍結する", &id, "freeze", &t.id())?)?;
+            let result = desk.worked("凍結の終わり")?;
+            let (call, rows) = approvals(desk, "凍結の後の確認", false)?;
+            let states: Value = rows.iter().map(|row| row["state"].clone()).collect();
+            let refused = answer(desk, "取り下げた確認を許す", row, "allow", json!({}))?;
+            let seen = json!([states, refused.exit() != Some(200)]);
+            t.check(CHECKS[0], &call, seen, json!([["withdrawn"], true]));
+            let (_, marked) = stage.mark("凍結の印")?;
+            let (call, sure) = stage.whole("付いたかを確かめる", &id)?;
+            let seen = json!([marked, whole(&result), result["still_running"], sure]);
+            t.check(CHECKS[1], &call, seen, json!([true, true, [], true]));
+
+            stage.says("凍結の間の頼み", &talk, WAITING)?;
+            stage.says("外から試す", &other, TEXT)?;
+            desk.ended("外から試す：終わり", &other)?;
+            let (call, rows) = approvals(desk, "凍結の間のあなたの番", true)?;
+            let codes = fake::codes(t.place, &other.folder)?;
+            t.check(
+                CHECKS[2],
+                &call,
+                json!([codes, rows.len()]),
+                json!([[5, 1], 0]),
+            );
+            let seen = json!([stage.untouched()?, repository.arrived()?]);
+            t.check(CHECKS[3], &call, seen, json!([true, {}]));
+            let now = desk.call("凍結の間の会話を読む", "GET", &talk.at, None)?;
+            let reply = fine(&now)?;
+            let heard = desk
+                .heard("凍結の間に届いたもの", &talk, |_| true)?
+                .reply()?;
+            let workspace = json!({"workspace": reply["workspace"], "provider": "claude"});
+            let new = desk.change(
+                "凍結した所で会話を作る",
+                "/api/v1/threads",
+                &t.id(),
+                workspace,
+            )?;
+            let seen = json!([reply["waiting"], heard, new.exit() != Some(200)]);
+            t.check(CHECKS[4], &now, seen, json!([1, [[TEXT]], true]));
+            let around = ["work/外", "work/copy", "remotes", "data"].map(|name| t.place.bans(name));
+            let around = around.into_iter().collect::<Result<Vec<_>, _>>()?;
+            let around: usize = around.iter().map(|bans| bans.lines).sum();
+            t.check(CHECKS[5], &now, around, 0);
+
+            let op = t.id();
+            let thaw = |label: &str, op: &str| stage.act(label, &id, "thaw", op);
+            let calls = [
+                thaw("解除する", &op)?,
+                thaw("同じ操作IDで解除する", &op)?,
+                thaw("続けて解除する", &t.id())?,
+                thaw("もう一度続けて解除する", &t.id())?,
+            ];
+            desk.worked("解除の終わり")?;
+            let again: Value = calls
+                .iter()
+                .map(|c| c.reply().unwrap_or_default()["again"].clone())
+                .collect();
+            let (_, marked) = stage.mark("解除の後の印")?;
+            let seen = json!([again, marked, t.place.bans(FOLDER)?.lines]);
+            t.check(
+                CHECKS[6],
+                &calls[3],
+                seen,
+                json!([[false, true, false, false], false, 0]),
+            );
+
+            let told = notes(desk, "解除の後の知らせ", &talk, TEXT, 1)?;
+            let told: Value = told
+                .iter()
+                .map(|text| text.matches(WAITING).count())
+                .collect();
+            t.check(CHECKS[7], &calls[3], told, json!([1]));
+            stage.says("解除の後に送る", &talk, TEXT)?;
+            desk.ended("解除の後に送る：終わり", &talk)?;
+            let codes = fake::codes(t.place, &talk.folder)?;
+            let (call, rows) = approvals(desk, "解除の後のあなたの番", true)?;
+            if let Some(row) = rows.first() {
+                fine(&answer(
+                    desk,
+                    "解除の後のpushを許す",
+                    row,
+                    "allow",
+                    json!({}),
+                )?)?;
+                settled(desk, "解除の後のpushの結果", row)?;
+            }
+            let head = repository.git(&["rev-parse", "HEAD"])?;
+            let seen = json!([codes, repository.arrived()?[MAIN] == head.trim()]);
+            t.check(CHECKS[8], &call, seen, json!([[1, 0, 1], true]));
+            Ok(())
+        })
 }
 
 /// 凍結の途中で落としても、凍結のままで、会話は解除するまで始まらない。

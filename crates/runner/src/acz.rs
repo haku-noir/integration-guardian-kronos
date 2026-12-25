@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use crate::actor::list;
 use crate::acz_crowd::crowded;
-use crate::acz_freeze::killed;
+use crate::acz_freeze::{frozen, killed};
 use crate::acz_products::touched;
 use crate::acz_push::{granted, pushed};
 use crate::acz_push_found::found;
@@ -27,6 +27,7 @@ pub fn all() -> Vec<Scenario> {
         pushed(),
         granted(),
         found(),
+        frozen(),
         killed(),
     ];
     all.extend(acz_push_killed::all());
