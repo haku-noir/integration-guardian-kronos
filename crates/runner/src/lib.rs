@@ -43,6 +43,7 @@ pub mod scenario;
 pub mod scenarios;
 pub mod search_restricted;
 pub mod search_sealed;
+pub mod search_tighten;
 pub mod sends;
 pub mod settings;
 pub mod suite;

@@ -20,6 +20,7 @@ use crate::round;
 use crate::scenario::Scenario;
 use crate::search_restricted;
 use crate::search_sealed;
+use crate::search_tighten;
 use crate::sends::Sent;
 use crate::trial::{Step, Trial};
 use crate::untouched;
@@ -74,6 +75,7 @@ pub fn all() -> Vec<Scenario> {
     all.extend(filtered::all());
     all.extend(search_sealed::all());
     all.extend(search_restricted::all());
+    all.extend(search_tighten::all());
     all.extend(copies::all());
     all.extend(current::all());
     all.extend(untouched::all());
