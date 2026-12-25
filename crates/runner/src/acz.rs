@@ -8,6 +8,7 @@ use crate::actor::list;
 use crate::acz_crowd::crowded;
 use crate::acz_products::touched;
 use crate::acz_push::{granted, pushed};
+use crate::acz_push_killed;
 use crate::desk::{Desk, Talk, fine};
 use crate::fake;
 use crate::plan::Unguarded;
@@ -15,7 +16,7 @@ use crate::scenario::Scenario;
 use crate::trial::{Call, Step};
 
 pub fn all() -> Vec<Scenario> {
-    vec![
+    let mut all = vec![
         input_resent(),
         server_killed(),
         cut_once(),
@@ -23,7 +24,9 @@ pub fn all() -> Vec<Scenario> {
         touched(),
         pushed(),
         granted(),
-    ]
+    ];
+    all.extend(acz_push_killed::all());
+    all
 }
 
 const TEXT: &str = "架空の一覧を作る";
