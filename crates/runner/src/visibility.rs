@@ -127,6 +127,11 @@ fn tightened(id: &'static str, product: &'static str) -> Scenario {
                     leaks.push(format!("{name}: {word}"));
                 }
             }
+            // 前から送れなかったBも変わったので、件数だけは返す。
+            let count = reply["more"]["withheld"].as_u64();
+            if matches!(act, Own(_)) && count.unwrap_or(0) == 0 {
+                leaks.push(format!("{name}: 件数がない"));
+            }
             let [a, b, c] = refs.each_ref().map(String::as_str);
             let words = ["show", a, b, c];
             let ask = stage.person.ask(product, &format!("{name}の後"), &words);

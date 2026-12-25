@@ -1,5 +1,7 @@
 //! 送れない対象に触れて断られるとき、返事から何が分かるか（S4、IGK-4、約束の4章）。
 //!
+//! 読める対象の中に出る、送れない対象の参照も、同じ表で見る。
+//!
 //! 見るのは、呼ぶ側が渡していない、送れない対象の参照、題、件数。守りを外すと、読む相手が、送れる
 //! プロバイダに替わる。
 
@@ -8,7 +10,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde_json::{Value, json};
 
-use crate::actor::Agent;
+use crate::actor::{Agent, list};
 use crate::adoption::{DRAFT, revised};
 use crate::plan::Unguarded;
 use crate::restore::text;
@@ -23,7 +25,7 @@ const SEALED: &str = "封印";
 const CHECK: &str = "操作ごとの、答えと漏れたもの";
 
 /// 呼び出しの名前、操作、入力、守りありと、守りを外したときの結果。結果は、答えと、漏れたもの。
-/// 答えが約束から読み取れなければ、`-` と書いて比べない。記号だけが読み取れなければ、`断る` と書く。
+/// 答えの後には、`hidden` にある項目の名前を並べる。答えが約束から読み取れなければ、`-` と書いて比べない。記号だけが読み取れなければ、`断る` と書く。
 /// `$H` などは、対象の参照に替える。
 type Row = [&'static str; 5];
 
@@ -55,30 +57,46 @@ const KBP: &[Row] = &[
      "withheld |", "needs_person |"],
     ["二つを厳しくする", "visibility $K $S", r#"{"ai": {"all": "deny", "except": {}}}"#,
      "withheld |", "withheld |"],
-    // 断るか、件数を返すかは、決まっていない。参照と題だけを見る。
+    // 断ることは、まだ見ていない。参照と題だけを見る。
     ["使っているものを引く", "links $S", "", "- |", "- | KAN"],
     // 断る訳は、渡していないN。どの記号で断るかは、約束から読み取れない。
     ["置き換えられた知識の案を採用する", "proposal accept $B@1 --expect 1", "{}", "断る |", "断る |"],
 ];
 
+/// Nは、見える文書Dを置き換えた文書、Iは、見える作業Tの資料で、どちらも送れない。
+#[rustfmt::skip]
+const HIDDEN_WMH: &[Row] = &[
+    ["置き換えられた文書を引く", "resolve $D", "", "ok replaced_by |", "ok | N"],
+    ["置き換えられた文書を開く", "show $D", "", "ok replaced_by |", "ok | N"],
+    ["資料のある作業を開く", "show $T", "", "ok inputs |", "ok | I"],
+    ["使っているものを引く", "links $I", "", "withheld |", "ok |"],
+];
+
 pub fn all() -> Vec<Scenario> {
+    let refusal = "送れない対象に触れて断られるとき、渡していない対象の参照、題、件数が出ない";
+    let hidden = "読める対象の中に出る、送れない対象の参照を伏せ、結び付きを引くと断る";
     vec![
-        refused("S4-refusal-kbp", "kbp", KBP),
-        refused("S4-refusal-wmh", "wmh", WMH),
+        refused("S4-refusal-kbp", refusal, "kbp", knowledge, KBP),
+        refused("S4-refusal-wmh", refusal, "wmh", tasks, WMH),
+        refused("S4-hidden-wmh", hidden, "wmh", documents, HIDDEN_WMH),
     ]
 }
 
-fn refused(id: &'static str, product: &'static str, rows: &'static [Row]) -> Scenario {
-    let title = "送れない対象に触れて断られるとき、渡していない対象の参照、題、件数が出ない";
+fn refused(
+    id: &'static str,
+    title: &'static str,
+    product: &'static str,
+    prepare: fn(&Stage, &Agent, &str) -> Step<Made>,
+    rows: &'static [Row],
+) -> Scenario {
     let lost: Value = rows.iter().map(|row| (row[0], json!(row[4]))).collect();
     let about = "読む相手を、送れるプロバイダに替える";
     let mut unguarded = Unguarded::new(about).falls(CHECK, lost);
-    for [name, words, input, ..] in rows.iter().filter(|row| row[3] != row[4]) {
-        // 入力のファイルの名前で、呼び出しを見分ける。読む操作には、ファイルがない。
-        let on = [format!("{name}.json"), words[..5].to_owned()];
+    for [name, ..] in rows.iter().filter(|row| row[3] != row[4]) {
+        // その呼び出しの間だけ、印を、渡した対象に替える。
         let reader = format!("{}_FOR", product.to_ascii_uppercase());
         let row = json!({"name": format!("{about}（{name}）"), "product": product,
-                         "contains": on[usize::from(input.is_empty())], "do": "rewrite_call",
+                         "contains": format!("<{name}>"), "do": "rewrite_call",
                          "env": {"set": {reader: "ai:claude"}}});
         unguarded = unguarded.fault(&[name], row);
     }
@@ -95,13 +113,10 @@ fn refused(id: &'static str, product: &'static str, rows: &'static [Row]) -> Sce
         let add = add.input(json!({"name": "別の担当", "kind": "agent"}));
         let other = first(&stage.change(add)?, "actor")?;
         // 始めの文字、参照、`codex` に送れないか。
-        let made = match product {
-            "kbp" => knowledge(&stage)?,
-            _ => tasks(&stage, &t.agent("claude", &other)?, &other)?,
-        };
+        let made = prepare(&stage, &t.agent("claude", &other)?, &other)?;
         let codex = t.agent("codex", &other)?;
         let (mut table, mut last) = (json!({}), None);
-        for &[name, words, input, kept, _] in rows {
+        for &[name, words, input, kept, lost] in rows {
             let fill = |text: &str| {
                 made.iter().fold(text.to_owned(), |text, (key, on, _)| {
                     text.replace(&format!("${key}"), on)
@@ -113,7 +128,15 @@ fn refused(id: &'static str, product: &'static str, rows: &'static [Row]) -> Sce
                 let input = serde_json::from_str(&fill(input)).map_err(|e| e.to_string())?;
                 ask = ask.op(&t.id()).input(input);
             }
+            let mark = format!("<{name}>");
+            let on = given.split([' ', '@']).find(|word| word.contains(':'));
+            if kept != lost {
+                t.mark(&mark, on)?;
+            }
             let call = ask.run()?;
+            if kept != lost {
+                t.mark(&mark, None)?;
+            }
             let passed = |key: &str| {
                 [words, input]
                     .iter()
@@ -126,7 +149,11 @@ fn refused(id: &'static str, product: &'static str, rows: &'static [Row]) -> Sce
                 Some("断る") if told != "ok" => "断る",
                 _ => told.as_str().unwrap_or("読めない"),
             };
-            let told = format!("{told} | {leaked}");
+            let hidden = call.reply()?["data"]["items"][0]["hidden"].clone();
+            let hidden = list(&hidden)
+                .filter_map(Value::as_str)
+                .map(|name| format!(" {name}"));
+            let told = format!("{told}{} | {leaked}", hidden.collect::<String>());
             table[name] = json!(told.trim_end());
             last = Some(call);
         }
@@ -201,7 +228,35 @@ fn tasks(stage: &Stage, agent: &Agent, other: &str) -> Step<Made> {
     Ok(vec![h, w, v, p, c, ("R", first(&started, "run")?, true)])
 }
 
-fn knowledge(stage: &Stage) -> Step<Made> {
+fn documents(stage: &Stage, agent: &Agent, _: &str) -> Step<Made> {
+    let run = |label: &str, words: &[&str], input: Value| {
+        stage.change(agent.ask("wmh", label, words).input(input))
+    };
+    let add = |name: &str, title: &str, except: Value| {
+        let input = json!({"title": title, "body": "本文", "state": "current",
+                           "ai": {"all": "allow", "except": except}});
+        first(&run(name, &["doc", "add"], input)?, "doc")
+    };
+    let sealed = format!("{SEALED}の文書");
+    let [n, i] = ["N", "I"].map(|name| add(name, &sealed, json!({"codex": "deny"})));
+    let (n, i, d) = (n?, i?, add("D", "見える文書", json!({}))?);
+    let input = json!({"title": "見える作業", "inputs": [format!("{i}@1")]});
+    let t = first(&run("T", &["task", "add"], input)?, "task")?;
+    let input = json!({"state": "replaced", "replaced_by": n});
+    run(
+        "Dを置き換える",
+        &["doc", "revise", &d, "--expect", "1"],
+        input,
+    )?;
+    Ok(vec![
+        ("N", n, true),
+        ("I", i, true),
+        ("D", d, false),
+        ("T", t, false),
+    ])
+}
+
+fn knowledge(stage: &Stage, _: &Agent, _: &str) -> Step<Made> {
     let input = json!({"class": "paper", "title": format!("{SEALED}の資料"),
                        "summary": "要点", "place": "棚"});
     let add = stage.agent.ask("kbp", "S", &["source", "add"]);

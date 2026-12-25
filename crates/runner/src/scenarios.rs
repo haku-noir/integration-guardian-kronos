@@ -6,6 +6,7 @@ use crate::actor::{Agent, Ask, Entries, Person, named};
 use crate::acz;
 use crate::copies;
 use crate::current;
+use crate::filtered;
 use crate::hidden;
 use crate::init::one_after_another;
 use crate::outage;
@@ -66,6 +67,7 @@ pub fn all() -> Vec<Scenario> {
     all.extend(visibility::all());
     all.extend(hidden::all());
     all.extend(refusal::all());
+    all.extend(filtered::all());
     all.extend(copies::all());
     all.extend(current::all());
     all.extend(untouched::all());
