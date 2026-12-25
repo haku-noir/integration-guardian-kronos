@@ -27,6 +27,7 @@
 - `data.items` には、元になった対象を先に書く。一緒に変わったものを返すとき（`visibility` など）の、2件目からの順には決まりがない。比べる側は、順を見ない。
 - 参照の版は、版を持つ対象にだけ付く。下書きは版を持たず、`version` は `null` になる。
 - 対象は送れるが、添えた文章だけが送れないときは、その文章を `null` にし、`hidden` に項目の名前を並べる。確定した答えの本文を送れない相手には、`choice` も `null` にする。選択肢が見えていれば、番号だけで中身が分かるため。例は `show.question-conclusion-hidden`。
+- `hidden` は、`show` と一覧のほかに、`brief` と `diff` では `data` の直下に、`next` の `tasks`、`inbox`・`changes` の `items`、`history` の `events` では1件ごとに付く。伏せたものがなければ、項目ごと付かない。
 - `error` と `warnings` の文には、対象の題や中身を入れない。参照だけを示す（例は `task-depend.withheld`）。
 
 `warnings` の記号：
@@ -65,7 +66,7 @@
 | `links <参照>` | 箇所を省くと、その対象の全部。`--same-version` `--show-restricted` | `items`、`restricted`。使い方を `role`、結んだ先を `to`、合い方を `match`、違う版なら `other_version` に示す |
 | `changes` | `--after` `--type` `--wait`。`--limit`。`--after` を省くと、今の位置だけを返す | `position`、`items` |
 | `project list`、`actor list`、`grant list` | `project list` は `--show-restricted` | `items`（`project list` は `restricted` も。`actor list` は、分けるものがあるときだけ `restricted` も）、`grants` |
-| `backup list`、`backup verify <控え>` | — | `backups`、`good` と `problems` |
+| `backup list`、`backup verify <控え>` | — | `backups`（起きたままのことがあれば `troubles` も）、`good` と `problems` |
 
 - `task check` の `notes` の記号は、`no_assignee`（担当がいない）、`not_for_all_providers`（送れないプロバイダがある）、`input_changed`（参照する資料に新しい版がある）、`input_not_current`（参照する資料が、今の指示として使えない。採用の前、やめた、置き換えた、失われた、のどれか）、`dependency_open`（先のTaskを待っている）、`question_open`（答えを待っている）。
 - `input_not_current` は、資料の今の状態で決める。文書の `draft`・`replaced`・`rejected`、成果物の `lost`、問いの `open`・`deferred`・`withdrawn`、報告の `pending`・`returned`・`corrected`、目標の `candidate`・`abandoned`、作業の `draft`・`cancelled` が当たる。成果物の `unverified` と、報告の `recorded` は当たらない。知らせるだけで、依頼は止めない。
@@ -84,7 +85,8 @@
 - `changes` の `position` は、返した所までの位置。`more.limited` が0になるまで、その位置を `--after` に渡して読む。例は `changes.more`。
 - `links` の `match` は、`overlap`（範囲が重なる）、`whole`（箇所を付けずに全体へ結んだ）、`object`（箇所を指定せずに引いた）、`unclear`（行と見出しのように、書き方が違って比べられない）。例は `links.range`、`links.unclear`。
 - `backup` の `by` は、作り手。自動で作ったものは `null`。各月の最初の1個は、作り手ごとに残る。
-- 差し戻しと受入の取り消しの理由は、報告の `detail.returned` にある。判断、回答、差し戻しには、操作IDの `op` が付く。
+- `backup list` の `reapplicable` は、その控えより後に厳しくした公開範囲と消した本文の記録が、途切れずにそろっているか。偽の控えから戻すと、`--accept-loss` が要ることがある。`troubles` は、控えの場所で起きて、まだ続いていること。記号は `warnings` の `backup_failed` と `backup_note_restarted` で、`at` は起きた日時。
+- 差し戻しと受入の取り消しの理由は、報告の `detail.returned` にある。判断、回答、差し戻しには、操作IDの `op` が付く。代理で記録した差し戻しと、代理の操作の `history` には、本人が確かめたかを示す `proxy`（`unreviewed`、`confirmed`、`rejected`）も付く。
 - `changes` の `source` は、対象の発端。`history` の `source` は、その操作の発端。
 - `next` の `goals` には、取り組み中の目標のうち、結んだTaskがすべて終わったものと、結んだTaskがまだないものが入る。どちらかは `message` で分かる。例は `next.lead`。
 - `next` の `tasks` の `returned` は、差し戻されたまま、まだ報告し直していない報告。ないときは、項目ごと付かない。例は `next.returned`。
@@ -233,6 +235,8 @@
 - `redact` の返事の `outside` の `kind` は、`backup_copy`（ほかの場所の控え）、`export`（書き出したファイル）、`broken`（壊れて移したDB）。
 - 「公開範囲」は `ai`、`external`、`derived_from`。後から変えるときは `visibility` を使う。`derived_from` には内容の元を並べ、ほかの製品の参照には、その値も一緒に渡す。
 - `visibility` の `linked` は、結んだ記録にも当てはめるか。省くと、人の判断で厳しくするときは真、ほかは偽。エージェントが自分の判断で真にすると、`needs_person` で断る。省いたときは、新しく送れなくなった分だけを当てはめ、真と書いたときは、指定した値で送れない分のすべてを当てはめる。緩めるときに真と書くと、緩められない対象が一つでもあれば、全体を断る。元にした記録には、`linked` に関係なく、新しく送れなくなった分が伝わる。
+- `visibility` で、操作の前から自分に送れなかったものも一緒に変わったときは、参照を示さず、件数だけを `more.withheld` に示す。この操作で新しく送れなくなったものは、参照を返す。`--dry-run` でも、同じ操作IDの再送でも、同じ数になる。ほかの変更の操作では示さない。
+- `export` の書き出し先に、もうファイルかフォルダがあるときは、`invalid_input` で断り、`missing` に `to` を示す。別の名前を渡せば通る。ほかの場所に書く控えは、名前に番号が入るので、重ならない。
 - `evidence`、`targets`、`inputs` に使う参照は、約束の2章のとおり版が要る。報告はIDだけでよい。
 - `right` の `own-results` は、「自分の結果を受け入れてよい」という許可。ほかの権利と違い、さらに任せることはできない。
 

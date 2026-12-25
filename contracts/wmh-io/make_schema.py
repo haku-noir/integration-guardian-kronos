@@ -99,7 +99,7 @@ judged = {"decided_by": ref("actor_ref"), "recorded_by": ref("actor_ref"), "chan
           "source": null(ref("any_ref")), "at": ref("time"), "op": ref("ulid")}
 defs.update({
     "judgment": obj(judged, {"proxy": null(enum("unreviewed", "confirmed", "rejected")), "reason": null(S)}),
-    "returned": obj(dict(judged, kind=enum("returned", "withdrawn"), reason=S)),
+    "returned": obj(dict(judged, kind=enum("returned", "withdrawn"), reason=S), {"proxy": enum("unreviewed", "confirmed", "rejected")}),
     "achievement": obj(dict(judged, goal_version=N), {"proxy": null(enum("unreviewed", "confirmed", "rejected")), "note": null(S)}),
     "condition": obj({"id": ref("ulid"), "text": S}),
     "input": dict(obj({"ref": ref("any_ref"), "changed": null(B), "state": null(S)}), description="Taskの資料。state は今の状態。ほかの製品のものは分からないので、changed も state も null"),
@@ -164,38 +164,40 @@ defs.update({
 })
 
 # ---- 読む操作の data ----
+BACKUP = {"id": ref("ulid"), "at": ref("time"), "by": null(ref("actor_ref")), "place": S, "schema": N, "position": S, "objects": N}
 section_text = obj({"bytes": N, "text": null(S)})
 section_items = obj({"bytes": N, "items": arr({"type": "object"})})
 defs.update({
     "data_version": obj({"product": S, "contract": S, "schema": N}),
-    "data_items": obj({"items": arr(ref("item"))}),
+    "data_items": obj({"items": arr(ref("item"))}, {"restricted": arr(ref("restricted"))}),
     "restricted": obj({"ref": ref("any_ref"), "ai": ref("ai")}, extra=False),
     "data_found": obj({"items": arr(ref("item")), "restricted": arr(ref("restricted"))}),
     "data_history": obj({"ref": ref("wmh_ref"),
                          "events": arr(obj({"at": ref("time"), "type": S, "ref": ref("wmh_ref"),
                                             "actor": ref("actor_ref"), "op": ref("ulid"), "source": null(ref("any_ref"))},
                                            {"decided_by": null(ref("actor_ref")), "from": null(S), "to": null(S),
-                                            "reason": null(S), "field": S}))}),
+                                            "reason": null(S), "field": S, "proxy": enum("unreviewed", "confirmed", "rejected"),
+                                            "hidden": arr(S)}))}),
     "data_diff": obj({"from": ref("wmh_ref"), "to": ref("wmh_ref"),
-                      "changes": arr(obj({"field": S, "before": {}, "after": {}}, {"unified": S}))}),
+                      "changes": arr(obj({"field": S, "before": {}, "after": {}}, {"unified": S}))}, {"hidden": arr(S)}),
     "data_brief": obj({"ref": wref("goal", "task"), "state": S, "rev": N, "changed": B, "ai": ref("ai"),
                        "external": ref("external"),
                        "sections": {"type": "object", "minProperties": 1,
                                     "properties": {"inputs": obj({"bytes": N, "items": arr(ref("input"))})},
-                                    "additionalProperties": {"anyOf": [section_text, section_items]}}}),
+                                    "additionalProperties": {"anyOf": [section_text, section_items]}}}, {"hidden": arr(S)}),
     "data_inbox": obj({"items": arr(obj(
         {"kind": enum("question_decide", "question_answer", "question_judge", "task_review", "goal_judge",
                       "proxy_review"),
          "ref": ref("wmh_ref"), "title": TITLE, "summary": null(SUMMARY), "rev": N, "since": ref("time"),
          "from": ref("actor_ref")},
         {"person_only": B, "group": null(ref("ulid")), "record": ref("ulid"), "judgment": S, "own_result": B,
-         "old_version": B, "target_changed": B}))}),
+         "old_version": B, "target_changed": B, "hidden": arr(S)}))}),
     "data_next": obj({"tasks": arr(obj({"ref": wref("task"), "title": TITLE, "state": S, "rev": N, "can_start": B,
                                         "reasons": arr(obj({"code": enum("draft", "not_taken", "dependency", "question",
                                                                          "external", "running", "in_review"),
                                                             "message": S}, {"ref": ref("wmh_ref")})),
                                         "needs_review": arr(ref("need_review"))},
-                                       {"returned": wref("report")})),
+                                       {"returned": wref("report"), "hidden": arr(S)})),
                       "goals": arr(obj({"ref": wref("goal"), "title": TITLE, "rev": N, "message": S}))}),
     "data_check": obj({"ref": wref("task"), "can_ready": B, "missing": arr(ref("missing")),
                        "notes": arr(ref("warning"))}),
@@ -210,9 +212,10 @@ defs.update({
                                          "match": enum("overlap", "whole", "object", "unclear"), "other_version": B}))}),
     "data_changes": obj({"position": {"type": "string", "pattern": "^%s:[0-9]+$" % ULID},
                          "items": arr(obj({"ref": ref("wmh_ref"), "type": S, "source": null(ref("any_ref")),
-                                           "actor": ref("actor_ref"), "op": ref("ulid"), "at": ref("time")}))}),
-    "backup": obj({"id": ref("ulid"), "at": ref("time"), "by": null(ref("actor_ref")), "place": S, "schema": N, "position": S, "objects": N}),
-    "data_backups": obj({"backups": arr(ref("backup"))}),
+                                           "actor": ref("actor_ref"), "op": ref("ulid"), "at": ref("time")}, {"hidden": arr(S)}))}),
+    "backup": obj(BACKUP),
+    "data_backups": obj({"backups": arr(obj(BACKUP, {"reapplicable": B}))},
+                        {"troubles": arr(obj({"code": enum("backup_failed", "backup_note_restarted"), "at": ref("time")}))}),
     "data_verify": obj({"backup": ref("backup"), "good": B, "problems": arr(S)}),
     # ---- 変更の操作の data ----
     "data_init": obj({"data_root": S, "settings": enum("created", "same"), "admin": ref("actor_ref")}),
