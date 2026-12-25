@@ -587,6 +587,25 @@
        "type": "null"
       }
      ]
+    },
+    "title": {
+     "anyOf": [
+      {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 120,
+       "pattern": "^[^\\n\\r]*$"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "hidden": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
     }
    },
    "required": [
@@ -595,7 +614,131 @@
     "state"
    ],
    "additionalProperties": true,
-   "description": "Taskの資料。state は今の状態。ほかの製品のものは分からないので、changed も state も null"
+   "description": "Taskの資料。title と state は今のもの。ほかの製品のものは分からないので、changed も title も state も null"
+  },
+  "related": {
+   "type": "object",
+   "properties": {
+    "ref": {
+     "$ref": "#/$defs/any_ref"
+    },
+    "role": {
+     "type": "string"
+    },
+    "title": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 120,
+     "pattern": "^[^\\n\\r]*$"
+    },
+    "state": {
+     "type": "string"
+    },
+    "choice": {
+     "anyOf": [
+      {
+       "type": "object",
+       "properties": {
+        "no": {
+         "type": "integer",
+         "minimum": 1
+        },
+        "label": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "label",
+        "no"
+       ],
+       "additionalProperties": true
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "answer": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "scope": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "hidden": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    }
+   },
+   "required": [
+    "ref",
+    "role"
+   ],
+   "additionalProperties": true,
+   "description": "結んだもの。choice から後は、role が question の、答えの確定した問いだけに付く"
+  },
+  "check": {
+   "type": "object",
+   "properties": {
+    "condition": {
+     "$ref": "#/$defs/ulid"
+    },
+    "text": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "result": {
+     "enum": [
+      "met",
+      "unmet",
+      "unknown"
+     ]
+    },
+    "how": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "hidden": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    }
+   },
+   "required": [
+    "condition",
+    "how",
+    "result",
+    "text"
+   ],
+   "additionalProperties": true
   },
   "acceptance": {
    "type": "object",
@@ -1775,6 +1918,12 @@
        "type": "null"
       }
      ]
+    },
+    "checks": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/check"
+     }
     }
    },
    "required": [
@@ -2329,6 +2478,26 @@
          "type": "array",
          "items": {
           "$ref": "#/$defs/input"
+         }
+        }
+       },
+       "required": [
+        "bytes",
+        "items"
+       ],
+       "additionalProperties": true
+      },
+      "related": {
+       "type": "object",
+       "properties": {
+        "bytes": {
+         "type": "integer",
+         "minimum": 0
+        },
+        "items": {
+         "type": "array",
+         "items": {
+          "$ref": "#/$defs/related"
          }
         }
        },
@@ -4826,6 +4995,32 @@
     },
     "executor": {
      "$ref": "#/$defs/actor_ref"
+    },
+    "checks": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "condition": {
+        "$ref": "#/$defs/ulid"
+       },
+       "result": {
+        "enum": [
+         "met",
+         "unmet",
+         "unknown"
+        ]
+       },
+       "how": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "condition",
+       "result"
+      ],
+      "additionalProperties": false
+     }
     },
     "artifacts": {
      "type": "array",

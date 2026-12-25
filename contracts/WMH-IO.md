@@ -70,8 +70,8 @@
 
 - `task check` の `notes` の記号は、`no_assignee`（担当がいない）、`not_for_all_providers`（送れないプロバイダがある）、`input_changed`（参照する資料に新しい版がある）、`input_not_current`（参照する資料が、今の指示として使えない。採用の前、やめた、置き換えた、失われた、のどれか）、`dependency_open`（先のTaskを待っている）、`question_open`（答えを待っている）。
 - `input_not_current` は、資料の今の状態で決める。文書の `draft`・`replaced`・`rejected`、成果物の `lost`、問いの `open`・`deferred`・`withdrawn`、報告の `pending`・`returned`・`corrected`、目標の `candidate`・`abandoned`、作業の `draft`・`cancelled` が当たる。成果物の `unverified` と、報告の `recorded` は当たらない。知らせるだけで、依頼は止めない。
-- `brief` と、作業の `show` の `inputs` は、1件ごとに `ref`、`changed`、`state` を返す。`state` は資料の今の状態。ほかの製品の資料のように、WMHが状態を持たないものは `null`。版が進まないまま置き換えられた資料は `changed` が `false` なので、使ってよいかは `state` で見る。
-- `brief` の `related` には、その対象に直接結んだ、答えの確定した問い（`resolved`）を、`role` を `question` として入れる。引き継いだ担当が、決まったことをたどれるようにするため。返すのは `ref`、`title`、`state` だけで、答えは `show` で読む。取り下げた問いは入れない。送れない問いは、あることも示さない。例は `brief.task`。
+- `brief` と、作業の `show` の `inputs` は、1件ごとに `ref`、`title`、`changed`、`state` を返す。`title` と `state` は資料の今の題と状態。ほかの製品の資料のように、WMHが題も状態も持たないものは、どちらも `null`。題を送れないときは、1件ごとの `hidden` に `title` を示す（作業を送れない報告の題は、`show` と同じに種類の名前にする）。版が進まないまま置き換えられた資料は `changed` が `false` なので、使ってよいかは `state` で見る。
+- `brief` の `related` には、その対象に直接結んだ、答えの確定した問い（`resolved`）を、`role` を `question` として入れる。引き継いだ担当が、決まったことをたどれるようにするため。`ref`、`title`、`state` のほかに、`choice`（選んだ案の `no` と `label`。案を選んでいなければ `null`）、`answer`（答えの文。なければ `null`）を返す。答えに適用範囲があれば `scope` も付く。なければ、項目ごと付かない。根拠や、誰が決めたかは `show` で読む。答えの本文を送れない相手には、`choice`・`answer`・`scope` をどれも `null` にし、その1件の `hidden` に三つの名前を示す。取り下げた問いは入れない。送れない問いは、あることも示さない。例は `brief.task`、`brief.task-answer-hidden`。
 - `find` の `--all` は、置き換えや却下などで終わった対象も探す。前の版の文と、取り消した答えは、付けても当たらない。下書きの文書は、付けなくても、`state` を付けて返す。
 - 古い版を `show` で開いたときも、`state` は今の状態を示す。古い版かどうかは `changed` で見る。
 - 絞り込みを付けた一覧では、`more.withheld` を、読む相手が誰でも、0件でも `null` にする（約束の1章）。絞り込みに当たるのは、`list` の `--state`・`--project`・`--goal`・`--depth`・`--assignee`、`grant list` の `--to`、`changes` の `--type`。`null` は、送れないものがあるかもしれないことを表す。例は `list.paged`、`grant-list.ok`、`changes.acceptance`。
@@ -202,7 +202,7 @@
 | `task cancel <task>` | `reason` | `keep`（残すTask） `end_runs`（動いている実行を不明にする） |
 | `task reopen <task>` | `reason` | `detach`（親から外す） |
 | `run start <task>` | — | — |
-| `run report <run か task[@版]>` | `result` `summary` `body` | `checked` `unchecked` `artifacts` `corrects` `executor` 公開範囲 |
+| `run report <run か task[@版]>` | `result` `summary` `body` | `checked` `unchecked` `checks` `artifacts` `corrects` `executor` 公開範囲 |
 | `run settle <run>` | `to` `reason` | — |
 | `artifact add` | `title` `kind` | `summary` `place` `digest` `made_from` `availability` 公開範囲 |
 | `artifact version <artifact>` | `place` | `digest` `made_from` `availability` |
@@ -225,6 +225,11 @@
   - 過去の版を付けたときは、その版の報告として記録し、`older_version` を付ける。ない版は `not_found`。例は `run-report.old-version`。
   - 動いている実行があるときは、その実行の版の報告になる。付けた版が、実行の版と違えば `conflict`。
   - 前の報告を直すとき（`corrects`）は、元の報告の版の報告になる。付けた版が、元の報告の版と違えば `conflict`。
+- `run report` の `checks` には、受入条件ごとに、条件のID（`condition`）、結果（`result`：`met`、`unmet`、`unknown`）、どう確かめたか（`how`。省ける）を書く。例は `run-report.checks`。
+  - 書けるのは、報告する版の作業の受入条件だけ。ほかのものか、同じ条件を2回書けば、`invalid_input` で断り、`missing` に `checks` を示す（例は `run-report.other-condition`）。全部の条件を書かなくてもよい。
+  - 受入の決まりは変わらない。`unmet` があっても報告でき、受け入れるかは、人か、任された相手が決める。
+  - 前の報告を直すとき（`corrects`）も、引き継がない。要るものを、もう一度書く。
+  - 報告の `detail.checks` には、作業の条件の並びの順に、`condition`、`text`（条件の文）、`result`、`how` を返す。なければ空の並び。作業を送れない相手には、`text` を `null` にし、1件ごとの `hidden` に示す。例は `show.report`。
 - `run report` の `artifacts` に挙げる `ref` は、成果物の版まで。版の全体を挙げるので、箇所（`#line=5` など）を付ければ `invalid_input` で断る。
 - `run report` の `artifacts` で、前からある成果物（`artifact`）に新しい版を足すときは、`kind` を渡せない。種類は変えられないため、渡せば `invalid_input` で断る。
 - `init` に、操作する人の指定は要らない。
