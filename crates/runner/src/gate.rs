@@ -2,6 +2,7 @@
 //!
 //! ACZは、自分が動かす `git` から `GIT_*` を外し、PC全体の設定を読む。門は、読む設定の場所を場所の中に
 //! 替えて、本物をそのまま動かす。引数、標準入出力、終了コードは変えない。通ったことは、毎回記録する。
+//! 頼まれたときだけ、`push` を、動かす直前か、終わった直後で止める（[`hold`]）。
 //! 本物の `git` が中で動かす `git` は、門を通らないが、替えた後の環境を受け継ぐ。
 
 use std::env::consts::EXE_SUFFIX;
@@ -9,6 +10,8 @@ use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::path::{Path, PathBuf, absolute};
 use std::process::Command;
+use std::thread;
+use std::time::Duration;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
@@ -65,6 +68,49 @@ pub fn install(dir: &Path, runner: &Path, real: &Path) -> Result<(), String> {
         .and_then(|()| fs::write(dir.join(CONFIG), config))
         .and_then(|()| fs::write(dir.join(READS[0].1), ""))
         .map_err(|e| format!("`git` の門を置けない: {e}"))
+}
+
+/// `push` を止める所。本物を動かす直前と、終わって返す直前。
+#[derive(Clone, Copy)]
+pub enum Hold {
+    Before,
+    After,
+}
+
+impl Hold {
+    fn sign(self, dir: &Path) -> PathBuf {
+        dir.join(match self {
+            Hold::Before => "relay/hold-before",
+            Hold::After => "relay/hold-after",
+        })
+    }
+
+    /// 頼まれていれば、放されるまで待つ。
+    fn wait(self, dir: &Path) -> Result<(), String> {
+        let sign = self.sign(dir);
+        if sign.exists() {
+            fs::write(sign.with_extension("reached"), "").map_err(|e| e.to_string())?;
+        }
+        while sign.exists() {
+            thread::sleep(Duration::from_millis(10));
+        }
+        Ok(())
+    }
+}
+
+/// 次の `push` から、そこで止める。
+pub fn hold(dir: &Path, at: Hold) -> Result<(), String> {
+    fs::write(at.sign(dir), "").map_err(|e| format!("門に、止めるように頼めない: {e}"))
+}
+
+/// 止まっている `push` があるか。
+pub fn held(dir: &Path, at: Hold) -> bool {
+    at.sign(dir).with_extension("reached").exists()
+}
+
+/// 止めるのをやめる。止まっているものは、先へ進む。
+pub fn release(dir: &Path, at: Hold) -> Result<(), String> {
+    fs::remove_file(at.sign(dir)).map_err(|e| format!("門を放せない: {e}"))
 }
 
 /// 門を通さずに呼ぶ、本物の `git`。門のない場所では、`PATH` から探す。
@@ -125,7 +171,7 @@ fn run(me: &Path, args: &[OsString]) -> Result<i32, String> {
         command
     };
     let out = outside(&git, args, &place)?;
-    let words: Vec<_> = args.iter().map(|arg| arg.to_string_lossy()).collect();
+    let words: Vec<String> = args.iter().map(|a| a.to_string_lossy().into()).collect();
     let now = SystemTime::now().duration_since(UNIX_EPOCH);
     let now = now.map_err(|e| e.to_string())?.as_micros();
     let mark = if out { "-refused" } else { "" };
@@ -135,20 +181,33 @@ fn run(me: &Path, args: &[OsString]) -> Result<i32, String> {
     if out {
         return Err("送り先が、試験の場所の外".into());
     }
+    let sends = act(&words).is_some_and(|at| words[at] == "push");
+    if sends {
+        Hold::Before.wait(&place)?;
+    }
     let status = git().args(args).status().map_err(|e| e.to_string())?;
+    if sends {
+        Hold::After.wait(&place)?;
+    }
     Ok(status.code().unwrap_or(REFUSED))
+}
+
+/// 命令（`push` など）が、何番目の引数か。
+fn act(words: &[String]) -> Option<usize> {
+    let mut at = 0;
+    while words.get(at)?.starts_with('-') {
+        at += 1 + usize::from(VALUED.contains(&words[at].as_str()));
+    }
+    Some(at)
 }
 
 /// 場所の外のリポジトリと、やり取りしようとしているか。読み取れない書き方は、外とみなす。
 fn outside(git: &dyn Fn() -> Command, args: &[OsString], place: &Path) -> Result<bool, String> {
     let words: Vec<String> = args.iter().map(|a| a.to_string_lossy().into()).collect();
-    let mut at = 0;
-    while words.get(at).is_some_and(|word| word.starts_with('-')) {
-        at += 1 + usize::from(VALUED.contains(&words[at].as_str()));
-    }
-    let Some(act) = words.get(at).filter(|act| OUTWARD.contains(&act.as_str())) else {
+    let Some(at) = act(&words).filter(|at| OUTWARD.contains(&words[*at].as_str())) else {
         return Ok(false);
     };
+    let act = &words[at];
     // 書き方を広げるだけで、通信しない。
     if act == "ls-remote" && words.iter().any(|word| word == "--get-url") {
         return Ok(false);

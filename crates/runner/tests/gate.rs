@@ -8,9 +8,11 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::thread;
+use std::time::Duration;
 
 use common::*;
-use runner::gate;
+use runner::gate::{self, Hold};
 
 struct Gate {
     folder: Folder,
@@ -165,6 +167,40 @@ fn only_repositories_inside_the_place_are_reached() {
         assert_eq!(run(args), Some(125), "{args:?}");
     }
     assert_eq!(gate.refused(), refused.len());
+}
+
+/// 頼んだときの `push` だけが、送る直前と、送った直後で止まる。放せば、そのまま終わる。
+#[test]
+fn only_a_push_is_held_where_it_was_asked() {
+    let gate = Gate::new("gate-hold");
+    let dir = &gate.folder.0;
+    let run = |args: &[&str]| gate.run(true, args, b"").status.code();
+    let remote = gate.at("remote.git");
+    assert_eq!(
+        run(&["init", "-q", "--bare", "--template=", &remote]),
+        Some(0)
+    );
+    assert_eq!(run(&["init", "-q", "--template=", "."]), Some(0));
+    let who = ["-c", "user.name=nobody", "-c", "user.email=nobody"];
+    let commit = [&who[..], &["commit", "-q", "--allow-empty", "-m", "架空"]].concat();
+    assert_eq!(run(&commit), Some(0));
+    let arrived = || gate.run(true, &["ls-remote", &remote], b"").stdout;
+    for (at, branch, sent) in [(Hold::Before, "a", false), (Hold::After, "b", true)] {
+        let count = arrived().len();
+        gate::hold(dir, at).unwrap();
+        let to = format!("HEAD:refs/heads/{branch}");
+        thread::scope(|scope| {
+            let push = scope.spawn(|| run(&["-c", "a.b=c", "push", "-q", &remote, &to]));
+            while !gate::held(dir, at) {
+                assert!(!push.is_finished());
+                thread::sleep(Duration::from_millis(10));
+            }
+            assert_eq!(arrived().len() > count, sent);
+            gate::release(dir, at).unwrap();
+            assert_eq!(push.join().unwrap(), Some(0));
+        });
+        assert!(arrived().len() > count);
+    }
 }
 
 /// 門が、門を本物と取り違えて、自分を呼び続けない。
