@@ -109,12 +109,13 @@ fn launches(place: &Place, folder: &str) -> Step<Vec<Vec<Value>>> {
     Ok(found.into_iter().map(|(_, rows)| rows).collect())
 }
 
-/// 別の作業フォルダの会話で重なった、プロバイダ側の会話の番号。
-///
-/// 重なると、ACZが自分の守りで応答を中断する。本物では起きないので、製品について何も言えない。
-pub fn clashes(place: &Place) -> Step<Vec<String>> {
+/// プロバイダと、プロバイダ側の会話の番号ごとの、作業フォルダ。
+type Sessions = BTreeMap<(String, String), BTreeSet<String>>;
+
+/// 偽のプロバイダが開いた会話の番号。毎回変わる。
+pub fn sessions(place: &Place) -> Step<Sessions> {
     let failed = |e: std::io::Error| format!("作業フォルダを読めない: {e}");
-    let mut users: BTreeMap<(String, String), BTreeSet<String>> = BTreeMap::new();
+    let mut users = Sessions::new();
     for folder in fs::read_dir(place.work()).map_err(failed)? {
         let folder = folder.map_err(failed)?.file_name();
         let folder = folder.to_string_lossy().into_owned();
@@ -128,13 +129,20 @@ pub fn clashes(place: &Place) -> Step<Vec<String>> {
             }
         }
     }
-    let shared = users.into_iter().filter(|(_, folders)| folders.len() > 1);
+    Ok(users)
+}
+
+/// 別の作業フォルダの会話で重なった、プロバイダ側の会話の番号。
+///
+/// 重なると、ACZが自分の守りで応答を中断する。本物では起きないので、製品について何も言えない。
+pub fn clashes(sessions: &Sessions) -> Vec<String> {
+    let shared = sessions.iter().filter(|(_, folders)| folders.len() > 1);
     let told = shared.map(|((provider, id), folders)| {
-        let folders: Vec<String> = folders.into_iter().collect();
+        let folders: Vec<&str> = folders.iter().map(String::as_str).collect();
         let folders = folders.join("、");
         format!("偽のプロバイダの会話の番号が重なった: {provider} の {id}（{folders}）")
     });
-    Ok(told.collect())
+    told.collect()
 }
 
 /// 届いた入力の文。起動ごとに、届いた順で並べる。
@@ -245,12 +253,14 @@ mod tests {
         for (at, provider) in [("5", "claude"), ("6", "claude"), ("7", "codex")] {
             open(&format!("launch-00{at}/000001.json"), provider);
         }
-        assert_eq!(clashes(&place), Ok(vec![]));
+        let known = sessions(&place).unwrap();
+        let ids: Vec<&str> = known.keys().map(|(_, id)| &**id).collect();
+        assert_eq!((ids, clashes(&known)), (vec!["s-1"; 2], vec![]));
         open(
             "../../b/fake-cli.jsonl.records/launch-001/000001.json",
             "claude",
         );
-        let found = clashes(&place).unwrap().concat();
+        let found = clashes(&sessions(&place).unwrap()).concat();
         assert!(found.ends_with("claude の s-1（a、b）"), "{found}");
         fs::remove_dir_all(dir).unwrap();
     }
