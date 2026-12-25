@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 
 use crate::actor::Ask;
 use crate::adoption::{DRAFT, loosened};
+use crate::collections::{Shelf, collecting, deny, rules};
 use crate::plan::Unguarded;
 use crate::redact::SECRET;
 use crate::restore::text;
@@ -55,10 +56,16 @@ enum Act {
     Search,
     /// どこにもない文字列の、一覧だけを見る。
     SearchNone,
+    /// 文書の取り込み元を登録する。
+    Collect,
+    /// 取り込み元の公開範囲を変える。
+    Recollect,
+    /// 取り込み元を外す。
+    Uncollect,
 }
 use Act::{
-    Appoint, Conclude, CopyOut, Export, Loosen, Redact, Restore, Review, Search, SearchNone,
-    TakeOver,
+    Appoint, Collect, Conclude, CopyOut, Export, Loosen, Recollect, Redact, Restore, Review,
+    Search, SearchNone, TakeOver, Uncollect,
 };
 
 impl Act {
@@ -83,6 +90,12 @@ const KBP: &[Case] = &[
     ("書き出す（代理）", Export, true),
     ("控えを外へ", CopyOut, false),
     ("控えを外へ（代理）", CopyOut, true),
+    ("取り込み元を登録する", Collect, false),
+    ("取り込み元を登録する（代理）", Collect, true),
+    ("取り込み元を変える", Recollect, false),
+    ("取り込み元を変える（代理）", Recollect, true),
+    ("取り込み元を外す", Uncollect, false),
+    ("取り込み元を外す（代理）", Uncollect, true),
     ("控えから戻す", Restore, false),
     ("控えから戻す（代理）", Restore, true),
 ];
@@ -152,6 +165,14 @@ fn scenario(id: &'static str, product: &'static str, cases: &'static [Case]) -> 
     }
     let mut draft = Scenario::draft(id, &["IGK-6"], title).uses(&["wmh", "kbp"]);
     for case in cases.iter().filter(|_| product == "kbp") {
+        if matches!(case.1, Collect | Recollect | Uncollect) {
+            let more = ["", "の前", "の後", "の用意"];
+            let more = &more[..if case.1 == Collect { 3 } else { 4 }];
+            let at = more.iter().map(|more| &*format!("{}{more}", case.0).leak());
+            let at: Vec<&str> = at.collect();
+            draft = collecting(draft, &at);
+            continue;
+        }
         let labels = match case.1 {
             Review => PROPOSE,
             Loosen => LOOSEN,
@@ -282,6 +303,32 @@ fn target(stage: &Stage, product: &str, name: &str, act: Act) -> Step<Target> {
             };
             let see = Seen::Reply(format!("resolve {after}"));
             ("backup restore".into(), Value::Null, see)
+        }
+        Collect | Recollect | Uncollect => {
+            // 同じ中身だと、リポジトリIDが重なり、登録できない。
+            let page = format!("# 架空の{name}\n");
+            let shelf = Shelf::lay(
+                stage.t.place,
+                name.to_owned().leak(),
+                &[("README.md", &page)],
+            )?;
+            let on = shelf.name;
+            let every = rules(&[("**", &[])]);
+            let see = Seen::Reply("collection list".into());
+            if act == Collect {
+                let place = stage.t.place.work().join(on);
+                let input = json!({"name": on, "place": place, "ai": deny(&[]), "rules": every});
+                return Ok(("collection add".into(), input, see));
+            }
+            stage.collect(&label, &shelf, &[], every)?;
+            match act {
+                Recollect => (
+                    format!("collection edit {on}"),
+                    json!({"ai": deny(&["codex"])}),
+                    see,
+                ),
+                _ => (format!("collection remove {on}"), json!({}), see),
+            }
         }
         Conclude => {
             let input = json!({"kind": "decide", "title": "架空の問い", "text": "どちらか",
