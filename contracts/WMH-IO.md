@@ -80,7 +80,11 @@
 - `backup` の `by` は、作り手。自動で作ったものは `null`。各月の最初の1個は、作り手ごとに残る。
 - 差し戻しと受入の取り消しの理由は、報告の `detail.returned` にある。判断、回答、差し戻しには、操作IDの `op` が付く。
 - `changes` の `source` は、対象の発端。`history` の `source` は、その操作の発端。
+- `next` の `goals` には、取り組み中の目標のうち、結んだTaskがすべて終わったものと、結んだTaskがまだないものが入る。どちらかは `message` で分かる。例は `next.lead`。
+- `next` の `tasks` の `returned` は、差し戻されたまま、まだ報告し直していない報告。ないときは、項目ごと付かない。例は `next.returned`。
+- 目標の `achievement` の `goal_version` は、達成を確定したときの目標の版。`note` は、`goal achieve` に添えた注記。例は `show.goal-achieved`。
 - 位置は「世代:通し番号」。控えから戻すと世代が変わり、通し番号は控えの続きになる。当て直した公開範囲と消去も、1件ずつ変化として続きに記録する。
+- 控えから戻して、対象ごと失われたものの消去は、参照だけの `redacted` として `changes` に出る。発端の `source` は `null` で、`history` は開けない。
 - 始めに全体を読むときは、先に `changes` で位置を取り、一覧を読み、その位置から続ける。読んでいる間の変化を落とさない。
 
 ### 会話の値のファイル
@@ -190,7 +194,7 @@
 | `task cancel <task>` | `reason` | `keep`（残すTask） `end_runs`（動いている実行を不明にする） |
 | `task reopen <task>` | `reason` | `detach`（親から外す） |
 | `run start <task>` | — | — |
-| `run report <run か task>` | `result` `summary` `body` | `checked` `unchecked` `artifacts` `corrects` `executor` 公開範囲 |
+| `run report <run か task[@版]>` | `result` `summary` `body` | `checked` `unchecked` `artifacts` `corrects` `executor` 公開範囲 |
 | `run settle <run>` | `to` `reason` | — |
 | `artifact add` | `title` `kind` | `summary` `place` `digest` `made_from` `availability` 公開範囲 |
 | `artifact version <artifact>` | `place` | `digest` `made_from` `availability` |
@@ -208,11 +212,17 @@
 | `export` | `to`（書き出すファイル） | — |
 
 - 親、目標、結ぶ相手、待つ相手、受け入れる報告、置き換える文書のように、対象の全体を指す項目には、箇所を付けられない。付ければ `invalid_input` で断る。版は省ける。付けたときは、今の版なら通し、違えば `conflict` で読み直しを求める。
+- `run report` に作業を渡すときは、版（`<作業>@<版>`）を付けて、どの版の報告かを示せる。
+  - 動いている実行がなく、版を省いたとき、その `in_progress` に入った時点（引き受け、`task add` の `start`、差し戻し、受入の取り消し）から作業の版が変わっていれば、`conflict` で断る。変わっていなければ、今の版の報告になる。担当が読んでいない版の報告として残さないため。作業中のまま担当を替えても、時点は変わらない。例は `run-report.version-changed`。
+  - 過去の版を付けたときは、その版の報告として記録し、`older_version` を付ける。ない版は `not_found`。例は `run-report.old-version`。
+  - 動いている実行があるときは、その実行の版の報告になる。付けた版が、実行の版と違えば `conflict`。
+  - 前の報告を直すとき（`corrects`）は、元の報告の版の報告になる。付けた版が、元の報告の版と違えば `conflict`。
 - `run report` の `artifacts` に挙げる `ref` は、成果物の版まで。版の全体を挙げるので、箇所（`#line=5` など）を付ければ `invalid_input` で断る。
 - `run report` の `artifacts` で、前からある成果物（`artifact`）に新しい版を足すときは、`kind` を渡せない。種類は変えられないため、渡せば `invalid_input` で断る。
 - `init` に、操作する人の指定は要らない。
 - `grant take-over` は、管理者が権利を引き取る、WMHだけの操作。
-- `backup restore` の返事の `numbers` は、すべての対象で番号を引き継げたら `carried`、一つでも飛ばしたら `skipped`。`previous_place` は、戻す前の内容の控え。読めなかったときは、移したファイルのフォルダ。
+- `backup restore` の返事の `numbers` は、すべての対象で番号を引き継げたら `carried`、一つでも飛ばしたら `skipped`。`previous_place` は、戻す前の内容の控え。読めなかったときは、移したファイルのフォルダ。DBのファイルがなければ `null`。`complete` は、控えの後に厳しくした公開範囲と、消した本文を当て直すのに要る記録が、そろっていたか。偽になるのは、`accept_loss` を付けたときだけ。
+- `backup restore` の `--dry-run` では、戻すまで決まらない `position` と `previous_place` を `null` にする。今のDBが読めるかを `database`（`readable`、`broken`、`missing`）に示し、戻すと前の位置が使えなくなるので `resync` を真にする。この二つは、試したときだけ付く。例は `backup-restore.tried`、`backup-restore.tried-broken`。
 - `redact` で消せるのは、管理者と、その文章を書いた人。
 - `redact` の返事の `outside` の `kind` は、`backup_copy`（ほかの場所の控え）、`export`（書き出したファイル）、`broken`（壊れて移したDB）。
 - 「公開範囲」は `ai`、`external`、`derived_from`。後から変えるときは `visibility` を使う。`derived_from` には内容の元を並べ、ほかの製品の参照には、その値も一緒に渡す。
@@ -222,6 +232,10 @@
 
 ## 5　断る例
 
+- `refs` には、断る原因になった対象を示す。原因が渡された対象そのもので、一つに決まるなら、それを示す。対象がないとき、読む相手に送れないときも、渡された参照を示す。送れないときは、版を省く。
+- 空になるのは、対象を渡さない操作や、操作する人と読む相手の渡し方の誤りのように、示す対象がないときと、妨げになっている別の対象が、すべて読む相手に送れないとき。
+
+
 | 記号 | 例 | 触れる決まり |
 |---|---|---|
 | `invalid_input` | `grant-give.on-behalf-misplaced`、`task-add.no-title`、`task-add.person-by-env`、`task-add.no-actor` | — |
@@ -230,7 +244,7 @@
 | `not_permitted` | `task-accept.not-permitted`、`task-accept.own-result`、`grant-give.own-results-refused`、`goal-achieve.automation`、`question-conclude.asker`、`task-add.other-actor`、`show.other-reader` | WMH-8、21、22、23、40 |
 | `needs_person` | `grant-take-over.by-agent`、`visibility.agent-reaches-links`、`question-conclude.person-only`、`visibility.agent-loosens`、`export.by-agent`、`backup-create.to-by-agent`、`backup-restore.by-agent`、`review.by-proxy` | WMH-25、26、41 |
 | `blocked` | `task-ready.missing`、`task-accept.old-version`、`task-accept.children`、`task-cancel.running`、`run-start.waiting`、`task-depend.cancelled`、`task-edit.cycle`、`goal-achieve.unmet`、`doc-add.secret`、`actor-edit.last-admin`、`backup-restore.cannot-reapply`、`init.other-place`、`redact.count-needed` | WMH-1、2、4、5、6、15、16、18、24、27、28、37 |
-| `conflict` | `task-accept.conflict`、`question-conclude.target-changed` | WMH-1、11 |
+| `conflict` | `task-accept.conflict`、`question-conclude.target-changed`、`run-report.version-changed` | WMH-1、11 |
 | `op_mismatch` | `run-start.op-mismatch` | WMH-10 |
 | `resync` | `changes.resync` | — |
 | `busy`、`unavailable`、`internal`、`unsupported` | `task-add.busy`、`resolve.unavailable`、`task-add.value-file-unreadable`、`resolve.internal`、`list.unsupported`、`resolve.newer-database` | WMH-33、38 |
