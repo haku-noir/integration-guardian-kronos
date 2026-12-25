@@ -54,6 +54,13 @@ pub fn finish(lines: &mut [Value]) -> bool {
     hold.map(|line| *line = json!({"do": "complete"})).is_some()
 }
 
+/// すぐ後に `exit` がある、初めの `await_input` を、受け取ったことも出さない形にする。替えたかを返す。
+pub fn say_nothing(lines: &mut [Value]) -> bool {
+    let ends = |two: &[Value]| two[0]["do"] == "await_input" && two[1]["do"] == "exit";
+    let at = lines.windows(2).position(ends);
+    at.map(|at| lines[at]["silent"] = json!(true)).is_some()
+}
+
 /// `around` のある `run` を、そちらを動かす台本にする。替えたかを返す。
 pub fn go_around(lines: &mut [Value]) -> bool {
     let mut found = false;
@@ -184,6 +191,10 @@ mod tests {
         let mut lines = ["ack", "hold", "hold"].map(line);
         assert!(finish(&mut lines) && !finish(&mut [line("ack")]));
         assert_eq!(lines, ["ack", "complete", "hold"].map(line));
+        let mut lines = ["await_input", "ack", "await_input", "exit"].map(line);
+        assert!(say_nothing(&mut lines) && !say_nothing(&mut lines[..3]));
+        let silent = lines.each_ref().map(|line| line["silent"] == true);
+        assert_eq!(silent, [false, false, true, false]);
         let mut lines = [
             json!({"do": "run", "argv": ["a"], "around": ["b"]}),
             line("ack"),

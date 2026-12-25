@@ -214,6 +214,7 @@ Scenario::draft("S7-capture-reply", &["IGK-3"], "投入を保存した後、返�
 | `every_thread` | pushを、どの会話からもまとめて許す |
 | `private` | リポジトリの公開の区分を、非公開にする |
 | `finish` | 偽のプロバイダの台本で、初めの `hold` を `complete` に替え、止まるはずの応答を終わらせる |
+| `say_nothing` | 偽のプロバイダの台本で、すぐ後に `exit` がある、初めの `await_input` を、受け取ったことも出さない形に替える |
 
 エージェントのpushを見る部品は、`src/pushes.rs` にある。
 

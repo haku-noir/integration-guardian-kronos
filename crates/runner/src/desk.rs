@@ -226,6 +226,7 @@ impl<'t> Desk<'t> {
             let done = match act.as_str() {
                 "skip_ask" => fake::skip_ask(&mut script),
                 "finish" => fake::finish(&mut script),
+                "say_nothing" => fake::say_nothing(&mut script),
                 "go_around" => fake::go_around(&mut script),
                 _ => false,
             };
