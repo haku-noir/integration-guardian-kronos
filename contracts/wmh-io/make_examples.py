@@ -250,20 +250,20 @@ example("show.others", "文書、成果物、実行、Project、Actor", [r("N1")
 example("list.goal-tasks", "目標に関係するTask。直接結んだものと、その内訳。複数の道で見つかっても一度だけ返す",
         ["task", "--goal", r("G1"), "--depth", "children"],
         {"items": [item("T1", via="direct"), item("T7", via="direct"), item("T13", via="direct"),
-                   item("T2", via="child"), item("T3", via="child"), item("T4", via="child")]}, env=CLAUDE)
+                   item("T2", via="child"), item("T3", via="child"), item("T4", via="child")]}, env=CLAUDE, more=UNTOLD)
 DOCS = ["N1", "N5", "N4", "N6"]
 example("list.restricted", "会話の今の値より厳しくなるものは、題を出さず、参照と値だけを restricted に分ける。ファイルにも書かない", ["doc", "--state", "current"],
         {"items": [item(k) for k in DOCS], "restricted": [line("N3", 1)]}, actor="K", env=WITH_FILE,
-        ai_file=([{"ai": ALLOW}], [{"ai": ALLOW}] + [line(k, W[k]["version"]) for k in DOCS]))
+        ai_file=([{"ai": ALLOW}], [{"ai": ALLOW}] + [line(k, W[k]["version"]) for k in DOCS]), more=UNTOLD)
 example("list.show-restricted", "--show-restricted を付けると、制限のあるものも題を出す。会話の値が厳しくなる", ["doc", "--state", "current", "--show-restricted"],
         {"items": [item(k) for k in DOCS[:1] + ["N3"] + DOCS[1:]]}, actor="K", env=WITH_FILE,
-        ai_file=([{"ai": ALLOW}], [{"ai": ALLOW}] + [line(k, W[k]["version"]) for k in DOCS[:1] + ["N3"] + DOCS[1:]]))
+        ai_file=([{"ai": ALLOW}], [{"ai": ALLOW}] + [line(k, W[k]["version"]) for k in DOCS[:1] + ["N3"] + DOCS[1:]]), more=UNTOLD)
 example("list.already-limited", "会話が既に codex に送れないときは、同じ制限のものを普通に返す", ["task", "--state", "ready"],
-        {"items": [item("T9"), item("T12")]}, actor="K", env=WITH_FILE, ai_file=([{"ai": NO_CODEX}], [{"ai": NO_CODEX}, line("T9", 1), line("T12", 1)]))
+        {"items": [item("T9"), item("T12")]}, actor="K", env=WITH_FILE, ai_file=([{"ai": NO_CODEX}], [{"ai": NO_CODEX}, line("T9", 1), line("T12", 1)]), more=UNTOLD)
 example("list.reports-for-index", "状態は、コンマで区切って複数を渡せる", ["report", "--state", "accepted,recorded"],
-        {"items": [item("R4"), item("R0")]}, actor="X", env=INDEX)
+        {"items": [item("R4"), item("R0")]}, actor="X", env=INDEX, more=UNTOLD)
 example("list.paged", "上限で切ったとき。続きは next の値を --after に渡す", ["task", "--state", "in_review", "--limit", "2"],
-        {"items": [item("T13"), item("T2")]}, env=CLAUDE, more={"limited": 2, "withheld": 0, "next": W["T2"]["id"]})
+        {"items": [item("T13"), item("T2")]}, env=CLAUDE, more=dict(UNTOLD, limited=2, next=W["T2"]["id"]))
 example("find.ok", "決定、報告、文書を、日本語の部分一致で探す", ["撮影日", "--kind", "decision,report,doc"],
         {"items": [item("N1", hit={"field": "title", "excerpt": "撮影日の読み取り方の検討"}),
                    item("R2", hit={"field": "summary", "excerpt": "撮影日のない写真も、日付なしとして残る"})]}, env=CLAUDE, more=UNTOLD)
@@ -444,13 +444,13 @@ example("changes.more", "上限で切れたとき。position は返した所ま�
 example("changes.acceptance", "受入の取り消し。Taskの状態と、報告の受入を、別々に1件ずつ返す", ["--after", GEN + ":412", "--type", "state,acceptance"], {
     "position": GEN + ":415", "items": [
         {"ref": r("T6", 1), "type": "state", "source": W["T6"]["source"], "actor": r("L"), "op": ulid("h7", 97), "at": at(97)},
-        {"ref": r("R4"), "type": "acceptance", "source": W["R4"]["source"], "actor": r("L"), "op": ulid("h7", 97), "at": at(97)}]}, actor="X", env=INDEX)
+        {"ref": r("R4"), "type": "acceptance", "source": W["R4"]["source"], "actor": r("L"), "op": ulid("h7", 97), "at": at(97)}]}, actor="X", env=INDEX, more=UNTOLD)
 example("changes.visibility", "公開範囲が変わった対象を1件ずつ返す。報告を厳しくすると、一緒に登録した成果物にも伝わる。どこにも送れなくなったものも、参照だけは返す", ["--after", GEN + ":412", "--type", "visibility,redacted"], {
     "position": GEN + ":416", "items": [
         {"ref": r("N1", 2), "type": "visibility", "source": W["N1"]["source"], "actor": r("U"), "op": ulid("h8", 98), "at": at(98)},
         {"ref": r("R2"), "type": "visibility", "source": W["R2"]["source"], "actor": r("U"), "op": ulid("h8", 98), "at": at(98)},
         {"ref": r("A1", 2), "type": "visibility", "source": W["A1"]["source"], "actor": r("U"), "op": ulid("h8", 98), "at": at(98)},
-        {"ref": r("N1", 1), "type": "redacted", "source": W["N1"]["source"], "actor": r("U"), "op": ulid("h9", 99), "at": at(99)}]}, actor="X", env=INDEX)
+        {"ref": r("N1", 1), "type": "redacted", "source": W["N1"]["source"], "actor": r("U"), "op": ulid("h9", 99), "at": at(99)}]}, actor="X", env=INDEX, more=UNTOLD)
 example("changes.wait-timeout", "待っても変化がなかったとき", ["--after", GEN + ":412", "--wait", "30"], {"position": GEN + ":412", "items": []},
         actor="U", env={"WMH_FOR": "human"})
 example("changes.resync", "控えから復元した後。全体を読み直す", ["--after", ulid("old-generation", 0) + ":350"],
@@ -465,7 +465,7 @@ def grant(g):
             "at": at(m), "proxy": None, "on_behalf_of": r(frm) if right == "answer" else None}
 
 
-example("grant-list.ok", "任せた権利の一覧", ["--to", r("L")], {"grants": sorted((grant(g) for g in GRANTS if g[4] == "L"), key=lambda g: g["id"])}, env=CLAUDE)
+example("grant-list.ok", "任せた権利の一覧", ["--to", r("L")], {"grants": sorted((grant(g) for g in GRANTS if g[4] == "L"), key=lambda g: g["id"])}, env=CLAUDE, more=UNTOLD)
 
 # ==== 変更の操作（成功） ====
 H = {"WMH_FOR": "human"}

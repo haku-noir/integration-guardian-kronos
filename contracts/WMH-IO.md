@@ -68,6 +68,7 @@
 | `backup list`、`backup verify <控え>` | — | `backups`、`good` と `problems` |
 
 - `task check` の `notes` の記号は、`no_assignee`（担当がいない）、`not_for_all_providers`（送れないプロバイダがある）、`input_changed`（参照する資料に新しい版がある）、`dependency_open`（先のTaskを待っている）、`question_open`（答えを待っている）。
+- 絞り込みを付けた一覧では、`more.withheld` を、読む相手が誰でも、0件でも `null` にする（約束の1章）。絞り込みに当たるのは、`list` の `--state`・`--project`・`--goal`・`--depth`・`--assignee`、`grant list` の `--to`、`changes` の `--type`。`null` は、送れないものがあるかもしれないことを表す。例は `list.paged`、`grant-list.ok`、`changes.acceptance`。
 - `bytes` はUTF-8での大きさ。`items` の項目では、空白を入れないJSONの大きさ。
 - 一覧は50件まで返す。`--limit` で200件まで増やせる。`show` は、合わせて4 MBで切る。
 - 問いの `group_title` は、一つの組にして尋ねた問いにだけ付く、組の題。組のどの問いも送れる相手にだけ示し、ほかの相手には `null` にする。
