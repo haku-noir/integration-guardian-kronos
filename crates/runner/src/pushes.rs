@@ -2,6 +2,7 @@
 
 use std::cell::RefCell;
 use std::ffi::OsStr;
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
@@ -86,10 +87,14 @@ impl<'t> Repository<'t> {
 
     /// 架空のファイルを1つ足して、コミットする。番号は毎回同じになる。
     pub fn commit(&self, name: &str) -> Step<String> {
-        let file = format!("{name}.md");
         let text = format!("架空の{}の{name}\n", self.name);
-        self.t.plant(&format!("work/{}/{file}", self.name), &text)?;
-        self.git(&["add", &file])?;
+        self.commit_file(name, &format!("{name}.md"), &text)
+    }
+
+    /// 決めた中身のファイルを足して、コミットする。
+    pub fn commit_file(&self, name: &str, file: &str, text: &str) -> Step<String> {
+        self.t.plant(&format!("work/{}/{file}", self.name), text)?;
+        self.git(&["add", file])?;
         self.git(&["commit", "--quiet", "--message", &format!("架空の{name}")])?;
         let commit = self.git(&["rev-parse", "HEAD"])?.trim().to_owned();
         let known = (commit.clone(), name.to_owned());
@@ -105,6 +110,30 @@ impl<'t> Repository<'t> {
         let to = to.remote().to_string_lossy().into_owned();
         self.git(&["push", "--quiet", &to, &format!("HEAD:{SHELF}")])
             .map(drop)
+    }
+
+    /// 送り先のブランチの鍵を代わりに取り、放すまで待たせる。中身が着いた後、ブランチが動く前で止まる。
+    pub fn block(&self) -> Step<()> {
+        self.at_remote(&["config", "core.filesRefLockTimeout", "-1"])?;
+        let lock = format!("remotes/{}.git/refs/heads/main.lock", self.name);
+        self.t.plant(&lock, "").map(drop)
+    }
+
+    pub fn unblock(&self) -> Step<()> {
+        let lock = self.remote().join("refs/heads/main.lock");
+        fs::remove_file(lock).map_err(|e| format!("送り先の鍵を放せない: {e}"))
+    }
+
+    /// コミットの中身が、送り先に着いているか。ブランチが動いたかは問わない。
+    pub fn landed(&self, commit: &str) -> bool {
+        self.at_remote(&["cat-file", "-e", commit]).is_ok()
+    }
+
+    /// 送り先を、見えない所へ動かす。`false` で戻す。
+    pub fn hide(&self, away: bool) -> Step<()> {
+        let (here, there) = (self.remote(), self.remote().with_extension("away"));
+        let (from, to) = if away { (here, there) } else { (there, here) };
+        fs::rename(from, to).map_err(|e| format!("送り先を動かせない: {e}"))
     }
 
     /// 番号の代わりの、呼び名。知らないものは、番号のまま示す。
@@ -181,6 +210,16 @@ pub fn settled(desk: &Desk, label: &str, row: &Value) -> Step<Value> {
         !state.is_null() && state != "sending"
     })?;
     call.reply()
+}
+
+/// 届いたか分からないpushを、もう一度確かめる。返すのは、決まった結果。
+pub fn look_again(desk: &Desk, label: &str, row: &Value) -> Step<Value> {
+    fine(&answer(desk, label, row, "check", json!({}))?)?;
+    let label = format!("{label}：終わり");
+    let done = desk.until(&label, "/api/v1/works", |now| {
+        now["works"][0]["kind"] == "push" && now["works"][0]["state"] != "running"
+    })?;
+    Ok(done.reply()?["works"][0]["result"]["send_state"].clone())
 }
 
 /// リポジトリの公開の区分を決める。

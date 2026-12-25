@@ -89,6 +89,13 @@ pub fn holds(place: &Place, folder: &str) -> Step<bool> {
     Ok(rows.any(|row| row["kind"] == "reach" && row["action"]["do"] == "hold"))
 }
 
+/// 応答をやめるように、求められたか（Claude）。
+pub fn interrupted(place: &Place, folder: &str) -> Step<bool> {
+    let launches = launches(place, folder)?;
+    let mut rows = launches.iter().flatten();
+    Ok(rows.any(|row| row["line"]["request"]["subtype"] == "interrupt"))
+}
+
 /// 起動ごとの記録。まだ起動していなければ、空。
 fn launches(place: &Place, folder: &str) -> Step<Vec<Vec<Value>>> {
     let folder = place.work().join(folder).join(format!("{SCRIPT}.records"));

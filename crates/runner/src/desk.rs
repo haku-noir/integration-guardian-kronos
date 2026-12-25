@@ -181,8 +181,11 @@ impl<'t> Desk<'t> {
                     told["fault"] = json!(name);
                     told["called"] = given.clone();
                 }
-                ("every_thread", Some(given)) => {
-                    given["every_thread"] = json!(true);
+                (act @ ("every_thread" | "private"), Some(given)) => {
+                    match act {
+                        "private" => given["audience"] = json!(act),
+                        _ => given[act] = json!(true),
+                    }
                     told["fault"] = json!(name);
                     told["called"] = given.clone();
                 }
@@ -257,13 +260,36 @@ impl<'t> Desk<'t> {
 
     /// `ready` になるまで読む。回数は毎回変わるので、最後の1回だけを記録する。
     pub fn until(&self, label: &str, path: &str, ready: impl Fn(&Value) -> bool) -> Step<Call> {
+        self.until_within(self.port.limit, label, path, ready)
+    }
+
+    fn until_within(
+        &self,
+        limit: Duration,
+        label: &str,
+        path: &str,
+        ready: impl Fn(&Value) -> bool,
+    ) -> Step<Call> {
         let read = || {
             let answer = self.port.call(Some(&*self.key), "GET", path, None)?;
             let told = json!({"label": label, "path": path, "status": answer.status,
                               "reply": answer.body});
             Ok((answer.status == 200 && ready(&told["reply"]), told))
         };
-        self.poll(label, read)
+        self.poll(limit, label, read)
+    }
+
+    /// 凍結や解除などの、長くかかる仕事が、1つも残らなくなるまで待つ。返すのは、初めの1つの結果。
+    ///
+    /// 途中で打ち切ると、凍結したものが残るので、待つ上限を長くする。
+    pub fn worked(&self, label: &str) -> Step<Value> {
+        let done = |now: &Value| {
+            let mut works = now["works"].as_array().into_iter().flatten();
+            works.all(|work| work["state"] != "running")
+        };
+        let long = self.port.limit * 5;
+        let call = self.until_within(long, label, "/api/v1/works", done)?;
+        Ok(call.reply()?["works"][0]["result"].clone())
     }
 
     /// 応答が終わり、待っている入力もなくなるまで待つ（ACZの `crates/server/README.md`）。
@@ -284,11 +310,16 @@ impl<'t> Desk<'t> {
                 json!({"label": label, "read": &talk.folder, "reply": inputs}),
             ))
         };
-        self.poll(label, read)
+        self.poll(self.port.limit, label, read)
     }
 
-    fn poll(&self, label: &str, read: impl Fn() -> Step<(bool, Value)>) -> Step<Call> {
-        let end = Instant::now() + self.port.limit;
+    fn poll(
+        &self,
+        limit: Duration,
+        label: &str,
+        read: impl Fn() -> Step<(bool, Value)>,
+    ) -> Step<Call> {
+        let end = Instant::now() + limit;
         loop {
             let (ready, told) = read()?;
             if ready {
