@@ -114,7 +114,7 @@ fn input_resent() -> Scenario {
 /// 落ちたとき」）。受領の前の会話と、受領の後で待ちの入力もある会話を、1回の強制終了で見る。
 fn server_killed() -> Scenario {
     const NEXT: &str = "架空の続きを頼む";
-    const CHECKS: [&str; 8] = [
+    const CHECKS: [&str; 9] = [
         "受領の前：届いたか分からないと示す",
         "受領の前：始め直しただけでは送らない",
         "受領の前：送り直しの答え",
@@ -123,6 +123,7 @@ fn server_killed() -> Scenario {
         "受領の後：送り直しの答え",
         "受領の後：届いた入力",
         "受領の後：Turn",
+        "利用者への知らせ",
     ];
     let title = "応答の途中で、サーバーを強制終了し、始め直してから、同じ操作IDで送り直す";
     let turn = |n: u8, state: &str, why: Option<&str>, text: &str| json!([n, state, why, [text]]);
@@ -181,8 +182,25 @@ fn server_killed() -> Scenario {
                 |now| list(&now["events"]).any(|event| event["kind"] == "agent"),
             )?;
             fine(&desk.send("後の待ちの入力", &later, &t.id(), NEXT)?)?;
+            // 会話ごとの知らせ。会話、種類、応答の状態、Turnの番号。
+            let notices = |label: &str| {
+                let call = desk.call(label, "GET", "/api/v1/notices", None)?;
+                let name = |id: &Value| {
+                    let of = |talk: &Talk| id.as_str().is_some_and(|id| talk.at.ends_with(id));
+                    [(&before, "前"), (&later, "後")].map(|(talk, name)| of(talk).then_some(name))
+                };
+                let row = |one: &Value| {
+                    let name = name(&one["thread"]).into_iter().flatten().next();
+                    json!([name, one["kind"], one["body"]["state"], one["body"]["turn"]])
+                };
+                let mut rows: Vec<Value> = list(&fine(&call)?["notices"]).map(row).collect();
+                rows.sort_by_key(Value::to_string);
+                Step::Ok((call, rows))
+            };
+            let (_, none) = notices("落とす前の知らせ")?;
             desk.kill()?;
             desk.restart("始め直す")?;
+            let (_, crashed) = notices("始め直した後の知らせ")?;
 
             let now = desk.call("前の会話を読む", "GET", &before.at, None)?;
             let shown = fine(&now)?;
@@ -232,6 +250,18 @@ fn server_killed() -> Scenario {
                 let (call, turns) = turns(&desk, &format!("{name}のTurn"), talk)?;
                 t.check(CHECKS[number + 1], &call, turns, expected);
             }
+            // Turnごとに一度だけ。送り直しと、利用者が決めたことでは増えない。
+            let (call, last) = notices("終わりの知らせ")?;
+            let once = json!([
+                ["前", "turn_ended", "unknown", 1],
+                ["後", "turn_ended", "interrupted", 1]
+            ]);
+            t.check(
+                CHECKS[8],
+                &call,
+                json!([none, crashed, last]),
+                json!([[], once, once]),
+            );
             Ok(())
         })
 }
