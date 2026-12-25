@@ -206,7 +206,7 @@
 | `artifact version <artifact>` | `place` | `digest` `made_from` `availability` |
 | `artifact integrated <artifact@版>` | `into` `as`（取り込んだ先のコミットなどの参照。操作する人の `--as` と重なるので、`--input` のJSONでだけ渡せる） | — |
 | `doc add` | `title` `body` | `summary` `state` `projects` 公開範囲 |
-| `doc revise <doc>` | `--expect` | `title` `body` `summary` `state` `projects` `replaced_by` `note` `derived_from`。`title`、`summary`、`projects` だけなら、版は増えない |
+| `doc revise <doc>` | `--expect` | `title` `body` `summary` `state` `projects` `replaced_by` `note` `derived_from`。`title`、`summary`、`projects` だけなら、版は増えない。`state` を `replaced` にするときは、`replaced_by` が必ず要る |
 | `grant give <goal・task・doc>` | `right` `to` | `may_delegate` `on_behalf_of`（`right` が `answer` のときだけ。誰宛ての問いか。省くと任せる本人） |
 | `grant take-over <goal・task・doc>` | — | — |
 | `grant revoke` | `grant` | `reason` |
