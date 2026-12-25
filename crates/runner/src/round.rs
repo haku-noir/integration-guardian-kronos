@@ -48,14 +48,14 @@ impl<'t> Story<'t> {
     }
 
     /// 利用者の変更。`words` は、空白で区切る。
-    fn user(&self, label: &str, words: &str, input: Value) -> Step<Value> {
+    pub(crate) fn user(&self, label: &str, words: &str, input: Value) -> Step<Value> {
         let words: Vec<&str> = words.split(' ').collect();
         self.stage
             .change(self.stage.person.ask("wmh", label, &words).input(input))
     }
 
     /// エージェントの変更。
-    fn by(&self, agent: &Agent, label: &str, words: &str, input: Value) -> Step<Value> {
+    pub(crate) fn by(&self, agent: &Agent, label: &str, words: &str, input: Value) -> Step<Value> {
         let words: Vec<&str> = words.split(' ').collect();
         self.stage
             .change(agent.ask("wmh", label, &words).input(input))
@@ -71,7 +71,7 @@ impl<'t> Story<'t> {
     }
 
     /// 変更の返事にある、`kind` の種類の参照。後の値では `name` で示す。
-    fn made(&self, reply: &Value, kind: &str, name: &'static str) -> Step<String> {
+    pub(crate) fn made(&self, reply: &Value, kind: &str, name: &'static str) -> Step<String> {
         let entry = first(reply, kind)?;
         self.name(&entry, name);
         Ok(entry)
@@ -117,7 +117,7 @@ impl<'t> Story<'t> {
     }
 
     /// 利用者が開いた対象の全体。
-    fn show(&self, label: &str, on: &str) -> Step<(Call, Value)> {
+    pub(crate) fn show(&self, label: &str, on: &str) -> Step<(Call, Value)> {
         let call = self.stage.person.ask("wmh", label, &["show", on]).run()?;
         let item = call.whole()?["data"]["items"][0].clone();
         Ok((call, item))
