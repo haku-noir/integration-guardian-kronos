@@ -99,6 +99,7 @@ pub fn run(settings: &Settings, scenarios: &[Scenario], jobs: usize) -> Report {
                 judged: judge(&scenario.plan, guarded, &seen),
                 checks: seen.checks.clone(),
                 marks: seen.marks.clone(),
+                git: seen.git,
                 place: Some(place),
             });
             runs.push(Run {

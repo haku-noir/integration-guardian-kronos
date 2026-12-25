@@ -15,6 +15,7 @@ use regex::{Regex, bytes};
 use serde_json::{Value, json};
 
 use crate::PRODUCTS;
+use crate::gate;
 use crate::marks::{Marked, fill};
 use crate::settings::{Settings, files, line};
 
@@ -141,7 +142,11 @@ impl Place {
             write("faults.json", script)?;
         }
 
-        let made = Command::new("git")
+        // `PATH` の先頭は中継役のフォルダなので、ACZもエージェントも、門を先に見つける。
+        if uses.contains(&"acz") {
+            gate::install(&place.dir, &settings.launcher, &settings.git)?;
+        }
+        let made = Command::new(&settings.git)
             .args(["init", "--quiet", "--bare", "--template=", "remote.git"])
             .current_dir(&place.dir)
             .env_clear()
@@ -413,13 +418,13 @@ fn executable(product: &str) -> String {
 /// 写しを書き込むと、並行する起動が「使用中」で失敗することがあるため、まず結ぶ。別のドライブなど、
 /// 結べない所では写す。結んだものに書くと元も変わるので、流した後に、元の照合値を見る
 /// （[`Settings::unchanged`]）。
-fn link(from: &Path, to: &Path) -> io::Result<()> {
+pub(crate) fn link(from: &Path, to: &Path) -> io::Result<()> {
     fs::create_dir_all(to.parent().unwrap_or(to))?;
     fs::hard_link(from, to).or_else(|_| fs::copy(from, to).map(drop))
 }
 
 /// `path` が `folder` の中か。まだないパスは、今ある親までをたどって見る。
-fn under(path: &Path, folder: &Path) -> Result<bool, String> {
+pub(crate) fn under(path: &Path, folder: &Path) -> Result<bool, String> {
     let failed = |e: io::Error| format!("場所を確かめられない（{}）: {e}", path.display());
     let path = absolute(path).map_err(failed)?;
     if path.components().any(|part| part == Component::ParentDir) {

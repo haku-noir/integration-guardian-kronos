@@ -3,10 +3,11 @@
 use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use crate::gate;
 use crate::place::Place;
 use crate::settings::{digest_of, files};
 
@@ -28,10 +29,11 @@ impl Place {
         put("手引き.md", words)?;
         put("絵.png", "架空の絵の代わり")?;
         put(&format!("{REPOSITORY}/設計.md"), "架空の設計\n")?;
-        self.git(&["init", "--quiet", "--template="])?;
-        self.git(&["add", "."])?;
-        self.git(&["commit", "--quiet", "--message", "架空の設計を足す"])?;
-        let commit = self.git(&["rev-parse", "HEAD"])?;
+        let git = |args: &[&str]| self.git(&self.materials().join(REPOSITORY), args);
+        git(&["init", "--quiet", "--template="])?;
+        git(&["add", "."])?;
+        git(&["commit", "--quiet", "--message", "架空の設計を足す"])?;
+        let commit = git(&["rev-parse", "HEAD"])?;
         put(&format!("{REPOSITORY}/書きかけ.md"), "架空の書きかけ\n")?;
         for name in files(&self.materials())? {
             self.age(&name, UNIX_EPOCH + OLD)?;
@@ -45,25 +47,27 @@ impl Place {
         self.dir.join(FOLDER)
     }
 
-    /// Gitは、読むだけの操作でも索引を書き直すことがある。見比べる間は呼ばない。
-    fn git(&self, args: &[&str]) -> Result<String, String> {
+    /// 用意と確かめのための `git`。門を通さないので、通った回数に入らない。
+    ///
+    /// Gitは、読むだけの操作でも索引を書き直すことがある。資料を見比べる間は呼ばない。
+    pub(crate) fn git(&self, folder: &Path, args: &[&str]) -> Result<String, String> {
         let who = ["AUTHOR", "COMMITTER"].map(|role| {
             let date = "2001-01-01T00:00:00Z";
             [("NAME", "nobody"), ("EMAIL", "nobody"), ("DATE", date)]
                 .map(|(key, value)| (format!("GIT_{role}_{key}"), value))
         });
-        let done = Command::new("git")
+        let done = Command::new(gate::real(&self.dir)?)
             .args(args)
-            .current_dir(self.materials().join(REPOSITORY))
+            .current_dir(folder)
             .env_clear()
             .envs(self.env()?)
             .envs(who.into_iter().flatten())
             .stdin(Stdio::null())
             .output()
-            .map_err(|e| format!("資料のリポジトリを作れない: {e}"))?;
+            .map_err(|e| format!("`git` を動かせない: {e}"))?;
         let [out, noise] = [done.stdout, done.stderr].map(|t| String::from_utf8_lossy(&t).into());
         let good = done.status.success().then_some(out);
-        good.ok_or_else(|| format!("資料のリポジトリを作れない: {noise:?}"))
+        good.ok_or_else(|| format!("`git` が失敗した（{args:?}）: {noise:?}"))
     }
 
     /// 更新日時を替える。Gitが読み取り専用にしたものは、そのままにする。
@@ -155,7 +159,8 @@ fn each_single_change_is_found() {
     fs::remove_file(folder.join("先.md")).unwrap();
     look(&["消えた: 先.md"]);
     // 書きかけをコミットすれば、Gitの中のファイルで分かる。
-    place.git(&["add", "."]).unwrap();
+    let repository = folder.join(REPOSITORY);
+    place.git(&repository, &["add", "."]).unwrap();
     let after = place.see_materials().unwrap();
     let found = differences(&before, &after);
     assert!(

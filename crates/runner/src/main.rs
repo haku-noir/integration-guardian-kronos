@@ -9,7 +9,7 @@ use std::thread;
 
 use runner::report::Report;
 use runner::settings::Settings;
-use runner::{crowd, init, process, scenarios, suite, ulid};
+use runner::{crowd, gate, init, process, scenarios, suite, ulid};
 use serde_json::json;
 
 const USAGE: &str = "使い方:
@@ -22,6 +22,10 @@ const INVALID: i32 = 2;
 
 fn main() {
     let args: Vec<OsString> = env::args_os().skip(1).collect();
+    // `git` の名前で置かれたものは、門として働く。
+    if let Some(code) = gate::enter(&args) {
+        exit(code);
+    }
     let (command, rest) = match args.split_first() {
         Some((command, rest)) => (command.to_string_lossy(), rest),
         None => ("".into(), &args[..]),
