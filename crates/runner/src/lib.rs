@@ -35,6 +35,7 @@ pub mod suite;
 pub mod told;
 pub mod trial;
 pub mod ulid;
+pub mod untouched;
 pub mod verdict;
 pub mod versions;
 pub mod visibility;

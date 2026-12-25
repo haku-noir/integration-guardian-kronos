@@ -18,6 +18,7 @@ use crate::round;
 use crate::scenario::Scenario;
 use crate::sends::Sent;
 use crate::trial::{Step, Trial};
+use crate::untouched;
 use crate::versions;
 use crate::visibility;
 
@@ -67,6 +68,7 @@ pub fn all() -> Vec<Scenario> {
     all.extend(refusal::all());
     all.extend(copies::all());
     all.extend(current::all());
+    all.extend(untouched::all());
     all.extend(redact::all());
     all.extend(round::all());
     all.extend(acz::all());
