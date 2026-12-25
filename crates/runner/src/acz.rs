@@ -5,6 +5,7 @@
 use serde_json::{Value, json};
 
 use crate::actor::list;
+use crate::acz_crowd::crowded;
 use crate::acz_products::touched;
 use crate::desk::{Desk, Talk, fine};
 use crate::fake;
@@ -13,18 +14,24 @@ use crate::scenario::Scenario;
 use crate::trial::{Call, Step};
 
 pub fn all() -> Vec<Scenario> {
-    vec![input_resent(), server_killed(), cut_once(), touched()]
+    vec![
+        input_resent(),
+        server_killed(),
+        cut_once(),
+        crowded(),
+        touched(),
+    ]
 }
 
 const TEXT: &str = "架空の一覧を作る";
 
 /// 口の返事にある、変わった対象の参照。
-fn made(reply: &Value) -> &Value {
+pub(crate) fn made(reply: &Value) -> &Value {
     &reply["items"][0]["ref"]
 }
 
 /// Turnごとの、番号、状態、終わったわけ、入力の文。
-fn turns(desk: &Desk, label: &str, talk: &Talk) -> Step<(Call, Value)> {
+pub(crate) fn turns(desk: &Desk, label: &str, talk: &Talk) -> Step<(Call, Value)> {
     let call = desk.call(label, "GET", &format!("{}/turns", talk.at), None)?;
     let reply = fine(&call)?;
     if reply["more"] != false {
