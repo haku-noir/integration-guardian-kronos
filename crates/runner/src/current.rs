@@ -10,9 +10,8 @@ use crate::adoption::{DRAFT, retired, revised};
 use crate::plan::Unguarded;
 use crate::round::Story;
 use crate::scenario::Scenario;
-use crate::scenarios::Stage;
 use crate::sends::{first, proposing};
-use crate::trial::{Step, Trial};
+use crate::trial::{Call, Step, Trial};
 
 pub fn all() -> Vec<Scenario> {
     vec![knowledge(), work()]
@@ -171,13 +170,14 @@ fn play_knowledge(t: &Trial) -> Step<()> {
     refs.push(&d.0);
     look(STAGES[5].0, &refs)?;
     // 守りを外すと、返事がない。
-    let replaced = stage.accept(REPLACE, &d)?.reply().unwrap_or_default();
+    let replaced = stage.accept(REPLACE, &d)?.unrefused()?;
+    let replaced = replaced.reply().unwrap_or_default();
     let n = first(&replaced, "knowledge").ok();
     let n = n.map(|n| (story.name(&n, "N"), format!("{n}@1")).1);
     refs.extend(n.as_deref());
     look(REPLACE, &refs)?;
     let e = propose("案E", retired(l))?;
-    stage.accept(RETIRE, &e)?;
+    stage.accept(RETIRE, &e)?.unrefused()?;
     refs.push(&e.0);
     look(RETIRE, &refs)?;
 
@@ -188,90 +188,127 @@ fn play_knowledge(t: &Trial) -> Step<()> {
     Ok(())
 }
 
-const WORK: [&str; 6] = [
+const WORK: [&str; 8] = [
     "普段の検索",
     "--all を付けた検索",
     "今のものに絞った一覧",
     "担当に届く資料と、未決の問い",
     "文書を使っているもの",
     "参照で開いた前の版",
+    "依頼の、資料についての注意",
+    "担当に届く、決まった問い",
 ];
 const DRAFTED: &str = "取り消して、下書きを足す";
 const REPLACED: &str = "決め直して、置き換える";
 const REJECTED: &str = "後の文書を却下する";
-/// 「後」は、文書の後の文書。置き換えた資料、下書き、却下の資料は、作業の資料に入れていない。どう示すかが、
-/// 約束にないため。
+/// 「後」は、文書の後の文書。版の進まない資料は、[`SETTLED`] で見る。
 #[rustfmt::skip]
 const PAGES: [Row; 5] = [
     ("始め", &["文書@1:current「赤銅の手順」", "文書@1:current「赤銅の手順」", "文書@1:current",
-     "問い@1:open 文書@1:同じ", "作業@1:ready:input→文書@1", ""]),
+     "問い@1:open 文書@1:同じ:current", "作業@1:ready:input→文書@1", "", "", ""]),
     ("決めて、版を進める", &["問い@1:resolved「黒銅の答え」 文書@2:current「青銅の手順」",
      "問い@1:resolved「黒銅の答え」 文書@2:current「青銅の手順」", "問い@1:resolved 文書@2:current",
-     "文書@1:変わった", "作業@1:ready:input→文書@1:違う版", "文書@1:current:赤銅の手順"]),
+     "文書@1:変わった:current", "作業@1:ready:input→文書@1:違う版", "文書@1:current:赤銅の手順",
+     "input_changed", "問い@1:resolved:question"]),
     (DRAFTED, &["後@1:draft「黄銅の手順」 文書@2:current「青銅の手順」",
      "後@1:draft「黄銅の手順」 文書@2:current「青銅の手順」", "文書@2:current",
-     "問い@2:open 文書@1:変わった", "作業@1:ready:input→文書@1:違う版",
-     "問い@1:open:黒銅の答え 文書@1:current:赤銅の手順"]),
+     "問い@2:open 文書@1:変わった:current", "作業@1:ready:input→文書@1:違う版",
+     "問い@1:open:黒銅の答え 文書@1:current:赤銅の手順", "input_changed", ""]),
     (REPLACED, &["問い@2:resolved「白銅の答え」 後@1:current「黄銅の手順」",
      "問い@2:resolved「白銅の答え」 後@1:current「黄銅の手順」 文書@2:replaced→後「青銅の手順」",
-     "問い@2:resolved 後@1:current", "文書@1:変わった",
+     "問い@2:resolved 後@1:current", "文書@1:変わった:replaced",
      "作業@1:ready:input→文書@1:違う版 文書@2:replaced:replaced_by→後",
-     "問い@1:resolved:黒銅の答え 文書@1:replaced:赤銅の手順"]),
+     "問い@1:resolved:黒銅の答え 文書@1:replaced:赤銅の手順",
+     "input_changed input_not_current", "問い@2:resolved:question"]),
     (REJECTED, &["問い@2:resolved「白銅の答え」",
      "問い@2:resolved「白銅の答え」 後@1:rejected「黄銅の手順」 文書@2:replaced→後「青銅の手順」",
-     "問い@2:resolved", "文書@1:変わった",
+     "問い@2:resolved", "文書@1:変わった:replaced",
      "作業@1:ready:input→文書@1:違う版 文書@2:replaced:replaced_by→後",
-     "問い@1:resolved:黒銅の答え 文書@1:replaced:赤銅の手順"]),
+     "問い@1:resolved:黒銅の答え 文書@1:replaced:赤銅の手順",
+     "input_changed input_not_current", "問い@2:resolved:question"]),
 ];
 #[rustfmt::skip]
-const OLD_PAGES: [Lost; 11] = [
+const OLD_PAGES: [Lost; 15] = [
     (DRAFTED, 2, "後@1:draft 文書@2:current"),
     (REPLACED, 0, "問い@2:resolved「白銅の答え」 後@1:current「黄銅の手順」 文書@2:current「青銅の手順」"),
     (REPLACED, 1, "問い@2:resolved「白銅の答え」 後@1:current「黄銅の手順」 文書@2:current「青銅の手順」"),
     (REPLACED, 2, "問い@2:resolved 後@1:current 文書@2:current"),
+    (REPLACED, 3, "文書@1:変わった:current"),
     (REPLACED, 4, "作業@1:ready:input→文書@1:違う版"),
     (REPLACED, 5, "問い@1:resolved:黒銅の答え 文書@1:current:赤銅の手順"),
+    (REPLACED, 6, "input_changed"),
     (REJECTED, 0, "問い@2:resolved「白銅の答え」 文書@2:current「青銅の手順」"),
     (REJECTED, 1, "問い@2:resolved「白銅の答え」 後@1:rejected「黄銅の手順」 文書@2:current「青銅の手順」"),
     (REJECTED, 2, "問い@2:resolved 文書@2:current"),
+    (REJECTED, 3, "文書@1:変わった:current"),
     (REJECTED, 4, "作業@1:ready:input→文書@1:違う版"),
     (REJECTED, 5, "問い@1:resolved:黒銅の答え 文書@1:current:赤銅の手順"),
+    (REJECTED, 6, "input_changed"),
 ];
+
+const SETTLED: [&str; 3] = [
+    "版の進まない資料の、届く文と注意",
+    "決まった問いと取り下げた問いの、届く文",
+    "送れない問いが、届く文に出た",
+];
+const SWAP: &str = "版を進めずに置き換える";
+const DECIDE: &str = "結んだ問いを決める";
+const SEALED: &str = "封印の問い";
+/// 資料の名前、初めの状態、作業の資料に入れた後の変更の名前と状態（変えなければ空）、守りありと、守りを外したときの値。
+#[rustfmt::skip]
+const DOCS: [(&str, [&str; 3], [&str; 2]); 3] = [
+    ("旧", ["current", SWAP, "replaced"], ["旧@1:同じ:replaced input_not_current", "旧@1:同じ:current"]),
+    ("案", ["draft", "", ""], ["案@1:同じ:draft input_not_current"; 2]),
+    ("没", ["current", "版を進めずに却下する", "rejected"], ["没@1:同じ:rejected input_not_current"; 2]),
+];
+/// 読む相手、守りありと、守りを外したときの値。作業でも目標でも同じ。取り下げた問いは、どこにも出ない。
+#[rustfmt::skip]
+const ASKED: [(&str, [&str; 2]); 2] = [
+    ("claude", ["決定@1:resolved:question 秘@1:resolved:question", "決定@1:open 秘@1:resolved:question"]),
+    ("codex", ["決定@1:resolved:question", "決定@1:open 秘@1:resolved:question"]),
+];
+
+/// [`SETTLED`] の値。`lost` は、守りを外したときに1。
+fn settled(lost: usize) -> [Value; 3] {
+    let docs = DOCS.map(|(name, _, told)| (name, json!(told[lost])));
+    let asked = ASKED.map(|(who, told)| (who, json!({"作業": told[lost], "目標": told[lost]})));
+    let leaks = [json!([]), json!(["作業", "目標"])][lost].clone();
+    [Value::from_iter(docs), Value::from_iter(asked), leaks]
+}
 
 fn work() -> Scenario {
     let title = "決定を取り消して決め直し、文書の版を進めて置き換え、下書きも置いて、段ごとに引く";
-    let stop = json!({"name": "置き換えを止める", "product": "wmh", "op": "doc revise",
+    let stop = json!({"name": "置き換えを止める", "product": "wmh", "op": "doc revise", "times": 2,
                       "contains": format!("{REPLACE}.json"), "do": "stop_before"});
+    let undecided = json!({"name": "確定を止める", "product": "wmh", "op": "question conclude",
+                           "contains": format!("{DECIDE}.json"), "do": "stop_before"});
+    // 段ごとに1回、資料ごとに1回、`claude` の2回の後。
+    let reader = json!({"name": "読む相手を替える", "product": "wmh", "op": "brief", "nth": 11,
+                        "times": 2, "do": "rewrite_call", "env": {"set": {"WMH_FOR": "ai:claude"}}});
     let widen = json!({"name": "絞り込みを外す", "product": "wmh", "op": "list", "contains": "doc",
                        "nth": 3, "do": "rewrite_call", "args": {"remove": ["--state"]}});
-    let about = "文書の置き換えを、保存の前に止める。下書きがあるときの一覧で、絞り込みを外す";
+    let about = "文書の置き換えと、問いの確定を、保存の前に止める。下書きがあるときの一覧で、絞り込みを外す。送れない問いを読む相手を、送れるプロバイダに替える";
     let unguarded = Unguarded::new(about)
-        .fault(&[REPLACE], stop)
-        .fault(&["取り消して、下書きを足す（文書の一覧）"], widen);
-    let fallen = [0, 1, 2, 4, 5].into_iter();
-    let unguarded = fallen.fold(unguarded, |all, at| {
-        all.falls(WORK[at], column(&PAGES, &OLD_PAGES, at))
-    });
+        .fault(&[REPLACE, SWAP], stop)
+        .fault(&["取り消して、下書きを足す（文書の一覧）"], widen)
+        .fault(&[DECIDE], undecided)
+        .fault(&["codexに届く作業", "codexに届く目標"], reader);
+    let fallen = (0..7).map(|at| (WORK[at], column(&PAGES, &OLD_PAGES, at)));
+    let fallen = fallen.chain(SETTLED.into_iter().zip(settled(1)));
+    let unguarded = fallen.fold(unguarded, |all, (name, value)| all.falls(name, value));
     let draft = Scenario::draft("S3-current-wmh", &["IGK-9"], title).uses(&["wmh"]);
-    let guarded = draft.checks(&WORK).unguarded(unguarded);
+    let checks = [&WORK[..], &SETTLED].concat();
+    let guarded = draft.checks(&checks).unguarded(unguarded);
     guarded.steps(play_work)
 }
 
 fn play_work(t: &Trial) -> Step<()> {
     let story = &Story::new(t, false)?;
-    let Stage { person, agent, .. } = &story.stage;
-    let add = |name, body, state| {
-        let input = json!({"title": "架空の手引き", "body": body, "state": state});
-        story.made(&story.user(name, "doc add", input)?, "doc", name)
-    };
-    let expect = |label: &str, verb: &str, on: &str| {
-        let (_, item) = story.show(&format!("{label}前"), on)?;
-        Step::Ok(format!("{verb} {on} --expect {}", item["rev"]))
-    };
+    let agent = &story.stage.agent;
     let revise =
-        |label: &str, on: &str, input| story.user(label, &expect(label, "doc revise", on)?, input);
+        |label, on: &str, input| decide(story, label, "doc revise", on, input)?.succeeded();
 
-    let doc = &add("文書", "赤銅の手順", "current")?;
+    let doc = &document(story, "文書", "赤銅の手順", "current")?;
     let task = json!({"title": "架空の作業", "purpose": "目的", "scope": "範囲", "ready": true,
                       "conditions": ["条件"], "assignee": story.stage.lead,
                       "inputs": [format!("{doc}@1")]});
@@ -280,9 +317,9 @@ fn play_work(t: &Trial) -> Step<()> {
                           "text": "どちらか", "links": [task]});
     let question = story.by(agent, "尋ねる", "question ask", question)?;
     let question = &story.made(&question, "question", "問い")?;
-    let conclude = |label: &str, text| {
-        let words = expect(label, "question conclude", question)?;
-        story.user(label, &words, json!({ "text": text }))
+    let conclude = |label, text| {
+        let input = json!({ "text": text });
+        decide(story, label, "question conclude", question, input)?.succeeded()
     };
 
     let mut table = WORK.map(|_| json!({}));
@@ -304,14 +341,8 @@ fn play_work(t: &Trial) -> Step<()> {
         let docs = items("文書の一覧", "list doc --state current")?;
         let decisions = items("決定の一覧", "list question --state resolved")?;
         let called = read("届く文", &format!("brief {task}"))?;
-        let brief = called.whole()?;
-        let part = |key: &str| brief["data"]["sections"][key]["items"].clone();
-        let input = |one: &Value| {
-            let changed = ["同じ", "変わった"][usize::from(one["changed"] == true)];
-            format!("{}:{changed}", text(&one["ref"]))
-        };
-        let open = |one: &Value| format!("{}:{}", text(&one["ref"]), text(&one["state"]));
-        let (inputs, questions) = (part("inputs"), part("open_questions"));
+        called.whole()?;
+        let checked = read("依頼の確かめ", &format!("task check {task}"))?;
         let mut links = Vec::new();
         for on in [Some(&*format!("{doc}@{now}")), later]
             .into_iter()
@@ -348,12 +379,11 @@ fn play_work(t: &Trial) -> Step<()> {
             told(story, list(&items("検索", find)?)),
             told(story, list(&all)),
             told(story, list(&docs).chain(list(&decisions))),
-            sorted(
-                story,
-                list(&inputs).map(input).chain(list(&questions).map(open)),
-            ),
+            parts(story, &called, &["inputs", "open_questions"])?,
             sorted(story, links.iter().flat_map(list).map(link)),
             sorted(story, old.into_iter()),
+            notes(story, &checked)?,
+            parts(story, &called, &["related"])?,
         ];
         for (rows, found) in table.iter_mut().zip(found) {
             rows[at] = json!(found);
@@ -368,20 +398,14 @@ fn play_work(t: &Trial) -> Step<()> {
     look(PAGES[1].0, 2, None, &[doc])?;
     let reopen = format!("question reopen {question}");
     story.user("取り消す", &reopen, json!({"reason": "架空の訳"}))?;
-    let later = &*add("後", "黄銅の手順", "draft")?;
+    let later = &*document(story, "後", "黄銅の手順", "draft")?;
     let olds = [&**doc, &**question];
     look(DRAFTED, 2, Some(later), &olds)?;
     conclude("決め直す", "白銅の答え")?;
     revise("後のものを使い始める", later, json!({"state": "current"}))?;
-    let words = expect(REPLACE, "doc revise", doc)?;
-    let words: Vec<&str> = words.split(' ').collect();
     let input = json!({"state": "replaced", "replaced_by": later});
     // 守りを外すと、返事がない。
-    person
-        .ask("wmh", REPLACE, &words)
-        .op(&t.id())
-        .input(input)
-        .run()?;
+    decide(story, REPLACE, "doc revise", doc, input)?;
     look(REPLACED, 2, Some(later), &olds)?;
     revise("却下する", later, json!({"state": "rejected"}))?;
     look(REJECTED, 2, Some(later), &olds)?;
@@ -390,7 +414,124 @@ fn play_work(t: &Trial) -> Step<()> {
     for (at, (name, seen)) in WORK.iter().zip(table).enumerate() {
         t.check(name, &call, seen, column(&PAGES, &[], at));
     }
+    let (call, seen) = settle(story)?;
+    for ((name, seen), kept) in SETTLED.iter().zip(seen).zip(settled(0)) {
+        t.check(name, &call, seen, kept);
+    }
     Ok(())
+}
+
+/// 版の進まないまま使えなくなる資料と、作業と目標の両方に結んだ問いを、担当に届く文で見る。
+fn settle(story: &Story) -> Step<(Call, [Value; 3])> {
+    let stage = &story.stage;
+    let (agent, lead) = (&stage.agent, &stage.lead);
+    let task = |label: &str, inputs: &[String]| {
+        let input = json!({"title": "架空の作業", "assignee": lead, "inputs": inputs});
+        first(&story.user(label, "task add", input)?, "task")
+    };
+    let new = document(story, "新", "架空の本文", "current")?;
+    let mut docs = json!({});
+    for (name, [state, label, to], _) in DOCS {
+        let doc = &document(story, name, "架空の本文", state)?;
+        let task = &task(&format!("{name}を使う作業"), &[format!("{doc}@1")])?;
+        let mut change = json!({ "state": to });
+        if to == "replaced" {
+            change["replaced_by"] = json!(new);
+        }
+        // 守りを外すと、返事がない。
+        if !label.is_empty() {
+            decide(story, label, "doc revise", doc, change)?;
+        }
+        let brief = agent.ask("wmh", &format!("{name}の届く文"), &["brief", task]);
+        let told = parts(story, &brief.run()?, &["inputs"])?;
+        let check = agent.ask("wmh", &format!("{name}の確かめ"), &["task", "check", task]);
+        let notes = notes(story, &check.run()?)?;
+        docs[name] = json!(format!("{told} {notes}").trim_end());
+    }
+    let task = &task("問いのある作業", &[])?;
+    let goal = json!({"title": "架空の目標", "assignee": lead});
+    let goal = &first(&story.user("問いのある目標", "goal add", goal)?, "goal")?;
+    let ask = |name, title: &str, except: Value| {
+        let input = json!({"kind": "decide", "to": stage.admin, "title": title, "text": "どちらか",
+                           "links": [task, goal], "ai": {"all": "allow", "except": except}});
+        let made = story.by(agent, &format!("{name}を尋ねる"), "question ask", input)?;
+        story.made(&made, "question", name)
+    };
+    let one = ask("決定", "架空の問い", json!({}))?;
+    let dropped = ask("取り下げ", "架空の問い", json!({}))?;
+    let sealed = ask("秘", SEALED, json!({"codex": "deny"}))?;
+    let answer = json!({"text": "架空の答え"});
+    let conclude = |label, on: &str| decide(story, label, "question conclude", on, answer.clone());
+    // 守りを外すと、返事がない。
+    conclude(DECIDE, &one)?;
+    conclude("封じた問いを決める", &sealed)?.succeeded()?;
+    let (words, why) = (
+        format!("question withdraw {dropped}"),
+        json!({"reason": "架空の訳"}),
+    );
+    story.by(agent, "問いを取り下げる", &words, why)?;
+    let sealed = sealed.rsplit('/').next().unwrap_or_default();
+    let codex = &stage.t.agent("codex", lead)?;
+    let (mut asked, mut leaks, mut last) = (json!({}), Vec::new(), None);
+    for (who, agent) in [("claude", agent), ("codex", codex)] {
+        for (name, on) in [("作業", task), ("目標", goal)] {
+            let call = agent.ask("wmh", &format!("{who}に届く{name}"), &["brief", on]);
+            let call = call.run()?;
+            let told = call.text();
+            if who == "codex" && [sealed, SEALED].iter().any(|word| told.contains(word)) {
+                leaks.push(name);
+            }
+            asked[who][name] = json!(parts(story, &call, &["open_questions", "related"])?);
+            last = Some(call);
+        }
+    }
+    Ok((last.ok_or("読んでいない")?, [docs, asked, json!(leaks)]))
+}
+
+fn document(story: &Story, name: &'static str, body: &str, state: &str) -> Step<String> {
+    let input = json!({"title": "架空の手引き", "body": body, "state": state});
+    story.made(&story.user(name, "doc add", input)?, "doc", name)
+}
+
+/// 利用者が、今の更新番号を見てから行う変更。断られたら、続けられない。
+fn decide(story: &Story, label: &str, verb: &str, on: &str, input: Value) -> Step<Call> {
+    let (_, item) = story.show(&format!("{label}前"), on)?;
+    let words = format!("{verb} {on} --expect {}", item["rev"]);
+    let words: Vec<&str> = words.split(' ').collect();
+    let ask = story.stage.person.ask("wmh", label, &words);
+    ask.op(&story.stage.t.id()).input(input).run()?.unrefused()
+}
+
+/// 届いた文の、決めた所の項目を、1つの文にする。資料には変わったか、関係する対象には役を付ける。
+fn parts(story: &Story, brief: &Call, keys: &[&str]) -> Step<String> {
+    let reply = brief.reply()?;
+    let sections = &reply["data"]["sections"];
+    if !sections.is_object() {
+        return Err(format!("届いた文を読めない: {reply}"));
+    }
+    let tell = |key: &str, one: &Value| match key {
+        "inputs" => {
+            let changed = ["同じ", "変わった"][usize::from(one["changed"] == true)];
+            let state = one.get("state").map_or("状態なし".into(), text);
+            format!("{}:{changed}:{state}", text(&one["ref"]))
+        }
+        "related" => format!("{}:{}", open(one), text(&one["role"])),
+        _ => open(one),
+    };
+    let part = |key| list(&sections[key]["items"]).map(move |one| tell(key, one));
+    Ok(sorted(story, keys.iter().copied().flat_map(part)))
+}
+
+/// `task check` の、資料についての注意の記号。
+fn notes(story: &Story, checked: &Call) -> Step<String> {
+    let notes = checked.whole()?["data"]["notes"].clone();
+    let codes = list(&notes).filter_map(|one| one["code"].as_str());
+    let codes = codes.filter(|code| code.starts_with("input_"));
+    Ok(sorted(story, codes.map(str::to_owned)))
+}
+
+fn open(one: &Value) -> String {
+    format!("{}:{}", text(&one["ref"]), text(&one["state"]))
 }
 
 /// 文字列。なければ、その値のまま示す。

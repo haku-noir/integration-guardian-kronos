@@ -677,7 +677,6 @@ fn play_direct(t: &Trial) -> Step<()> {
         story.by(agent, &format!("{name}を引き受ける"), &words, json!({}))?;
         Step::Ok(task)
     };
-    // 断られても、続きを見る。
     let edit = |name: &str, task: &str| {
         let ask = person.ask(
             "wmh",
@@ -685,8 +684,9 @@ fn play_direct(t: &Trial) -> Step<()> {
             &["task", "edit", task],
         );
         let more = json!({"conditions": CONDITIONS, "reason": "架空の訳"});
-        ask.op(&t.id()).input(more).run()
+        ask.op(&t.id()).input(more).run()?.unrefused()
     };
+    // 報告が期待と違って断られていれば、これも断られる。それでも、続きを見る。
     let back = |name: &str, task: &str| {
         let (_, item) = story.show(&format!("差し戻す前の{name}"), task)?;
         let words = ["task", "return", task, "--expect", &item["rev"].to_string()];

@@ -222,11 +222,8 @@ fn play(t: &Trial, puts: &[Put], ends: bool, off: Off) -> Step<()> {
     for (index, (name, body, who, wmh, _)) in puts.iter().enumerate() {
         if ends && index == 1 {
             let ask = person.ask("wmh", "活動を終える", &["actor", "edit", lead]);
-            let ended = ask.op(&t.id()).input(json!({"state": "retired"})).run()?;
-            // 台本で止めたときは、返事がない。
-            if ended.reply().is_ok() {
-                ended.succeeded()?;
-            }
+            let ask = ask.op(&t.id()).input(json!({"state": "retired"}));
+            ask.run()?.unrefused()?;
         }
         wmh.set(t, true)?;
         let op = ops.entry(body).or_insert_with(|| t.id());

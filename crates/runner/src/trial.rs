@@ -747,6 +747,38 @@ impl Call {
             _ => Err(format!("{}が成功していない: {}", self.name, self.reply()?)),
         }
     }
+
+    /// 断られていないことを求める。守りを外すと止まる呼び出しに使い、台本で止めたときは、返事がないまま返す。
+    pub fn unrefused(self) -> Step<Call> {
+        match self.end["sent"]["stdout"].as_str() {
+            Some("") => Ok(self),
+            _ => self.succeeded(),
+        }
+    }
+}
+
+/// 断りも、読めない返事も、止めたこととは取り違えない。
+#[test]
+fn only_a_stopped_call_may_have_no_reply() {
+    let passes = |end: Value| {
+        let (label, name, reader) = (String::new(), String::new(), String::new());
+        let (number, ended_at) = (1, 0);
+        let call = Call {
+            number,
+            label,
+            name,
+            reader,
+            end,
+            ended_at,
+        };
+        call.unrefused().is_ok()
+    };
+    assert!(passes(
+        json!({"stdout": null, "sent": {"stdout": "", "exit": 98}})
+    ));
+    assert!(passes(json!({"stdout": r#"{"ok":true}"#})));
+    assert!(!passes(json!({"stdout": r#"{"ok":false}"#})));
+    assert!(!passes(json!({"stdout": ""})));
 }
 
 /// 件数が分からないことを、「ない」と読むのは、全部を読める相手だけ。
