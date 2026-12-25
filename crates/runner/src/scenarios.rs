@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 use crate::actor::{Agent, Ask, Entries, Person, named};
 use crate::acz;
 use crate::busy;
+use crate::collections_untouched;
 use crate::copies;
 use crate::current;
 use crate::filtered;
@@ -81,6 +82,7 @@ pub fn all() -> Vec<Scenario> {
     all.extend(copies::all());
     all.extend(current::all());
     all.extend(untouched::all());
+    all.extend(collections_untouched::all());
     all.extend(redact::all());
     all.extend(round::all());
     all.extend(acz::all());

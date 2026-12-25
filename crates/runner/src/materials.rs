@@ -94,14 +94,19 @@ impl Place {
 
     /// 資料の、今の様子。
     pub fn see_materials(&self) -> Result<Materials, String> {
+        self.see(&self.materials())
+    }
+
+    /// `folder` の中の全部のファイルの、今の様子。
+    pub fn see(&self, folder: &Path) -> Result<Materials, String> {
         let see = |name: String| {
-            let path = self.materials().join(&name);
+            let path = folder.join(&name);
             let sum = digest_of(&self.read_file(&path)?);
             let about = fs::metadata(&path).and_then(|m| Ok((m.modified()?, m.permissions())));
             let (at, marks) = about.map_err(|e| format!("資料を見られない（{name}）: {e}"))?;
             Ok((name, (sum, at, marks.readonly())))
         };
-        files(&self.materials())?.into_iter().map(see).collect()
+        files(folder)?.into_iter().map(see).collect()
     }
 }
 

@@ -288,7 +288,8 @@ KBPの取り込み元と検索を見る部品は、`src/collections.rs` にあ�
 - KBPの断りでは、守りを外しても、渡していない対象の参照は出ない。採否と、緩めることの答えが変わることと、`links` に参照が出ることで見る（`src/refusal.rs`）。
 - 担当のない会話（`acz:thread/…`）が書いた投入で、その会話を送れない相手に `source` と `created_by` を伏せることは、見ていない。会話を送れないとKBPが知る道が、まだないため。待っているのは、ACZの `changes` と `resolve`、KBPがACZを読むこと、場所の `kbp.toml` に書く `acz` の指定（`src/refusal.rs`）。
 - 製品に、利用者の資料の中身を書き換えさせる形では、守りを外せない。どちらの製品も上書きを断るため。書き出す先を、資料のフォルダの中に替えて代える（`src/untouched.rs`）。
-- 利用者の資料に触れないことは、KBPの `search`、`open`、`redact`、取り込み元では見ていない。KBPに、まだないため。
+- 利用者の資料に触れないことは、KBPの `open` と `redact` では見ていない。KBPに、まだないため。
+- 取り込み元のリポジトリに触れないことで外せる守りは、手元にない中身を取りに行かせないものだけ（`src/collections_untouched.rs`）。フックやフィルタは、KBPが読むだけの命令しか使わないので、守りの環境変数を外しても動かない。
 - 検索の並び、語の分け方、当たった所の選び方は、約束にないので、期待に書いていない。足す前と後で同じかだけを見る（`src/search_sealed.rs`）。
 - `restricted` に分けられた文書を、選んで開くことは、見ていない。待っているのは、KBPの `open`。題を出すのは `--show-restricted` で見る（`src/search_restricted.rs`）。
 - 取り込み元の公開範囲を変えたことが、`changes` に出るかは、見ていない。待っているのは、KBPの `changes`（`src/search_tighten.rs`）。
