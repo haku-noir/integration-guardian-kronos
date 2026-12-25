@@ -18,6 +18,7 @@ pub mod copies;
 pub mod crowd;
 pub mod current;
 pub mod desk;
+pub mod examples;
 pub mod fake;
 pub mod filtered;
 pub mod freeze;

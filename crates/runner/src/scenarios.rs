@@ -8,6 +8,7 @@ use crate::busy;
 use crate::collections_untouched;
 use crate::copies;
 use crate::current;
+use crate::examples;
 use crate::filtered;
 use crate::hidden;
 use crate::init::one_after_another;
@@ -81,6 +82,7 @@ pub fn all() -> Vec<Scenario> {
     all.extend(search_current::all());
     all.extend(copies::all());
     all.extend(current::all());
+    all.extend(examples::all());
     all.extend(untouched::all());
     all.extend(collections_untouched::all());
     all.extend(redact::all());
