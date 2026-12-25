@@ -230,6 +230,36 @@
 - `evidence`、`targets`、`inputs` に使う参照は、約束の2章のとおり版が要る。報告はIDだけでよい。
 - `right` の `own-results` は、「自分の結果を受け入れてよい」という許可。ほかの権利と違い、さらに任せることはできない。
 
+### 権利
+
+任せる権利は、対象ごとに効く。親子や関連の先には広がらない。広がるのは、親と一緒に子も中止することと、`answer` だけ。
+
+| 権利 | 対象 | できること |
+|---|---|---|
+| `manage` | 目標 | 定義、題、Projectを直す。`goal start`、`goal require`、`goal abandon`、中止からの `goal reopen`。公開範囲を厳しくする。`link` |
+| `manage` | 作業 | 定義、題、Projectを直す。`task ready`、`task cancel`、`task reopen`。公開範囲を厳しくする。`link` |
+| `manage` | 文書 | `doc revise`（状態とProjectも）。公開範囲を厳しくする。`link` |
+| `plan` | 目標 | 作業を結んで起票する。担当を決める。`goal assess` |
+| `plan` | 作業 | 子を結んで起票する。担当を決める。`task depend`、`task wait`、`run settle`、`artifact integrated` |
+| `accept` | 作業 | `task accept`、`task return`、`task correct`、`artifact integrated` |
+| `achieve` | 目標 | `goal assess`、`goal achieve`、達成からの `goal reopen` |
+| `answer` | 目標、作業 | 任せた人に宛てられた、その対象か下の作業に結んだ「決める問い」の確定、保留、再開。その問いの `link` |
+
+決定権者（初めは依頼者）は、`manage`、`plan`、`accept`、`achieve` をすべて持つ。`answer` は、問いの宛先が任せる。
+
+| 迷う所 | 答え |
+|---|---|
+| 目標の担当は、目標に結んで起票できるか | できない。目標の `plan` が要る。担当としてできるのは `goal assess` だけ。結ばない起票は、自動処理のほかは誰でもできる |
+| 目標の `plan` があれば、作業を依頼できる状態にできるか | できない。その作業の `manage` が要る |
+| 起票と一緒に `ready` か `start` にできるのは | 依頼者本人か、依頼者の判断を代理で記録するエージェント |
+| 起票した人は、何もできないのか | 下書きと候補の間は、内容と担当を直し、中止できる |
+| 作業の担当ができることは | 引き受け、実行、報告、`run settle`、`task wait`、`artifact integrated`、自分が担当から外れること |
+| 今ある作業を目標に結ぶ、外すには | 作業と目標の、両方の `plan` |
+| 親に結ぶ、親から外すには | 結ぶには、作業の `manage` と親の `plan`。外すには、親の `plan` |
+| 担当を替えるには | `plan`。`manage` だけではできない |
+| `accept` があれば、自分の結果を受け入れられるか | エージェントは、別に許可（`own-results`）が要る |
+| 任された権利を、さらに任せられるか | `may_delegate` を付けて任されたときだけ |
+
 ## 5　断る例
 
 - `refs` には、断る原因になった対象を示す。原因が渡された対象そのもので、一つに決まるなら、それを示す。対象がないとき、読む相手に送れないときも、渡された参照を示す。送れないときは、版を省く。
