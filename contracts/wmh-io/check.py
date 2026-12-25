@@ -73,6 +73,8 @@ def unknown_fields(value, shape, defs, path="$"):
         for k, v in value.items():
             if k in shape["properties"]:
                 out += unknown_fields(v, shape["properties"][k], defs, path + "." + k)
+            elif isinstance(shape.get("additionalProperties"), dict):       # 名前の決まっていない項目の形
+                out += unknown_fields(v, shape["additionalProperties"], defs, path + "." + k)
             else:
                 out.append(path + "." + k)
     return out

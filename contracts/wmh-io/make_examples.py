@@ -50,6 +50,11 @@ def judgment(decided, recorded, minute, source=None, channel="cli", op=None, **m
     return dict({"op": ulid(op or "judged-%s-%d" % (decided, minute), minute), "decided_by": r(decided), "recorded_by": r(recorded), "channel": channel, "source": source, "at": at(minute)}, **more)
 
 
+def as_input(key, version):
+    """Taskの資料。版が進まないまま置き換えられることがあるので、今の状態も示す。"""
+    return {"ref": r(key, version), "changed": W[key]["version"] != version, "state": W[key]["state"]}
+
+
 def d_task(key, o):
     reports = [k for k, x in W.items() if x["kind"] == "report" and W[x["run"]]["task"] == key]
     acc = None
@@ -60,7 +65,7 @@ def d_task(key, o):
                    proxy=None, note=None)
     return dict(who(o), purpose=o["purpose"], scope=o["scope"] or ("目的のとおり" if o["version"] else None), out_of_scope=o["out"],
                 conditions=[{"id": ulid(k, 1), "text": t} for k, t in o["conditions"]],
-                inputs=[{"ref": r(k, v), "changed": W[k]["version"] != v} for k, v in o["inputs"]], integrate_into=o["into"],
+                inputs=[as_input(k, v) for k, v in o["inputs"]], integrate_into=o["into"],
                 assignee=r(o["assignee"]), parent=r(o["parent"]), children=[r(c) for c in o["children"]],
                 goals=[r(g) for g in o["goals"]], projects=[r(p) for p in o["projects"]],
                 depends_on=[{"on": r(k), "kind": kind, "met": met} for k, kind, met in o["depends"]],
@@ -335,7 +340,7 @@ example("brief.task-inputs", "資料のある作業。資料の今の状態を s
     "ref": r("T2", 2), "state": t2["state"], "rev": t2["rev"], "changed": False, "ai": t2["ai"], "external": t2["external"], "sections": {
         "title": sec(t2["title"]), "summary": sec(t2["summary"]), "purpose": sec(t2["purpose"]), "scope": sec(t2["scope"]), "out_of_scope": sec(t2["out"]),
         "conditions": sec([{"id": ulid(k, 1), "text": x} for k, x in t2["conditions"]]),
-        "inputs": sec([{"ref": r(k, v), "changed": W[k]["version"] != v, "state": W[k]["state"]} for k, v in t2["inputs"]]), "integrate_into": sec(t2["into"]),
+        "inputs": sec([as_input(k, v) for k, v in t2["inputs"]]), "integrate_into": sec(t2["into"]),
         "assignee": sec([short("K")]), "acceptors": sec([short("L")]), "open_questions": sec([dict(short("Q5"), to=r("U"))]), "waits": sec([]),
         "my_rights": sec([]), "related": sec([dict(short("T1"), role="parent")])}}, actor="K", env=CLAUDE)
 
