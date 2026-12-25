@@ -91,23 +91,29 @@ impl Port {
             (!left.is_zero()).then_some(left).ok_or("時間切れ")
         };
         let to = SocketAddr::from((Ipv4Addr::LOCALHOST, self.number));
-        let mut stream = TcpStream::connect_timeout(&to, left()?)
-            .map_err(|e| format!("つながらない: {}", e.kind()))?;
+        let mut stream =
+            TcpStream::connect_timeout(&to, left()?).map_err(|e| told("つながらない", &e))?;
         let set = stream.set_write_timeout(Some(left()?));
         set.and_then(|()| stream.write_all(text))
-            .map_err(|e| format!("送れない: {}", e.kind()))?;
+            .map_err(|e| told("送れない", &e))?;
         let (mut answer, mut part) = (Vec::new(), vec![0; 64 * 1024]);
         loop {
             // 少しずつ届き続けても、上限を過ぎたら止める。
             let set = stream.set_read_timeout(Some(left()?));
             let size = set.and_then(|()| stream.read(&mut part));
-            match size.map_err(|e| format!("返事を読めない: {}", e.kind()))? {
+            match size.map_err(|e| told("返事を読めない", &e))? {
                 0 => return Ok(answer),
                 size if answer.len() + size > LONGEST => return Err("返事が長すぎる".into()),
                 size => answer.extend_from_slice(&part[..size]),
             }
         }
     }
+}
+
+/// 誤りの種類と、OSの番号。種類が決まっていない誤りは、番号がないと、相手が落ちたのかPCの都合かが分からない。
+fn told(what: &str, e: &std::io::Error) -> String {
+    let number = e.raw_os_error().map(|n| format!("（OSの番号 {n}）"));
+    format!("{what}: {}{}", e.kind(), number.unwrap_or_default())
 }
 
 /// 返事を読み解く。長さが合わなければ、途中で切れたものとして断る。
@@ -137,6 +143,17 @@ mod tests {
     use std::thread;
 
     use super::*;
+
+    /// 誤りの文に、OSの番号が残る。
+    #[test]
+    fn a_failure_keeps_the_number_of_the_system() {
+        let e = std::io::Error::from_raw_os_error(10055);
+        assert!(told("つながらない", &e).ends_with("（OSの番号 10055）"));
+        assert_eq!(
+            told("送れない", &std::io::ErrorKind::TimedOut.into()),
+            "送れない: timed out"
+        );
+    }
 
     const KEY: &str = "kakuu-no-kagi-0123456789";
 
