@@ -47,7 +47,7 @@ const WMH: &[Row] = &[
 ];
 
 /// Sは資料、KはSを元にした知識（版は2つ）、AはKの変更案、Nは、見える知識Vを置き換えた知識。Vと、
-/// その変更案Bのほかは、送れない。
+/// その変更案B、Kを前提にする知識R、Kを挙げた投入Eのほかは、送れない。
 #[rustfmt::skip]
 const KBP: &[Row] = &[
     ["採用する", "proposal accept $A@1 --expect 9", "{}", "withheld |", "conflict |"],
@@ -57,10 +57,19 @@ const KBP: &[Row] = &[
      "withheld |", "needs_person |"],
     ["二つを厳しくする", "visibility $K $S", r#"{"ai": {"all": "deny", "except": {}}}"#,
      "withheld |", "withheld |"],
-    // 断ることは、まだ見ていない。参照と題だけを見る。
+    // 断ることは、`HIDDEN_KBP` で見る。
     ["使っているものを引く", "links $S", "", "- |", "- | KAN"],
     // 断る訳は、渡していないN。どの記号で断るかは、約束から読み取れない。
     ["置き換えられた知識の案を採用する", "proposal accept $B@1 --expect 1", "{}", "断る |", "断る |"],
+];
+
+#[rustfmt::skip]
+const HIDDEN_KBP: &[Row] = &[
+    ["置き換えられた知識を引く", "resolve $V", "", "ok replaced_by |", "ok | N"],
+    ["置き換えられた知識を開く", "show $V", "", "ok replaced_by |", "ok | N"],
+    ["関係のある知識を開く", "show $R", "", "ok relations |", "ok | K"],
+    ["知識を挙げた投入を開く", "show $E", "", "ok refs |", "ok | K"],
+    ["使っているものを引く", "links $S", "", "withheld |", "ok | KAN"],
 ];
 
 /// Nは、見える文書Dを置き換えた文書、Iは、見える作業Tの資料で、どちらも送れない。
@@ -78,6 +87,7 @@ pub fn all() -> Vec<Scenario> {
     vec![
         refused("S4-refusal-kbp", refusal, "kbp", knowledge, KBP),
         refused("S4-refusal-wmh", refusal, "wmh", tasks, WMH),
+        refused("S4-hidden-kbp", hidden, "kbp", knowledge, HIDDEN_KBP),
         refused("S4-hidden-wmh", hidden, "wmh", documents, HIDDEN_WMH),
     ]
 }
@@ -103,7 +113,7 @@ fn refused(
     let mut draft = Scenario::draft(id, &["IGK-4"], title).uses(&["wmh"]);
     if product == "kbp" {
         draft = draft.uses(&["wmh", "kbp"]).allow(sourcing("S"));
-        draft = ["K1", "K2", "A", "V", "B", "N"]
+        draft = ["K1", "K2", "A", "V", "B", "N", "R"]
             .into_iter()
             .fold(draft, |draft, at| draft.allow(proposing(at)));
     }
@@ -277,6 +287,12 @@ fn knowledge(stage: &Stage, _: &Agent, _: &str) -> Step<Made> {
     let b = stage.proposal("B", &revised(&format!("{v}@1")))?.0;
     let new = sealed(DRAFT.into()).replace("replaces: []", &format!("replaces: [{v}@1]"));
     stage.accepted("Nの採用", &stage.proposal("N", &new)?)?;
+    let uses = DRAFT.replace("架空の知識", "前提のある知識");
+    let uses = uses.replace("relations: []", &format!("relations: [\"前提|{k}@2\"]"));
+    let r = stage.accepted("Rの採用", &stage.proposal("R", &uses)?)?;
+    let capture = stage.agent.ask("kbp", "E", &["capture"]);
+    let capture = capture.input(json!({"body": "見える投入", "refs": [format!("{k}@2")]}));
+    let e = first(&stage.change(capture)?, "entry")?;
     let ask = stage.person.ask("kbp", "Nの参照を読む", &["resolve", &v]);
     let n = text(&ask.run()?.whole()?["data"]["items"][0]["replaced_by"])?;
     let input = json!({"ai": {"all": "allow", "except": {"codex": "deny"}}, "reason": "架空の訳"});
@@ -293,6 +309,8 @@ fn knowledge(stage: &Stage, _: &Agent, _: &str) -> Step<Made> {
         ("N", bare(&n).to_owned(), true),
         ("V", v, false),
         ("B", b, false),
+        ("R", r, false),
+        ("E", e, false),
     ])
 }
 
