@@ -12,6 +12,7 @@ pub mod acz_push_killed;
 pub mod adoption;
 pub mod busy;
 pub mod calls;
+pub mod collections;
 pub mod copies;
 pub mod crowd;
 pub mod current;
