@@ -3,7 +3,6 @@
 //! 守りを外すと、置き換えと廃止が保存されず、文書の読み直しが断られる。古いものが、今のものとして残る。
 
 use std::cell::RefCell;
-use std::fs;
 use std::path::Path;
 
 use serde_json::{Value, json};
@@ -161,11 +160,8 @@ fn documents(t: &Trial, story: &Story) -> Step<Seen> {
     let shelf = &Shelf::lay(t.place, "公開集", &[("a.md", &red), ("b.md", &red)])?;
     let one = shelf.head()?;
     // 初めの設定では、10分たつまで先に読み直さない。すぐ読み直しに行き、待たずに答える設定を、別に置く。
-    let config = t.place.read_file(&t.place.dir.join("config/kbp.toml"))?;
-    let config = String::from_utf8_lossy(&config).into_owned();
-    let hurried = config + "reread_interval_seconds = 0\nreread_wait_seconds = 0\n";
-    t.plant("turn/待たない設定/kbp.toml", &hurried)?;
-    let hurried = t.place.dir.join("turn/待たない設定");
+    let lines = "reread_interval_seconds = 0\nreread_wait_seconds = 0\n";
+    let hurried = stage.configured("待たない設定", lines)?;
 
     let mut table = [json!({}), json!({})];
     let mut last = None;
@@ -218,10 +214,7 @@ fn documents(t: &Trial, story: &Story) -> Step<Seen> {
     shelf.git(&["reset", "--quiet", "--hard", &one])?;
     stage.sync(PAGES[4].0)?.succeeded()?;
     look(PAGES[4].0, None)?;
-    let [here, away] = [shelf.name, "見えない所"].map(|name| t.place.work().join(name));
-    let hide =
-        |from: &Path, to: &Path| fs::rename(from, to).map_err(|e| format!("動かせない: {e}"));
-    hide(&here, &away)?;
+    shelf.hide(true)?;
     let call = stage.sync(PAGES[5].0)?.succeeded()?;
     // 知らせの文に、最後に読めた時刻が入る。
     let reply = call.reply()?;
@@ -231,7 +224,7 @@ fn documents(t: &Trial, story: &Story) -> Step<Seen> {
             .ok_or("読めた時刻がない")?,
     );
     look(PAGES[5].0, None)?;
-    hide(&away, &here)?;
+    shelf.hide(false)?;
     let ask = stage
         .person
         .ask("kbp", REMOVE, &["collection", "remove", shelf.name]);

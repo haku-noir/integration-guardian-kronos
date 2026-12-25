@@ -4,6 +4,7 @@
 
 use std::collections::BTreeSet;
 use std::fs;
+use std::path::PathBuf;
 
 use serde_json::{Value, json};
 
@@ -52,6 +53,14 @@ impl<'t> Shelf<'t> {
             }
         }
         Ok(())
+    }
+
+    /// リポジトリを、見えない所へ動かす。`false` で戻す。
+    pub fn hide(&self, away: bool) -> Step<()> {
+        let [here, there] = ["", "（見えない所）"]
+            .map(|more| self.place.work().join(format!("{}{more}", self.name)));
+        let (from, to) = if away { (here, there) } else { (there, here) };
+        fs::rename(from, to).map_err(|e| format!("リポジトリを動かせない: {e}"))
     }
 
     /// 替えて、コミットする。返すのは、コミットの番号。
@@ -109,6 +118,15 @@ impl Stage<'_> {
         let input = json!({"name": shelf.name, "place": place, "ai": deny(who), "rules": rules});
         let ask = self.person.ask("kbp", label, &["collection", "add"]);
         self.change(ask.input(input)).map(drop)
+    }
+
+    /// `kbp.toml` に `lines` を足した、別の設定のフォルダ。呼び出しの `KBP_CONFIG` に渡す。
+    pub(crate) fn configured(&self, name: &str, lines: &str) -> Step<PathBuf> {
+        let place = self.t.place;
+        let text = place.read_file(&place.dir.join("config/kbp.toml"))?;
+        let text = String::from_utf8_lossy(&text).into_owned() + lines;
+        place.plant(&format!("turn/{name}/kbp.toml"), &text)?;
+        Ok(place.dir.join("turn").join(name))
     }
 
     /// 利用者が、全部の取り込み元を読み直させる。検索が先に読み直す時間に、頼らないため。
