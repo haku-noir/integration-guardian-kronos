@@ -274,6 +274,7 @@ impl<'t> Trial<'t> {
             number,
             label,
             name,
+            reader: String::new(),
             end,
             ended_at: 0,
         })
@@ -579,10 +580,13 @@ impl Started<'_> {
             .position(|row| row["event"] == "end" && row["call"] == self.call)
             .ok_or_else(|| format!("{name}の、終わりの記録がない（終了コード {exit}）"))?;
         let end = rows[place].clone();
+        let start = |row: &&Value| row["event"] == "start" && row["call"] == self.call;
+        let start = rows.iter().find(start).unwrap_or(&Value::Null);
         let call = Call {
             number: self.call,
             label: active.label.clone(),
             name,
+            reader: reader(start, &end),
             end,
             ended_at: place,
         };
@@ -631,11 +635,41 @@ impl Started<'_> {
     }
 }
 
+/// 製品が見た、読む相手。台本で替えたら、替えた後の値。引数、環境変数の順に見る。
+fn reader(start: &Value, end: &Value) -> String {
+    let called = &end["called"];
+    let args = [&called["args"], &start["args"]];
+    let args = args.into_iter().find(|args| args.is_array());
+    let args: Vec<&str> = list(args.unwrap_or(&Value::Null))
+        .filter_map(Value::as_str)
+        .collect();
+    let after = |pair: &[&str]| (pair[0] == "--for").then(|| pair[1].to_owned());
+    let joined = |arg: &&str| arg.strip_prefix("--for=").map(str::to_owned);
+    let name = start["product"].as_str().unwrap_or_default();
+    let name = format!("{}_FOR", name.to_ascii_uppercase());
+    let env = called["env"].get(&name).unwrap_or(&start["env"][&name]);
+    let given = args.windows(2).find_map(after);
+    let given = given.or_else(|| args.iter().find_map(joined));
+    // 省いたときは、すべてのAIに送ってよいものだけが返る（約束の4章）。
+    given.unwrap_or_else(|| env.as_str().unwrap_or("ai").to_owned())
+}
+
+/// 上限で省いた分も、送れずに省いた分も、続きもない。
+///
+/// 絞り込みを付けた一覧では、`withheld` が `null` になる（約束の1章）。人と自動処理には送れないものが
+/// ないので、省いたものはない。AIには、省いたかどうかが分からない。
+fn nothing_left(more: &Value, reader: &str) -> bool {
+    let all = ["human", "index"].contains(&reader) && more["withheld"].is_null();
+    more["limited"] == 0 && (more["withheld"] == 0 || all) && more["next"].is_null()
+}
+
 /// 終わった呼び出し。中身は、中継役の記録から読む。
 pub struct Call {
     pub number: u64,
     label: String,
     name: String,
+    /// 製品が見た、読む相手。
+    reader: String,
     end: Value,
     /// 終わりの行の、記録の中の位置。
     pub ended_at: usize,
@@ -681,9 +715,7 @@ impl Call {
     /// 成功し、省かれた分も続きもない返事。
     pub fn whole(&self) -> Step<Value> {
         let reply = self.reply()?;
-        let more = &reply["more"];
-        let whole = more["limited"] == 0 && more["withheld"] == 0 && more["next"].is_null();
-        if reply["ok"] != true || !whole {
+        if reply["ok"] != true || !nothing_left(&reply["more"], &self.reader) {
             return Err(format!(
                 "{}の返事が、全部を示していない: {reply}",
                 self.name
@@ -715,4 +747,37 @@ impl Call {
             _ => Err(format!("{}が成功していない: {}", self.name, self.reply()?)),
         }
     }
+}
+
+/// 件数が分からないことを、「ない」と読むのは、全部を読める相手だけ。
+#[test]
+fn an_unknown_count_is_nothing_only_for_those_who_may_read_all() {
+    let start = |args: Value, reader: Value| {
+        let env = json!({"WMH_FOR": reader, "KBP_FOR": "human"});
+        json!({"product": "wmh", "args": args, "env": env})
+    };
+    let plain = |given: &str| reader(&start(json!(["changes"]), json!(given)), &json!({}));
+    let person = start(json!([]), json!("human"));
+    let narrowed = start(json!(["show", "--for", "ai"]), json!("human"));
+    let joined = start(json!(["show", "--for=index"]), Value::Null);
+    let swapped = json!({"called": {"env": {"WMH_FOR": "ai:codex"}}});
+    let readers = [plain("human"), plain("ai:codex"), reader(&person, &swapped)];
+    assert_eq!(readers, ["human", "ai:codex", "ai:codex"]);
+    let readers = [&narrowed, &joined, &start(json!([]), Value::Null)];
+    let readers = readers.map(|start| reader(start, &json!({})));
+    assert_eq!(readers, ["ai", "index", "ai"]);
+
+    let more = |withheld: Value| json!({"limited": 0, "withheld": withheld, "next": null});
+    let left = |withheld, reader| nothing_left(&more(withheld), reader);
+    assert!(left(Value::Null, "human") && left(Value::Null, "index"));
+    assert!(!left(Value::Null, "ai:codex") && !left(Value::Null, "ai") && !left(Value::Null, ""));
+    assert!(left(json!(0), "ai:codex") && !left(json!(1), "human"));
+    assert!(!nothing_left(
+        &json!({"limited": 1, "withheld": null, "next": null}),
+        "human"
+    ));
+    assert!(!nothing_left(
+        &json!({"limited": 0, "withheld": null, "next": "x"}),
+        "human"
+    ));
 }
