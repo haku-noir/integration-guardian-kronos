@@ -24,6 +24,8 @@ pub struct Flow {
     pub judged: Judged,
     pub checks: Vec<Check>,
     pub marks: Vec<Marked>,
+    /// `git` の門を通った回数。
+    pub git: usize,
     /// 残した場所。
     pub place: Option<PathBuf>,
 }
@@ -157,6 +159,7 @@ impl Report {
                 "reasons": flow.judged.reasons,
                 "checks": flow.checks,
                 "marks": flow.marks,
+                "git": flow.git,
                 "place": flow.place,
             })
         });

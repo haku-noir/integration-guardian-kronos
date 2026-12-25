@@ -24,6 +24,26 @@ const READS: [(&str, &str); 2] = [
     ("GIT_CONFIG_SYSTEM", "relay/gitconfig"),
     ("GIT_CONFIG_GLOBAL", "home/.gitconfig"),
 ];
+/// ほかのリポジトリとやり取りする命令。
+const OUTWARD: [&str; 7] = [
+    "push",
+    "fetch",
+    "pull",
+    "clone",
+    "ls-remote",
+    "send-pack",
+    "fetch-pack",
+];
+/// 後ろに値が続く、命令の前の指定。
+const VALUED: [&str; 7] = [
+    "-C",
+    "-c",
+    "--git-dir",
+    "--work-tree",
+    "--namespace",
+    "--config-env",
+    "--attr-source",
+];
 /// 門が、動かさずに終わるときの終了コード。
 const REFUSED: i32 = 125;
 
@@ -59,7 +79,12 @@ pub fn passed(dir: &Path) -> (usize, Vec<String>) {
         Ok(names) => names,
         Err(message) => return (0, vec![message]),
     };
-    (names.len(), Vec::new())
+    let refused = names.iter().filter(|name| name.ends_with("-refused.json"));
+    let refused = refused.map(|name| {
+        let args = fs::read_to_string(folder.join(name)).unwrap_or_default();
+        format!("`git` の門が、場所の外との通信を断った: {args}")
+    });
+    (names.len(), refused.collect())
 }
 
 /// この実行ファイルが門として呼ばれたなら、本物を動かし、その終了コードを返す。
@@ -82,16 +107,76 @@ fn run(me: &Path, args: &[OsString]) -> Result<i32, String> {
     let astray = |name: &str| given(name).is_none_or(|to| under(to.as_ref(), &place) != Ok(true));
     let reads = READS.into_iter().filter(|(name, _)| astray(name));
     let reads: Vec<_> = reads.map(|(name, to)| (name, place.join(to))).collect();
+    let git = || {
+        let mut command = Command::new(&real);
+        command.envs(reads.iter().cloned());
+        command
+    };
+    let out = outside(&git, args, &place)?;
     let words: Vec<_> = args.iter().map(|arg| arg.to_string_lossy()).collect();
     let now = SystemTime::now().duration_since(UNIX_EPOCH);
     let now = now.map_err(|e| e.to_string())?.as_micros();
-    let name = format!("{RECORDS}/{now}-{}.json", std::process::id());
+    let mark = if out { "-refused" } else { "" };
+    let name = format!("{RECORDS}/{now}-{}{mark}.json", std::process::id());
     // 記録を書けなければ、動かさない。通ったことを、数え落とさないため。
     fs::write(place.join(name), json!(words).to_string()).map_err(|e| e.to_string())?;
-    let status = Command::new(real)
-        .envs(reads)
-        .args(args)
-        .status()
-        .map_err(|e| e.to_string())?;
+    if out {
+        return Err("送り先が、試験の場所の外".into());
+    }
+    let status = git().args(args).status().map_err(|e| e.to_string())?;
     Ok(status.code().unwrap_or(REFUSED))
+}
+
+/// 場所の外のリポジトリと、やり取りしようとしているか。読み取れない書き方は、外とみなす。
+fn outside(git: &dyn Fn() -> Command, args: &[OsString], place: &Path) -> Result<bool, String> {
+    let words: Vec<String> = args.iter().map(|a| a.to_string_lossy().into()).collect();
+    let mut at = 0;
+    while words.get(at).is_some_and(|word| word.starts_with('-')) {
+        at += 1 + usize::from(VALUED.contains(&words[at].as_str()));
+    }
+    let Some(act) = words.get(at).filter(|act| OUTWARD.contains(&act.as_str())) else {
+        return Ok(false);
+    };
+    // 書き方を広げるだけで、通信しない。
+    if act == "ls-remote" && words.iter().any(|word| word == "--get-url") {
+        return Ok(false);
+    }
+    let ask = |more: &[&str]| -> Result<Vec<String>, String> {
+        let told = git().args(&args[..at]).args(more).output();
+        let told = told.map_err(|e| e.to_string())?.stdout;
+        let told = String::from_utf8_lossy(&told);
+        Ok(told.lines().map(str::to_owned).collect())
+    };
+    let named = ask(&["remote"])?;
+    let given: Vec<&String> = words[at + 1..]
+        .iter()
+        .filter(|w| !w.starts_with('-'))
+        .collect();
+    let mut urls = Vec::new();
+    for (index, one) in given.iter().enumerate() {
+        let far = one.contains("://") || one.contains("::") || Path::new(one).is_absolute();
+        if index == 0 && !named.contains(one) {
+            urls.extend(ask(&["ls-remote", "--get-url", "--", one])?);
+        } else if far || one.starts_with("..") {
+            urls.push((*one).clone());
+        }
+    }
+    let used = |name: &&String| given.first().is_none_or(|first| first == name);
+    for name in named.iter().filter(used) {
+        urls.extend(ask(&["remote", "get-url", "--all", name])?);
+        urls.extend(ask(&["remote", "get-url", "--all", "--push", name])?);
+    }
+    Ok(urls.is_empty() || !urls.iter().all(|url| within(url, place)))
+}
+
+/// 送り先が、場所の中のフォルダか。
+fn within(url: &str, place: &Path) -> bool {
+    // エージェントのpushでは、ACZの仲介役を指す印が、前に付く。
+    let url = url.trim_start_matches("acz::");
+    let url = url.strip_prefix("file:///").unwrap_or(url);
+    let host = url.find(':').is_some_and(|at| at != 1);
+    !host
+        && !url.starts_with("//")
+        && !url.starts_with(r"\\")
+        && under(url.as_ref(), place) == Ok(true)
 }

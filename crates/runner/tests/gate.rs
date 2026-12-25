@@ -1,11 +1,12 @@
-//! `git` の門。変えるのは、読む設定の場所だけ。
+//! `git` の門。変えるのは、読む設定の場所だけ。外の送り先は、本物に渡す前に断る。
 
 mod common;
 
 use std::env::{self, consts::EXE_SUFFIX};
+use std::ffi::OsString;
 use std::fs;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 use common::*;
@@ -57,6 +58,10 @@ impl Gate {
         // 読まずに終わる命令には、書けなくてよい。
         let _ = child.stdin.take().unwrap().write_all(given);
         child.wait_with_output().unwrap()
+    }
+
+    fn refused(&self) -> usize {
+        gate::passed(&self.folder.0).1.len()
     }
 }
 
@@ -118,4 +123,58 @@ fn only_settings_inside_the_place_are_read() {
     // PC全体の設定（`system`）は、1行も出ない。
     let told = String::from_utf8(told.stdout).unwrap();
     assert_eq!(told.trim(), "global\tigk.mark=home");
+}
+
+#[test]
+fn only_repositories_inside_the_place_are_reached() {
+    let gate = Gate::new("gate-outside");
+    let run = |args: &[&str]| gate.run(true, args, b"").status.code();
+    let (inside, outside) = (gate.at("remote.git"), gate.at("../gate-outside-other.git"));
+    for args in [
+        &["init", "--quiet", "--template=", "."] as &[&str],
+        &["init", "--quiet", "--bare", "--template=", &inside],
+        &["remote", "add", "中", &inside],
+        &["remote", "add", "外", "https://example.invalid/x"],
+        &["remote", "add", "混ざる", &inside],
+        &[
+            "remote",
+            "set-url",
+            "--push",
+            "混ざる",
+            "ssh://example.invalid/x",
+        ],
+        &["ls-remote", "中"],
+        &["ls-remote", "--quiet", "--", &inside],
+        &["ls-remote", "--get-url", "外"],
+    ] {
+        assert_eq!(run(args), Some(0), "{args:?}");
+    }
+    assert_eq!(gate.refused(), 0);
+    let refused: [&[&str]; 9] = [
+        &["push", "外", "main"],
+        &["push", "混ざる", "main"],
+        &["push"],
+        &["-c", "a.b=c", "push", "--", "https://example.invalid/x"],
+        &["push", "中", "git::https://example.invalid/x"],
+        &["ls-remote", "nobody@example.invalid:x"],
+        &["ls-remote", "//example.invalid/x"],
+        &["clone", "-b", "main", &outside],
+        &["fetch", &outside],
+    ];
+    for args in refused {
+        assert_eq!(run(args), Some(125), "{args:?}");
+    }
+    assert_eq!(gate.refused(), refused.len());
+}
+
+/// 門が、門を本物と取り違えて、自分を呼び続けない。
+#[test]
+fn a_gate_is_never_taken_for_the_real_one() {
+    let gate = Gate::new("gate-find");
+    let relay = gate.folder.0.join("relay");
+    let path = env::var_os("PATH").unwrap();
+    let both = env::join_paths([relay.clone()].into_iter().chain(env::split_paths(&path)));
+    assert_eq!(gate::find(&both.unwrap()).unwrap(), gate.real);
+    assert!(gate.real.is_absolute());
+    assert!(gate::find(&OsString::from(Path::new(&relay))).is_err());
 }
