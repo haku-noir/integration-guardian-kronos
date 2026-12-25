@@ -314,6 +314,14 @@ impl<'t> Agent<'t> {
         self.begin(&strictest(&values(&text)?)?)
     }
 
+    /// 会話の値のファイルの、今の全部の行。
+    pub(crate) fn read(&self) -> Step<Vec<Value>> {
+        let text = fs::read_to_string(&self.values);
+        let text = text.map_err(|e| format!("会話の値のファイルを読めない: {e}"))?;
+        let lines: Result<_, _> = text.lines().map(serde_json::from_str).collect();
+        lines.map_err(|e| format!("会話の値のファイルに、読めない行がある: {e}"))
+    }
+
     fn begin(&self, value: &Ai) -> Step<()> {
         let failed = |e| format!("Turnの用意ができない: {e}");
         fs::write(&self.values, format!("{}\n", json!({ "ai": value }))).map_err(failed)?;

@@ -536,6 +536,13 @@ impl<'t> Trial<'t> {
             }
         }
 
+        // KBPは、取り込み元がなければ `git` を動かさないので、1回も通らないことは誤りにしない。
+        if plan.uses.contains(&"kbp") && !plan.uses.contains(&"acz") {
+            let (count, found) = gate::passed(&place.dir);
+            git = count;
+            problems.extend(found.into_iter().filter(|_| count > 0));
+        }
+
         let left = Left::read(&place.dir);
         let (violations, found) = left.examine(plan, guarded, did);
         problems.extend(found);

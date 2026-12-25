@@ -18,12 +18,12 @@ pub fn all() -> Vec<Scenario> {
 }
 
 /// 段の名前と、見る所ごとの値。
-type Row = (&'static str, &'static [&'static str]);
+pub(crate) type Row = (&'static str, &'static [&'static str]);
 /// 守りを外すと変わる所。段の名前、見る所の番号、値。
-type Lost = (&'static str, usize, &'static str);
+pub(crate) type Lost = (&'static str, usize, &'static str);
 
 /// 見る所の1つについての、段ごとの値。
-fn column(rows: &[Row], lost: &[Lost], at: usize) -> Value {
+pub(crate) fn column(rows: &[Row], lost: &[Lost], at: usize) -> Value {
     let cell = |(stage, cells): &Row| {
         let lost = lost.iter().find(|one| one.0 == *stage && one.1 == at);
         (*stage, json!(lost.map_or(cells[at], |one| one.2)))
@@ -33,7 +33,7 @@ fn column(rows: &[Row], lost: &[Lost], at: usize) -> Value {
 
 /// `名前@版:状態`。今の版でなければ、状態の代わりに `前の版` と書く。古い版の状態が、いつのものかは、
 /// 約束にないため。置き換えられたものには、後のものを付ける。並びは比べない。検索では、当たった所の文も付ける。
-fn told<'v>(story: &Story, items: impl IntoIterator<Item = &'v Value>) -> String {
+pub(crate) fn told<'v>(story: &Story, items: impl IntoIterator<Item = &'v Value>) -> String {
     let one = |item: &Value| {
         let on = item["ref"].as_str().unwrap_or("参照なし");
         let on = on.split('@').next().unwrap_or(on);
