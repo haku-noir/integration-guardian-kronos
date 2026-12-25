@@ -72,6 +72,8 @@ struct State {
     secrets: Vec<(Rc<Secret>, &'static str)>,
     /// この流れで進行役が起こす失敗。
     faults: Vec<Fault>,
+    /// 凍結するフォルダ。流れの終わりに、必ず解除する。
+    freezing: Vec<String>,
 }
 
 pub struct Trial<'t> {
@@ -208,6 +210,11 @@ impl<'t> Trial<'t> {
             }
         }
         Ok(())
+    }
+
+    /// `folder`（場所からの相対）を、これから凍結する。手順がどこで終わっても、流れの終わりに解除する。
+    pub fn will_freeze(&self, folder: &str) {
+        self.state.borrow_mut().freezing.push(folder.to_owned());
     }
 
     pub(crate) fn limits(&self) -> Limits {
@@ -455,6 +462,7 @@ impl<'t> Trial<'t> {
             told,
             secrets,
             checks: seen,
+            freezing,
             ..
         } = &mut state;
         for one in active.iter_mut().filter(|one| !one.ended) {
@@ -502,6 +510,9 @@ impl<'t> Trial<'t> {
         }
         // 残りも止めてから読む。後から書かれた行を、見落とさないため。
         active.clear();
+        // 動いているサーバーが、凍結を付け直すことがあるので、止めてから外す。
+        let lifted = freezing.iter().map(|folder| place.lift(folder));
+        problems.extend(lifted.filter_map(Result::err));
         if !secrets.is_empty() {
             match told::leaks(place, secrets) {
                 Ok(names) if names.is_empty() => {}

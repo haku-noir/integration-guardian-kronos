@@ -6,6 +6,7 @@ mod common;
 
 use std::cell::Cell;
 use std::fs;
+use std::process::Command;
 
 use common::*;
 use runner::place::Place;
@@ -128,6 +129,28 @@ fn a_hanging_product_is_a_timeout_and_is_stopped() {
         seen.problems
     );
     assert!(seen.leftovers.is_empty() && seen.checks.is_empty());
+}
+
+/// 凍結した後の手順が、誤りになっても、異常終了しても、流れの終わりには解除されている。
+#[test]
+fn a_frozen_folder_is_always_released() {
+    for (name, broken) in [("freeze-error", false), ("freeze-panic", true)] {
+        let (seen, folder) = play(name, json!({}), LONG, &|t| {
+            t.will_freeze("work/a");
+            let inside = t.plant("work/a/b", "")?;
+            let folder = inside.trim_end_matches("/b").replace('/', "\\");
+            let mut ban = Command::new("icacls");
+            ban.arg(folder)
+                .args(["/deny", "*S-1-1-0:(WD,AD,DE,DC)", "/T", "/Q"]);
+            assert!(ban.output().unwrap().status.success());
+            assert!(t.plant("work/a/c", "").is_err());
+            assert!(!broken, "手順の途中の異常終了");
+            Err("手順の途中の誤り".into())
+        });
+        assert_eq!(seen.problems.len(), 1, "{:?}", seen.problems);
+        let dir = folder.0.join("places/one");
+        assert_eq!(Place { dir }.bans("work/a").unwrap().lines, 0);
+    }
 }
 
 #[test]
