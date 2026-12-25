@@ -62,6 +62,19 @@ pub fn skip_ask(lines: &mut [Value]) -> bool {
     found
 }
 
+/// 初めの `hold` を `complete` に替え、応答を終わらせる台本にする。替えたかを返す。
+pub fn finish(lines: &mut [Value]) -> bool {
+    let hold = lines.iter_mut().find(|line| line["do"] == "hold");
+    hold.map(|line| *line = json!({"do": "complete"})).is_some()
+}
+
+/// 台本の `hold` まで進み、止まっているか。
+pub fn holds(place: &Place, folder: &str) -> Step<bool> {
+    let launches = launches(place, folder)?;
+    let mut rows = launches.iter().flatten();
+    Ok(rows.any(|row| row["kind"] == "reach" && row["action"]["do"] == "hold"))
+}
+
 /// 起動ごとの記録。まだ起動していなければ、空。
 fn launches(place: &Place, folder: &str) -> Step<Vec<Vec<Value>>> {
     let folder = place.work().join(folder).join(format!("{SCRIPT}.records"));
@@ -157,6 +170,9 @@ mod tests {
         let acts = lines.each_ref().map(|line| line["do"].as_str().unwrap());
         assert_eq!(acts, ["ask", "say", "run", "ask"]);
         assert!(!skip_ask(&mut [line("ask"), line("say"), line("run")]));
+        let mut lines = ["ack", "hold", "hold"].map(line);
+        assert!(finish(&mut lines) && !finish(&mut [line("ack")]));
+        assert_eq!(lines, ["ack", "complete", "hold"].map(line));
     }
 
     /// 3種の入力を起動ごとに読み、書きかけと、ほかの行は数えない。

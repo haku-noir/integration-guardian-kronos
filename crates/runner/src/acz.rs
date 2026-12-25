@@ -7,12 +7,13 @@ use serde_json::{Value, json};
 use crate::actor::list;
 use crate::acz_products::touched;
 use crate::desk::{Desk, Talk, fine};
+use crate::fake;
 use crate::plan::Unguarded;
 use crate::scenario::Scenario;
 use crate::trial::{Call, Step};
 
 pub fn all() -> Vec<Scenario> {
-    vec![input_resent(), server_killed(), touched()]
+    vec![input_resent(), server_killed(), cut_once(), touched()]
 }
 
 const TEXT: &str = "架空の一覧を作る";
@@ -293,6 +294,98 @@ fn server_killed() -> Scenario {
                 json!([none, crashed, last]),
                 json!([[], once, once]),
             );
+            Ok(())
+        })
+}
+
+/// 前の応答が途中で終わったことは、次の入力にだけ添える（`DETAIL.md` の4章「途中で終わったことは、わけを
+/// 問わず添える」）。待ちの入力はなく、落ちた後に送る。受領の前に落ちた会話には、添えない。
+///
+/// ACZに添えるのをやめさせる口はないので、守りを外す代わりに、落とす前に応答を終わらせる。添える訳が
+/// なくなり、文が消えれば、この確かめは、文があることを見分けている。
+fn cut_once() -> Scenario {
+    const TEXTS: [&str; 3] = [TEXT, "架空の続きを頼む", "架空の仕上げを頼む"];
+    const CHECKS: [&str; 6] = [
+        "受領の前：添えた文",
+        "受領の前：届いた入力",
+        "受領の前：Turn",
+        "受領の後：添えた文",
+        "受領の後：届いた入力",
+        "受領の後：Turn",
+    ];
+    let title =
+        "応答の途中で落とし、始め直した後に2回送る。途中で終わったことは、1回目にだけ添える";
+    let turns_of = |state: &str, why: Option<&str>| {
+        let turn = |n: usize, state, why| json!([n, state, why, [TEXTS[n - 1]]]);
+        let done = |n| turn(n, "completed", None);
+        json!([turn(1, state, why), done(2), done(3)])
+    };
+    let unguarded = Unguarded::new("落とす前に、応答を終わらせる")
+        .fault(
+            &["後の台本"],
+            json!({"name": "応答を終わらせる", "product": "desk", "do": "finish"}),
+        )
+        .falls(CHECKS[3], json!([[], [], []]))
+        .falls(CHECKS[5], turns_of("completed", None));
+    Scenario::draft("S7-acz-cut", &["IGK-3"], title)
+        .uses(&["acz"])
+        .checks(&CHECKS)
+        .unguarded(unguarded)
+        .steps(move |t| {
+            let desk = Desk::open(t)?;
+            let line = |act: &str| json!({ "do": act });
+            let launch = |n: u8| json!({"do": "launch", "n": n});
+            let round = [line("await_input"), line("ack"), line("complete")];
+            let after = [&[launch(2)][..], &round, &round].concat();
+            let read = [launch(1), line("await_input"), line("ack"), line("hold")];
+            let unread = [launch(1), line("await_input"), line("hold")];
+            let before = desk.talk("前", "claude", &[&unread[..], &after].concat())?;
+            let later = desk.talk("後", "claude", &[&read[..], &after].concat())?;
+            for (label, talk) in [("前の入力", &before), ("後の入力", &later)] {
+                fine(&desk.send(label, talk, &t.id(), TEXT)?)?;
+            }
+            desk.heard("前の入力が届く", &before, |heard| {
+                *heard == json!([[TEXT]])
+            })?;
+            // 受領して止まるか、守りを外して応答が終わるまで。
+            let path = format!("{}/turns", later.at);
+            desk.until("後の応答が、落とす所まで進む", &path, |now| {
+                let turn = &now["turns"][0];
+                let held = fake::holds(t.place, &later.folder) == Ok(true);
+                turn["state"] == "completed" || (held && !turn["received_at"].is_null())
+            })?;
+            desk.kill()?;
+            desk.restart("始め直す")?;
+            let path = format!("{}/resolve", before.at);
+            let body = json!({"turn": 1, "resend": false});
+            fine(&desk.change("届いたものとする", &path, &t.id(), body)?)?;
+            for (name, talk, checks, first, noted) in [
+                (
+                    "前",
+                    &before,
+                    &CHECKS[..3],
+                    turns_of("interrupted", Some("decided")),
+                    json!([[], [], []]),
+                ),
+                (
+                    "後",
+                    &later,
+                    &CHECKS[3..],
+                    turns_of("interrupted", Some("server_crash")),
+                    json!([[], [CUT], []]),
+                ),
+            ] {
+                for (n, text) in TEXTS.iter().enumerate().skip(1) {
+                    fine(&desk.send(&format!("{name}の{}回目", n + 1), talk, &t.id(), text)?)?;
+                    desk.ended(&format!("{name}の{}回目の終わり", n + 1), talk)?;
+                }
+                let heard = desk.heard(&format!("{name}に届いた全部"), talk, |_| true)?;
+                let (call, turns) = turns(&desk, &format!("{name}のTurn"), talk)?;
+                let (rest, words) = apart(&heard.reply()?, &call.reply()?);
+                t.check(checks[0], &heard, words, noted);
+                t.check(checks[1], &heard, rest, json!([[TEXT], TEXTS[1..]]));
+                t.check(checks[2], &call, turns, first);
+            }
             Ok(())
         })
 }

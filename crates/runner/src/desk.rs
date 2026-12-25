@@ -153,10 +153,15 @@ impl<'t> Desk<'t> {
         let label = format!("{folder}の台本");
         let mut told = json!({"label": label, "script": script});
         let mut script = script.to_vec();
-        if let Some((name, _)) = self.t.fault(&label).filter(|(_, act)| act == "skip_ask")
-            && fake::skip_ask(&mut script)
-        {
-            told["fault"] = json!(name);
+        if let Some((name, act)) = self.t.fault(&label) {
+            let done = match act.as_str() {
+                "skip_ask" => fake::skip_ask(&mut script),
+                "finish" => fake::finish(&mut script),
+                _ => false,
+            };
+            if done {
+                told["fault"] = json!(name);
+            }
         }
         fake::script(self.t.place, folder, &script, self.talks.get())?;
         self.talks.set(self.talks.get() + 1);
