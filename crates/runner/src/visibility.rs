@@ -31,10 +31,12 @@ enum Act {
     Tighten(usize, &'static [&'static str]),
     /// Cを、製品の決まった操作で緩める。KBPでは緩める変更案の採用、WMHでは `visibility`。
     Loosen(Who),
-    /// Cを、どちらの製品でも `visibility` で緩める。
-    Direct(Who),
+    /// 何番目かの対象を、どちらの製品でも `visibility` で緩める。
+    Direct(usize, Who),
+    /// `codex` の担当が、Aを、自分とこのプロバイダに送れなくする。
+    Own(&'static [&'static str]),
 }
-use Act::{Direct, Loosen, Tighten};
+use Act::{Direct, Loosen, Own, Tighten};
 use Who::{Agent, Person, Proxy};
 
 /// 呼び出しの名前、操作、守りありと、守りを外したときの結果。結果は、答え、変わったと返した対象、
@@ -43,11 +45,11 @@ type Row = (&'static str, Act, &'static str, &'static str);
 
 /// 守りを外すと、相手が替わる呼び出し。
 const FROM_A: &str = "Aを送れなくする";
-const CHECKS: [&str; 2] = ["操作ごとの結果", "開けない対象の、題か本文が出た"];
+const CHECKS: [&str; 2] = ["操作ごとの結果", "送れない対象の、題か参照が出た"];
 
 /// Bは、Aを元に書いたもの。Cは、Bを元に書いたもの。
 #[rustfmt::skip]
-const ROWS: [Row; 8] = [
+const ROWS: [Row; 10] = [
     ("Bを送れなくする", Tighten(1, &["codex"]),
      "ok | BC | - codex codex | A", "ok | BC | - codex codex | A"),
     ("Cを緩める", Loosen(Person),
@@ -64,18 +66,25 @@ const ROWS: [Row; 8] = [
     // 人が緩めた `codex` は、そのまま残る。
     ("Aをagyにも送れなくする", Tighten(0, &["agy", "codex"]),
      "ok | ABC | agy+codex agy+codex agy | C", "ok | AC | agy+codex agy+codex codex | "),
-    ("直に緩める（エージェント）", Direct(Agent),
+    ("直に緩める（エージェント）", Direct(2, Agent),
      "needs_person |  | agy+codex agy+codex agy | C", "needs_person |  | agy+codex agy+codex codex | "),
+    ("Aを緩める", Direct(0, Person),
+     "ok | A | - agy+codex agy | AC", "ok | A | - agy+codex codex | A"),
+    // 新しく送れなくなったものは、返してよい。前から送れなかったBは、返さない。
+    ("codex の担当が、Aを自分に送れなくする", Own(&["codex", "other"]),
+     "ok | AC | codex+other agy+codex+other agy+codex+other | ",
+     "ok | A | codex+other agy+codex+other codex+other | "),
 ];
 
 /// 2製品で、約束が違う所。KBPの知識は、本人でも、変更案でしか緩められない。
 #[rustfmt::skip]
 fn last(product: &str) -> Row {
     let (kept, lost) = match product {
-        "kbp" => ("blocked |  | agy+codex agy+codex agy | C", "blocked |  | agy+codex agy+codex codex | "),
-        _ => ("ok | C | agy+codex agy+codex - | C", "ok | C | agy+codex agy+codex - | C"),
+        "kbp" => ("blocked |  | codex+other agy+codex+other agy+codex+other | ",
+                  "blocked |  | codex+other agy+codex+other codex+other | "),
+        _ => ("ok | C | codex+other agy+codex+other - | C", "ok | C | codex+other agy+codex+other - | C"),
     };
-    ("直に緩める（本人）", Direct(Person), kept, lost)
+    ("直に緩める（本人）", Direct(2, Person), kept, lost)
 }
 
 fn tightened(id: &'static str, product: &'static str) -> Scenario {
@@ -109,8 +118,15 @@ fn tightened(id: &'static str, product: &'static str) -> Scenario {
         let codex = t.agent("codex", &stage.lead)?;
         let (mut table, mut leaks, mut last) = (json!({}), Vec::new(), None);
         for (name, act, ..) in rows() {
-            let call = perform(&stage, product, chain, name, act)?;
+            let call = perform(&stage, &codex, product, chain, name, act)?;
             let reply = call.reply()?;
+            if let Own(_) = act {
+                let id = b.rsplit('/').next().unwrap_or_default();
+                let told = call.text();
+                for word in [id, "架空"].into_iter().filter(|word| told.contains(word)) {
+                    leaks.push(format!("{name}: {word}"));
+                }
+            }
             let [a, b, c] = refs.each_ref().map(String::as_str);
             let words = ["show", a, b, c];
             let ask = stage.person.ask(product, &format!("{name}の後"), &words);
@@ -184,6 +200,7 @@ fn make(stage: &Stage, product: &'static str, label: &str, of: Option<&str>) -> 
 
 fn perform(
     stage: &Stage,
+    codex: &crate::actor::Agent,
     product: &'static str,
     chain: [&str; 3],
     name: &str,
@@ -191,7 +208,9 @@ fn perform(
 ) -> Step<Call> {
     let (at, all, who) = match act {
         Tighten(at, all) => (at, all, Agent),
-        Loosen(who) | Direct(who) => (2, &[][..], who),
+        Own(all) => (0, all, Agent),
+        Loosen(who) => (2, &[][..], who),
+        Direct(at, who) => (at, &[][..], who),
     };
     let except: Value = all.iter().map(|one| (*one, json!("deny"))).collect();
     let mut input = json!({"ai": {"all": "allow", "except": except}, "reason": "架空の訳"});
@@ -209,6 +228,7 @@ fn perform(
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
     let ask = match who {
         Person => stage.person.ask(product, name, &words),
+        _ if matches!(act, Own(_)) => codex.ask(product, name, &words),
         _ => stage.agent.ask(product, name, &words),
     };
     ask.op(&stage.t.id()).input(input).run()
