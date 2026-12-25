@@ -1,6 +1,6 @@
 {
- "name": "search.internal",
- "op": "search",
+ "name": "resolve.internal",
+ "op": "resolve",
  "about": "内部の異常",
  "env": {
   "KBP_FOR": "ai:claude",
@@ -9,8 +9,8 @@
  },
  "argv": [
   "kbp",
-  "search",
-  "撮影日",
+  "resolve",
+  "kbp:knowledge/01QAP6EQ80VG2FJF7161CT8TCR@2",
   "--space",
   "main",
   "--json"
@@ -26,11 +26,9 @@
    "rule": null,
    "refs": [],
    "missing": [],
-   "next": [
-    "sync"
-   ],
+   "next": [],
    "code": "internal",
-   "message": "索引を読めなかった。同じ指定でやり直してください"
+   "message": "内部の異常。結果を作れなかった"
   }
  },
  "ai_file": {
