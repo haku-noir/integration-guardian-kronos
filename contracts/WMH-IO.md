@@ -67,7 +67,11 @@
 | `project list`、`actor list`、`grant list` | `project list` は `--show-restricted` | `items`（`project list` は `restricted` も。`actor list` は、分けるものがあるときだけ `restricted` も）、`grants` |
 | `backup list`、`backup verify <控え>` | — | `backups`、`good` と `problems` |
 
-- `task check` の `notes` の記号は、`no_assignee`（担当がいない）、`not_for_all_providers`（送れないプロバイダがある）、`input_changed`（参照する資料に新しい版がある）、`dependency_open`（先のTaskを待っている）、`question_open`（答えを待っている）。
+- `task check` の `notes` の記号は、`no_assignee`（担当がいない）、`not_for_all_providers`（送れないプロバイダがある）、`input_changed`（参照する資料に新しい版がある）、`input_not_current`（参照する資料が、置き換えられたか、却下されたか、下書きで、今の指示として使えない）、`dependency_open`（先のTaskを待っている）、`question_open`（答えを待っている）。
+- `brief` の `inputs` は、1件ごとに `ref`、`changed`、`state` を返す。`state` は資料の今の状態。ほかの製品の資料のように、WMHが状態を持たないものは `null`。版が進まないまま置き換えられた資料は `changed` が `false` なので、使ってよいかは `state` で見る。
+- `brief` の `related` には、その対象に直接結んだ、答えの確定した問い（`resolved`）を、`role` を `question` として入れる。引き継いだ担当が、決まったことをたどれるようにするため。返すのは `ref`、`title`、`state` だけで、答えは `show` で読む。取り下げた問いは入れない。送れない問いは、あることも示さない。例は `brief.task`。
+- `find` の `--all` は、置き換えや却下などで終わった対象も探す。前の版の文と、取り消した答えは、付けても当たらない。下書きの文書は、付けなくても、`state` を付けて返す。
+- 古い版を `show` で開いたときも、`state` は今の状態を示す。古い版かどうかは `changed` で見る。
 - `bytes` はUTF-8での大きさ。`items` の項目では、空白を入れないJSONの大きさ。
 - 一覧は50件まで返す。`--limit` で200件まで増やせる。`show` は、合わせて4 MBで切る。
 - 問いの `group_title` は、一つの組にして尋ねた問いにだけ付く、組の題。組のどの問いも送れる相手にだけ示し、ほかの相手には `null` にする。

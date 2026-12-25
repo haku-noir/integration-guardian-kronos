@@ -318,7 +318,7 @@ example("brief.task", "担当に渡す「今の仕事」。項目ごとに大き
         "open_questions": sec([dict(short("Q1"), to=r("U"))]),
         "waits": sec([{"code": "dependency", "ref": r("T2"), "kind": "integrated", "message": "「撮影日を読み取る」が、写真整理アプリ main に入るのを待っている"},
                       {"code": "question", "ref": r("Q1"), "message": "「撮影日のない写真を、どこに並べるか」の答えを待っている"}]),
-        "my_rights": sec([]), "related": sec([dict(short("T1"), role="parent"), dict(short("T2"), role="depends_on")])}}, actor="K", env=CLAUDE)
+        "my_rights": sec([]), "related": sec([dict(short("T1"), role="parent"), dict(short("T2"), role="depends_on"), dict(short("Q7"), role="question")])}}, actor="K", env=CLAUDE)
 g1 = W["G1"]
 example("brief.goal", "目標の今", [r("G1")], {
     "ref": r("G1", 1), "state": "active", "rev": g1["rev"], "changed": False, "ai": g1["ai"], "external": g1["external"], "sections": {
@@ -327,6 +327,16 @@ example("brief.goal", "目標の今", [r("G1")], {
         "assignee": sec([short("L")]), "deciders": sec([short("U")]), "open_questions": sec([]),
         "my_rights": sec([{"right": "plan"}, {"right": "answer", "on_behalf_of": r("U")}]),
         "related": sec([dict(short(k), role="task") for k in ("T1", "T7", "T13")])}}, actor="L", env=CLAUDE)
+
+
+t2 = W["T2"]
+example("brief.task-inputs", "資料のある作業。資料の今の状態を state に示す。置き換えられた資料なら replaced になる", [r("T2")], {
+    "ref": r("T2", 2), "state": t2["state"], "rev": t2["rev"], "changed": False, "ai": t2["ai"], "external": t2["external"], "sections": {
+        "title": sec(t2["title"]), "summary": sec(t2["summary"]), "purpose": sec(t2["purpose"]), "scope": sec(t2["scope"]), "out_of_scope": sec(t2["out"]),
+        "conditions": sec([{"id": ulid(k, 1), "text": x} for k, x in t2["conditions"]]),
+        "inputs": sec([{"ref": r(k, v), "changed": W[k]["version"] != v, "state": W[k]["state"]} for k, v in t2["inputs"]]), "integrate_into": sec(t2["into"]),
+        "assignee": sec([short("K")]), "acceptors": sec([short("L")]), "open_questions": sec([dict(short("Q5"), to=r("U"))]), "waits": sec([]),
+        "my_rights": sec([]), "related": sec([dict(short("T1"), role="parent")])}}, actor="K", env=CLAUDE)
 
 
 def box(kind, key, since, frm, **more):
