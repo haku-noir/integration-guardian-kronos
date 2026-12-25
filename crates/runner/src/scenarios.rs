@@ -22,6 +22,7 @@ use crate::restore;
 use crate::round;
 use crate::scenario::Scenario;
 use crate::search_current;
+use crate::search_linked;
 use crate::search_restricted;
 use crate::search_sealed;
 use crate::search_tighten;
@@ -79,6 +80,7 @@ pub fn all() -> Vec<Scenario> {
     all.extend(filtered::all());
     all.extend(search_sealed::all());
     all.extend(search_restricted::all());
+    all.extend(search_linked::all());
     all.extend(search_tighten::all());
     all.extend(search_current::all());
     all.extend(collection_hidden::all());
