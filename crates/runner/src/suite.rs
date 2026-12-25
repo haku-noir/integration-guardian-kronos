@@ -11,7 +11,6 @@ use std::thread;
 use serde_json::{Value, json};
 
 use crate::actor::SPACE;
-use crate::desk::{Desk, fine};
 use crate::place::Place;
 use crate::plan::{Plan, Unguarded};
 use crate::report::{Flow, Report, Told};
@@ -213,14 +212,6 @@ fn versions(
     let found = RefCell::new(BTreeMap::new());
     let seen = Trial::new(settings, &place, &[]).play(&plan, true, &|t| {
         for product in &used {
-            // `acz version --json` は、まだない（約束の2章）。できたら、ここを消して、下と同じに尋ねる。
-            if *product == "acz" && !settings.products[product].stand_in {
-                let desk = Desk::open(t)?;
-                let state = fine(&desk.call("版を読む", "GET", "/api/v1/state", None)?)?;
-                let version = json!({"product": state["version"], "contract": null});
-                found.borrow_mut().insert("acz".to_owned(), version);
-                continue;
-            }
             let words = ["version", "--space", SPACE, "--json"];
             let request = Request {
                 label: product,

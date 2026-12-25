@@ -311,7 +311,7 @@ fn fresh_op(times: u64) -> Value {
 }
 
 /// 本人が、`words` を消す。
-fn erase(stage: &Stage, label: &str, extra: &[&str], words: &str) -> Step<Call> {
+pub(crate) fn erase(stage: &Stage, label: &str, extra: &[&str], words: &str) -> Step<Call> {
     erase_as(stage, label, &stage.t.id(), extra, words)
 }
 
