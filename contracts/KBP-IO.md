@@ -60,7 +60,7 @@
 | `result` | `match`（一致）、`check`（要確認） |
 | `reasons` | `axis` が `topic`（対象の語）、`cue`（場面の語）、`work`（作業の種類）。`word` は、文の中で当たった語 |
 | `unknown` | 要確認の訳。`topic`、`work`、`env`（環境の条件） |
-| `marks` | 見直しの印。`scope` `counter` `conflict` `source_changed` `source_lost` `example` `manual` |
+| `marks` | 見直しの印。`scope` `counter` `conflict` `source_changed` `source_lost` `example` `manual`。送れない知識か根拠から付いた印は、読む相手に見せない（約束の4章）。`has_conflict` も同じ |
 
 ### `open` の `parts`
 
