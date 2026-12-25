@@ -276,6 +276,19 @@ ex("show.value-file-failed", "show", "会話の値のファイルに書き足せ
    warnings=[("value_file_failed", "会話の値のファイルに書き足せない。制限のあるものは返さない")])
 ex("show.entry", "show", "投入の全体。まだ変更案に使われていない", [eref("E1")], {"items": [item(eref("E1"), "回転した写真で、日付が読めないことがある", None, "unhandled", None, None, 1,
    at(91), detail=e1_detail)]}, who="L", session=START)
+new = lambda name: "kbp:entry/" + ulid("new-" + name, NOW)
+
+
+def veiled(reference, title, hides, **more):
+    """読める投入の中で、送れない参照を伏せたもの。"""
+    detail = {"body": title + "。", "refs": [], "source": None, "created_by": wmh("K"), "created_at": at(NOW), "used_in": None, "dropped_reason": None}
+    return {"items": [item(reference, title, None, "unhandled", None, None, 1, at(NOW), hidden=hides, detail=dict(detail, **more))]}
+
+
+ex("show.hidden-refs", "show", "挙げた二つのうち、送れない知識の参照だけを省き、件の hidden に項目の名前を示す。旧い参照は、送れるかをKBPが知らないので返す", [new("f")],
+   veiled(new("f"), "撮影日のない写真がある", ["refs"], refs=["wp:goal/g-1"]), who="L", reader="ai:codex", session=START)
+ex("show.hidden-thread", "show", "担当のない会話が書いた投入。後からその会話を送れなくしたので、発端だけでなく、書いた人も伏せる", [new("g")],
+   veiled(new("g"), "一覧の色分けは、三つまでが見やすい", ["source", "created_by"], created_by=None), who="L", reader="ai:codex", session=START)
 ex("show.tool", "show", "道具の台帳", [sref("S2")], {"items": [item(sref("S2"), s2["title"], s2["summary"], s2["state"], 2, 2, None, at(6), detail={
     "class": "tool", "place": s2["place"], "caution": s2["caution"], "terms": s2["terms"], "own": False, "version_check": s2["version_check"], "toc": [], "files": []})]},
    who="K", session=START)
@@ -497,7 +510,6 @@ ex("visibility.loosen-knowledge", "visibility", "知識は、本人でもこの�
 
 # ---- 変える：投入 ----
 memo = {"body": "回転した3枚で、日付の場所が違った。回転する前の記録を読むと合う。", "refs": [thread("K", 17)], "basis": [thread("K", 17)]}
-new = lambda name: "kbp:entry/" + ulid("new-" + name, NOW)
 ex("capture.ok", "capture", "気づきを投入する", [], {"items": [changed(new("a"), "unhandled", None, 1, True, ALLOW)]}, who="K", session=START, given=memo)
 ex("capture.thread", "capture", "担当のない会話からの投入。この会話は、WMHとACZの例には出てこない", [], {"items": [changed(new("b"), "unhandled", None, 1, True, ALLOW)]}, who=thread("Z"), session=START,
    given={"body": "一覧の色分けは、三つまでが見やすかった。"})
