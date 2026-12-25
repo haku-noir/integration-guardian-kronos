@@ -76,6 +76,13 @@ pub fn loosened(knowledge: &str) -> String {
     )
 }
 
+/// `knowledge`（版まで書いた参照）を、後のものを示さずに廃止する変更案。
+pub fn retired(knowledge: &str) -> String {
+    format!(
+        "---\naction: retire\ntarget: {knowledge}\nabout: 廃止の要点\nreason: 架空の訳\nreplaced_by:\n---\n"
+    )
+}
+
 impl Stage<'_> {
     /// エージェントが変更案を出す。返すのは、版のない参照と、更新番号。
     pub(crate) fn proposal(&self, label: &str, text: &str) -> Step<(String, String)> {
@@ -87,11 +94,17 @@ impl Stage<'_> {
         Ok((first(&made, "proposal")?, rev))
     }
 
-    /// 出した変更案を、利用者が採用する。返すのは、できた知識の、版のない参照。
-    pub(crate) fn accepted(&self, label: &str, (on, rev): &(String, String)) -> Step<String> {
+    /// 出した変更案を、利用者が採用する。
+    pub(crate) fn accept(&self, label: &str, (on, rev): &(String, String)) -> Step<Call> {
         let words = ["proposal", "accept", &format!("{on}@1"), "--expect", rev];
-        let ask = self.person.ask("kbp", label, &words);
-        first(&self.change(ask.input(json!({})))?, "knowledge")
+        let ask = self.person.ask("kbp", label, &words).op(&self.t.id());
+        ask.input(json!({})).run()
+    }
+
+    /// 採用が成功していなければ、続けられない。返すのは、できた知識の、版のない参照。
+    pub(crate) fn accepted(&self, label: &str, made: &(String, String)) -> Step<String> {
+        let reply = self.accept(label, made)?.succeeded()?.reply()?;
+        first(&reply, "knowledge")
     }
 }
 

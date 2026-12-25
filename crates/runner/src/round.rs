@@ -34,15 +34,15 @@ fn asked(on: &str, changed: bool, count: usize) -> Value {
 }
 
 /// 流れの途中で作ったものに、名前を付けて読む。
-struct Story<'t> {
-    stage: Stage<'t>,
+pub(crate) struct Story<'t> {
+    pub(crate) stage: Stage<'t>,
     /// 毎回変わる参照と、その名前。
     names: RefCell<Vec<(String, &'static str)>>,
 }
 
 impl<'t> Story<'t> {
-    fn new(t: &'t Trial) -> Step<Story<'t>> {
-        let stage = Stage::new(t, false)?;
+    pub(crate) fn new(t: &'t Trial, with_kbp: bool) -> Step<Story<'t>> {
+        let stage = Stage::new(t, with_kbp)?;
         let names = RefCell::new(vec![(stage.admin.clone(), "利用者")]);
         Ok(Story { stage, names })
     }
@@ -73,17 +73,24 @@ impl<'t> Story<'t> {
     /// 変更の返事にある、`kind` の種類の参照。後の値では `name` で示す。
     fn made(&self, reply: &Value, kind: &str, name: &'static str) -> Step<String> {
         let entry = first(reply, kind)?;
-        self.names.borrow_mut().push((entry.clone(), name));
+        self.name(&entry, name);
         Ok(entry)
     }
 
-    /// 参照を名前に替えた値。知らない参照は、そのまま残る。
-    fn named(&self, value: &Value) -> Value {
+    /// 後の値では、`entry` を `name` で示す。
+    pub(crate) fn name(&self, entry: &str, name: &'static str) {
+        self.names.borrow_mut().push((entry.to_owned(), name));
+    }
+
+    /// 参照を名前に替えた文。知らない参照は、そのまま残る。
+    pub(crate) fn name_in(&self, text: &str) -> String {
         let names = self.names.borrow();
-        let text = value.to_string();
-        let text = names
-            .iter()
-            .fold(text, |t, (entry, name)| t.replace(entry, name));
+        let known = names.iter();
+        known.fold(text.to_owned(), |t, (entry, name)| t.replace(entry, name))
+    }
+
+    fn named(&self, value: &Value) -> Value {
+        let text = self.name_in(&value.to_string());
         text.parse().expect("名前に、JSONを壊す字はない")
     }
 
@@ -271,7 +278,7 @@ fn round() -> Scenario {
 }
 
 fn play_round(t: &Trial) -> Step<()> {
-    let story = Story::new(t)?;
+    let story = Story::new(t, false)?;
     let Stage {
         person,
         agent,
@@ -414,7 +421,7 @@ fn changed() -> Scenario {
         .falls(CHANGED[2], turns(false));
     let draft = Scenario::draft("S1-changed", &["IGK-2"], title).uses(&["wmh"]);
     draft.checks(&CHANGED).unguarded(unguarded).steps(move |t| {
-        let story = Story::new(t)?;
+        let story = Story::new(t, false)?;
         let Stage {
             person,
             agent,
@@ -521,7 +528,7 @@ fn withdrawn() -> Scenario {
 }
 
 fn play_withdrawn(t: &Trial) -> Step<()> {
-    let story = Story::new(t)?;
+    let story = Story::new(t, false)?;
     let Stage {
         person,
         agent,
@@ -654,7 +661,7 @@ fn direct() -> Scenario {
 }
 
 fn play_direct(t: &Trial) -> Step<()> {
-    let story = Story::new(t)?;
+    let story = Story::new(t, false)?;
     let Stage {
         person,
         agent,
