@@ -14,6 +14,7 @@ pub mod hidden;
 pub mod http;
 pub mod init;
 pub mod marks;
+pub mod materials;
 pub mod order;
 pub mod outage;
 pub mod person_only;
