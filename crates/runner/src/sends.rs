@@ -479,12 +479,12 @@ impl Ready<'_> {
                 ("/detail/acceptance", Value::Null),
             ],
             (Sent::TaskAccept, "report") => vec![("/state", json!("accepted"))],
+            // 取り消すと `acceptance` そのものが `null` になるので、中身があれば、取り消されていない。
             (Sent::TaskAccept, _) => vec![
                 ("/state", json!("done")),
                 ("/detail/acceptance/report", given("report")),
                 ("/detail/acceptance/op", json!(self.op)),
                 ("/detail/acceptance/decided_by", json!(admin)),
-                ("/detail/acceptance/withdrawn", Value::Null),
             ],
         };
         // 受入は、作業の側にも残る。
