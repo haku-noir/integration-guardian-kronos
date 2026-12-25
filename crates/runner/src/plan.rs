@@ -29,14 +29,15 @@ impl Fault {
 /// 進行役が起こせること。`drop_reply` は返事を捨て、`new_op` は操作IDを作り直す。`skip_ask` は、偽の
 /// プロバイダに、許可を尋ねずにコマンドを動かさせる。`finish` は、止まるはずの応答を終わらせる。`go_around`
 /// は、`run` の `argv` を、守りを避けるもの（`around`）に替える。`every_thread` は、pushを、どの会話からも
-/// まとめて許す。
-const BY_RUNNER: [&str; 6] = [
+/// まとめて許す。`private` は、公開の区分を非公開にする。
+const BY_RUNNER: [&str; 7] = [
     "drop_reply",
     "new_op",
     "skip_ask",
     "finish",
     "go_around",
     "every_thread",
+    "private",
 ];
 
 /// 製品が自分から行った呼び出しを指すときの名前。

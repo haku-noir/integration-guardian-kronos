@@ -181,8 +181,11 @@ impl<'t> Desk<'t> {
                     told["fault"] = json!(name);
                     told["called"] = given.clone();
                 }
-                ("every_thread", Some(given)) => {
-                    given["every_thread"] = json!(true);
+                (act @ ("every_thread" | "private"), Some(given)) => {
+                    match act {
+                        "private" => given["audience"] = json!(act),
+                        _ => given[act] = json!(true),
+                    }
                     told["fault"] = json!(name);
                     told["called"] = given.clone();
                 }

@@ -87,10 +87,14 @@ impl<'t> Repository<'t> {
 
     /// 架空のファイルを1つ足して、コミットする。番号は毎回同じになる。
     pub fn commit(&self, name: &str) -> Step<String> {
-        let file = format!("{name}.md");
         let text = format!("架空の{}の{name}\n", self.name);
-        self.t.plant(&format!("work/{}/{file}", self.name), &text)?;
-        self.git(&["add", &file])?;
+        self.commit_file(name, &format!("{name}.md"), &text)
+    }
+
+    /// 決めた中身のファイルを足して、コミットする。
+    pub fn commit_file(&self, name: &str, file: &str, text: &str) -> Step<String> {
+        self.t.plant(&format!("work/{}/{file}", self.name), text)?;
+        self.git(&["add", file])?;
         self.git(&["commit", "--quiet", "--message", &format!("架空の{name}")])?;
         let commit = self.git(&["rev-parse", "HEAD"])?.trim().to_owned();
         let known = (commit.clone(), name.to_owned());
