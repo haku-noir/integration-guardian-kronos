@@ -21,7 +21,7 @@
 
 | 操作 | 引数と主な指定 | `data` |
 |---|---|---|
-| `resolve`、`show` | 参照を50件まで。旧い参照と裸のIDも受ける | `items`。`show` は `detail` に全体を入れる。投入の `detail.source` は発端で、なければ `null`。担当のない会話が書いた投入では、`detail.created_by` がその会話になる。どちらも、送れないと分かっている会話なら `null` にし、件の `hidden` に示す（例は `show.hidden-refs`、`show.hidden-thread`） |
+| `resolve`、`show` | 参照を50件まで。旧い参照と裸のIDも受ける | `items`。`show` は `detail` に全体を入れる。投入の `detail.source` は発端で、なければ `null`。担当のない会話が書いた投入では、`detail.created_by` がその会話になる。どちらも、送れないと分かっている会話なら `null` にし、件の `hidden` に示す（例は `show.hidden-refs`、`show.hidden-thread`）。`created_by` は、発端が同じ会話のTurnなら、そのTurnの値で決め、`source` と一緒に伏せるか返す。片方だけを伏せても、もう片方から会話が分かるため |
 | `search <語>` | `--in knowledge,documents,past` `--class` `--collection` `--all` `--show-restricted` `--limit` `--after` | `knowledge`、`documents`、`past` の三つの欄と、`restricted`、`words`、`partial`、`indexed_at` |
 | `match` | 入力：`title` `purpose` `scope` `text` `works` `topics` `env` `project`。どれか一つは要る。`--limit` | `picked`（拾った語）、`items` |
 | `open <参照>` | `--level 1..5`（省くと2） `--all` `--show-restricted` `--after` | `heading`、`parts`、`next`。段4では `restricted` も。原本がほかの製品にあれば `owner` |
