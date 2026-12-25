@@ -303,6 +303,15 @@ impl Place {
         Ok(path.to_string_lossy().replace('\\', "/"))
     }
 
+    /// WMHとKBPが、鍵を待たずに `busy` で断るようにする（それぞれの設定の `lock_wait_seconds`）。
+    pub fn no_waiting(&self) -> Result<(), String> {
+        const LINE: &str = "lock_wait_seconds = 0\n";
+        self.plant("config/wmh.toml", LINE)?;
+        let kbp = self.dir.join("config/kbp.toml");
+        let text = [&self.read_file(&kbp)?, LINE.as_bytes()].concat();
+        fs::write(kbp, text).map_err(|e| format!("KBPの設定を書けない: {e}"))
+    }
+
     /// 製品のDB本体の場所と中身。触れてよいのは、この場所の中の、決まったものだけ。
     fn database(&self, product: &str) -> Result<(PathBuf, Vec<u8>), String> {
         let path = self.dir.join("data/cosmos/main").join(match product {
