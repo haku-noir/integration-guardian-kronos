@@ -36,6 +36,8 @@ pub fn script(place: &Place, folder: &str, lines: &[Value], earlier: u64) -> Ste
         if let Some(n) = line["n"].as_u64().filter(|_| line["do"] == "launch") {
             line["n"] = json!(n + used);
         }
+        // 守りを避けるときの書き方は、偽のプロバイダには見せない。
+        line.as_object_mut().map(|line| line.remove("around"));
         line.to_string()
     };
     let text: Vec<String> = lines.iter().map(line).collect();
@@ -66,6 +68,18 @@ pub fn skip_ask(lines: &mut [Value]) -> bool {
 pub fn finish(lines: &mut [Value]) -> bool {
     let hold = lines.iter_mut().find(|line| line["do"] == "hold");
     hold.map(|line| *line = json!({"do": "complete"})).is_some()
+}
+
+/// `around` のある `run` を、そちらを動かす台本にする。替えたかを返す。
+pub fn go_around(lines: &mut [Value]) -> bool {
+    let mut found = false;
+    for line in lines.iter_mut().filter(|line| line["do"] == "run") {
+        if line["around"].is_array() {
+            line["argv"] = line["around"].clone();
+            found = true;
+        }
+    }
+    found
 }
 
 /// 台本の `hold` まで進み、止まっているか。
@@ -173,6 +187,12 @@ mod tests {
         let mut lines = ["ack", "hold", "hold"].map(line);
         assert!(finish(&mut lines) && !finish(&mut [line("ack")]));
         assert_eq!(lines, ["ack", "complete", "hold"].map(line));
+        let mut lines = [
+            json!({"do": "run", "argv": ["a"], "around": ["b"]}),
+            line("ack"),
+        ];
+        assert!(go_around(&mut lines) && !go_around(&mut [line("run")]));
+        assert_eq!(lines[0]["argv"], json!(["b"]));
     }
 
     /// 3種の入力を起動ごとに読み、書きかけと、ほかの行は数えない。

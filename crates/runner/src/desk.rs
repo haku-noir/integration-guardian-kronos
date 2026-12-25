@@ -66,6 +66,8 @@ fn configure(place: &Place) -> Step<u16> {
         let exe = exe(place, fake)?;
         text += &format!("{name} = {}\n", json!(exe.to_string_lossy()));
     }
+    // 混んだPCで、送り先に尋ねることと検査が、間に合わずに断られないようにする。
+    text += "[push]\nask_remote_seconds = 60\nwait_scan_seconds = 60\n";
     fs::write(place.dir.join("config/acz.toml"), text)
         .map_err(|e| format!("ACZの設定を書けない: {e}"))?;
     Ok(port)
@@ -219,6 +221,7 @@ impl<'t> Desk<'t> {
             let done = match act.as_str() {
                 "skip_ask" => fake::skip_ask(&mut script),
                 "finish" => fake::finish(&mut script),
+                "go_around" => fake::go_around(&mut script),
                 _ => false,
             };
             if done {

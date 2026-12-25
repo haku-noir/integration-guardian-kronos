@@ -67,6 +67,18 @@ pub fn install(dir: &Path, runner: &Path, real: &Path) -> Result<(), String> {
         .map_err(|e| format!("`git` の門を置けない: {e}"))
 }
 
+/// 門を通さずに呼ぶ、本物の `git`。門のない場所では、`PATH` から探す。
+pub fn real(dir: &Path) -> Result<PathBuf, String> {
+    let Ok(config) = fs::read_to_string(dir.join(CONFIG)) else {
+        return Ok("git".into());
+    };
+    let config: Value = serde_json::from_str(&config).map_err(|e| format!("門の設定: {e}"))?;
+    config["git"]
+        .as_str()
+        .map(PathBuf::from)
+        .ok_or("門の設定に、`git` がない".into())
+}
+
 /// 門を通った回数と、試験の側の誤り。
 ///
 /// 1回も通っていなければ、別の道で `git` が動いていて、閉じ込めたとは言えない。
