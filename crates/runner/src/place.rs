@@ -265,11 +265,35 @@ impl Place {
     /// 製品が作ったファイルを読む。リンクに替えられていれば、場所の外を読まないように断る。
     pub fn read_file(&self, path: &Path) -> Result<Vec<u8>, String> {
         let failed = |e: io::Error| format!("ファイルを読めない（{}）: {e}", path.display());
-        if !path.symlink_metadata().map_err(failed)?.is_file() {
+        self.ordinary(path)?;
+        fs::read(path).map_err(failed)
+    }
+
+    /// この場所の中の、リンクでないファイルか。
+    fn ordinary(&self, path: &Path) -> Result<(), String> {
+        let kind = path.symlink_metadata();
+        let kind = kind.map_err(|e| format!("ファイルを読めない（{}）: {e}", path.display()))?;
+        if !kind.is_file() {
             return Err(format!("ふつうのファイルでない: {}", path.display()));
         }
-        self.inside("読むファイル", path)?;
-        fs::read(path).map_err(failed)
+        self.inside("読むファイル", path)
+    }
+
+    /// 製品が変更の間に取る鍵（DBの隣の `lock`）を、代わりに取る。返したものを放すまで、製品は変更できない。
+    ///
+    /// 触れるのは、この場所の中の、製品が作った鍵だけ。DBは開かない。
+    pub fn hold(&self, product: &str) -> Result<fs::File, String> {
+        let path = self.dir.join("data/cosmos/main").join(match product {
+            "wmh" => "underworld/lock",
+            "kbp" => "ocean/lock",
+            _ => return Err(format!("鍵の場所を知らない製品: {product}")),
+        });
+        self.ordinary(&path)?;
+        let file = fs::File::options().read(true).write(true).open(&path);
+        let file = file.map_err(|e| format!("鍵を開けない: {e}"))?;
+        let taken = file.try_lock();
+        taken.map_err(|e| format!("{product} の鍵を取れない: {e}"))?;
+        Ok(file)
     }
 
     /// 製品が書いたファイル（[`WRITTEN`]）のうち、`words` が残るもの。触れるのは、この場所の中だけ。

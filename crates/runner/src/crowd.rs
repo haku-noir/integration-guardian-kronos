@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use crate::actor::{Agent, list};
+use crate::actor::{Agent, Person, list};
 use crate::calls;
 use crate::init::PAIR;
 use crate::plan::Unguarded;
@@ -102,9 +102,7 @@ fn one_turn(t: &Trial, hurried: bool) -> Step<()> {
         t.place.no_waiting()?;
     }
     let since = person.position("初めの位置")?;
-    let actors = person.ask("wmh", "担当の一覧", &["actor", "list"]).run()?;
-    let actors = actors.whole()?["data"]["items"].clone();
-    let actors: Step<Vec<String>> = list(&actors).map(|one| text(&one["ref"])).collect();
+    let actors = actors(person)?;
 
     // 半分ずつ、起票と投入に分かれ、次に入れ替わる。台本でそろえてから、一度に放す。
     let (mut replies, mut most) = (vec![Value::Null; 20], Vec::new());
@@ -152,7 +150,7 @@ fn one_turn(t: &Trial, hurried: bool) -> Step<()> {
         owner.extend(own.chain(refs).map(|value| (value, n)));
     }
     let row = |item: &Value, at: &[&str]| owners(&owner, item, at);
-    let log = person.log("残ったもの", &since, &actors?)?;
+    let log = person.log("残ったもの", &since, &actors)?;
     let changes = log.events.iter().map(|e| json!([e.op, e.on]));
     let changes = changes.map(|event| row(&event, &["/0", "/1"]));
     let at = ["/title", "/detail/purpose", "/detail/created_by", "/ref"];
@@ -183,6 +181,13 @@ fn one_turn(t: &Trial, hurried: bool) -> Step<()> {
         return Err(format!("混み合いを見ていない。同時に動いた数は {most:?}"));
     }
     Ok(())
+}
+
+/// 今ある担当の全部。
+pub(crate) fn actors(person: &Person) -> Step<Vec<String>> {
+    let actors = person.ask("wmh", "担当の一覧", &["actor", "list"]).run()?;
+    let actors = actors.whole()?["data"]["items"].clone();
+    list(&actors).map(|one| text(&one["ref"])).collect()
 }
 
 /// `at` にある値の、担当の番号。どの担当のものでもなければ `null`。

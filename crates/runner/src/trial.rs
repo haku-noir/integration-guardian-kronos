@@ -167,6 +167,12 @@ impl<'t> Trial<'t> {
         self.place.lose(product)
     }
 
+    /// 製品の鍵を取り、変更を混み合わせる（[`Place::hold`]）。製品のプロセスが残っていれば、誤りにする。
+    pub fn hold(&self, product: &str) -> Step<fs::File> {
+        self.quiet()?;
+        self.place.hold(product)
+    }
+
     /// 製品が書いたファイルのうち、`words` が残るもの（[`Place::holding`]）。
     pub fn holding(&self, words: &str) -> Step<Value> {
         self.quiet()?;

@@ -176,6 +176,28 @@ fn only_the_database_of_the_place_is_broken() {
     }
 }
 
+/// 鍵も、場所の中の、製品が作ったものだけを取る。持っている間は、ほかからは取れない。
+#[test]
+fn only_the_lock_of_the_place_is_held() {
+    let stage = Stage::new("hold");
+    let place = Place::create(&stage.settings(), "one", &["kbp"], &[]).unwrap();
+    let folder = place.dir.join("data/cosmos/main/underworld");
+    fs::create_dir_all(&folder).unwrap();
+    assert!(place.hold("wmh").is_err() && !folder.join("lock").exists());
+    fs::write(folder.join("lock"), "").unwrap();
+    let held = place.hold("wmh").unwrap();
+    assert!(place.hold("wmh").is_err() && place.hold("acz").is_err());
+    held.unlock().unwrap();
+    drop(place.hold("wmh").unwrap());
+
+    let outside = stage.0.join("lock");
+    fs::write(&outside, "").unwrap();
+    fs::remove_dir_all(&folder).unwrap();
+    if link(&stage.0, &folder) {
+        assert!(place.hold("wmh").unwrap_err().contains("場所の外を指す"));
+    }
+}
+
 #[cfg(windows)]
 fn link(to: &Path, at: &Path) -> bool {
     // ジャンクションは、特別な権限がなくても作れる。
