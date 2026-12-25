@@ -65,7 +65,7 @@
 | `result` | `match`（一致）、`check`（要確認） |
 | `reasons` | `axis` が `topic`（対象の語）、`cue`（場面の語）、`work`（作業の種類）。`word` は、文の中で当たった語 |
 | `unknown` | 要確認の訳。`topic`、`work`、`env`（環境の条件） |
-| `marks` | 見直しの印。`scope` `counter` `conflict` `source_changed` `source_lost` `example` `manual`。送れない知識か根拠から付いた印は、読む相手に見せない（約束の4章）。`has_conflict` も同じ |
+| `marks` | 見直しの印。`scope` `counter` `conflict` `source_changed` `source_lost` `example` `manual`。送れない知識か根拠から付いた印は、読む相手に見せない（約束の4章）。`has_conflict` と、`proposal show` の `needed`・`why` も同じで、送れない矛盾があるために人が決めることになる変更案では、採用のときに初めて `needs_person` で断る。文には、矛盾のためだと書かない |
 
 ### `open` の `parts`
 
