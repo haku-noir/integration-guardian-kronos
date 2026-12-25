@@ -20,7 +20,7 @@ use crate::http::{Answer, Port, Secret};
 use crate::place::Place;
 use crate::trial::{Call, Step, Trial};
 
-const SERVER: &str = "acz-server-desk";
+const SERVER: &str = "acz-server";
 const READY: &str = "待ち受け: ";
 const PAUSE: Duration = Duration::from_millis(50);
 
@@ -30,8 +30,6 @@ pub struct Desk<'t> {
     key: Rc<Secret>,
     /// 今のサーバー。
     server: Cell<usize>,
-    /// 作った会話の数。
-    talks: Cell<u64>,
     /// 同時に呼んだことがある。
     crowded: Cell<bool>,
 }
@@ -113,7 +111,6 @@ impl<'t> Desk<'t> {
             port,
             key,
             server,
-            talks: Cell::new(0),
             crowded: Cell::new(false),
         })
     }
@@ -229,6 +226,7 @@ impl<'t> Desk<'t> {
             let done = match act.as_str() {
                 "skip_ask" => fake::skip_ask(&mut script),
                 "finish" => fake::finish(&mut script),
+                "say_nothing" => fake::say_nothing(&mut script),
                 "go_around" => fake::go_around(&mut script),
                 _ => false,
             };
@@ -236,8 +234,7 @@ impl<'t> Desk<'t> {
                 told["fault"] = json!(name);
             }
         }
-        fake::script(self.t.place, folder, &script, self.talks.get())?;
-        self.talks.set(self.talks.get() + 1);
+        fake::script(self.t.place, folder, &script)?;
         self.t.tell(told)?;
         let made = |what: &str, path: &str, body: Value| -> Step<String> {
             let label = format!("{folder}の{what}");

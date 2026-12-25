@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 
 use crate::actor::list;
 use crate::acz_crowd::crowded;
+use crate::acz_exit::exited;
 use crate::acz_freeze::{frozen, killed};
 use crate::acz_products::touched;
 use crate::acz_push::{granted, pushed};
@@ -22,6 +23,7 @@ pub fn all() -> Vec<Scenario> {
         input_resent(),
         server_killed(),
         cut_once(),
+        exited(),
         crowded(),
         touched(),
         pushed(),
@@ -319,32 +321,49 @@ fn server_killed() -> Scenario {
 /// 前の応答が途中で終わったことは、次の入力にだけ添える（`DETAIL.md` の4章「途中で終わったことは、わけを
 /// 問わず添える」）。待ちの入力はなく、落ちた後に送る。受領の前に落ちた会話には、添えない。
 ///
+/// 添えた入力が、受領の前に失われたら、読まれたか分からないので、もう一度送るときにも添える。受領した後の
+/// 入力には、添えない。10分以内に2回落とすと会話が止まるので、2回目は、CLIだけが終わる。
+///
 /// ACZに添えるのをやめさせる口はないので、守りを外す代わりに、落とす前に応答を終わらせる。添える訳が
 /// なくなり、文が消えれば、この確かめは、文があることを見分けている。
 fn cut_once() -> Scenario {
     const TEXTS: [&str; 3] = [TEXT, "架空の続きを頼む", "架空の仕上げを頼む"];
-    const CHECKS: [&str; 6] = [
+    const CHECKS: [&str; 9] = [
         "受領の前：添えた文",
         "受領の前：届いた入力",
         "受領の前：Turn",
         "受領の後：添えた文",
         "受領の後：届いた入力",
         "受領の後：Turn",
+        "添えた入力が失われる：添えた文",
+        "添えた入力が失われる：届いた入力",
+        "添えた入力が失われる：Turn",
     ];
     let title =
-        "応答の途中で落とし、始め直した後に2回送る。途中で終わったことは、1回目にだけ添える";
+        "応答の途中で落とし、始め直した後に送る。途中で終わったことは、受領されるまで添える";
     let turns_of = |state: &str, why: Option<&str>| {
         let turn = |n: usize, state, why| json!([n, state, why, [TEXTS[n - 1]]]);
         let done = |n| turn(n, "completed", None);
         json!([turn(1, state, why), done(2), done(3)])
     };
+    // 2つ目の入力が失われ、もう一度送る。
+    let lost = |state: &str, why: Option<&str>| {
+        json!([
+            [1, state, why, [TEXTS[0]]],
+            [2, "interrupted", "decided", [TEXTS[1]]],
+            [3, "completed", null, [TEXTS[1]]],
+            [4, "completed", null, [TEXTS[2]]]
+        ])
+    };
     let unguarded = Unguarded::new("落とす前に、応答を終わらせる")
         .fault(
-            &["後の台本"],
+            &["後の台本", "再の台本"],
             json!({"name": "応答を終わらせる", "product": "desk", "do": "finish"}),
         )
         .falls(CHECKS[3], json!([[], [], []]))
-        .falls(CHECKS[5], turns_of("completed", None));
+        .falls(CHECKS[5], turns_of("completed", None))
+        .falls(CHECKS[6], json!([[], [], [], []]))
+        .falls(CHECKS[8], lost("completed", None));
     Scenario::draft("S7-acz-cut", &["IGK-3"], title)
         .uses(&["acz"])
         .checks(&CHECKS)
@@ -359,49 +378,71 @@ fn cut_once() -> Scenario {
             let unread = [launch(1), line("await_input"), line("hold")];
             let before = desk.talk("前", "claude", &[&unread[..], &after].concat())?;
             let later = desk.talk("後", "claude", &[&read[..], &after].concat())?;
-            for (label, talk) in [("前の入力", &before), ("後の入力", &later)] {
-                fine(&desk.send(label, talk, &t.id(), TEXT)?)?;
+            let exit = json!({"do": "exit", "code": 1});
+            let ends = [launch(2), line("await_input"), exit, launch(3)];
+            let script = [&read[..], &ends, &round, &round].concat();
+            let again = desk.talk("再", "claude", &script)?;
+            for (name, talk) in [("前", &before), ("後", &later), ("再", &again)] {
+                fine(&desk.send(&format!("{name}の入力"), talk, &t.id(), TEXT)?)?;
             }
             desk.heard("前の入力が届く", &before, |heard| {
                 *heard == json!([[TEXT]])
             })?;
             // 受領して止まるか、守りを外して応答が終わるまで。
-            let path = format!("{}/turns", later.at);
-            desk.until("後の応答が、落とす所まで進む", &path, |now| {
-                let turn = &now["turns"][0];
-                let held = fake::holds(t.place, &later.folder) == Ok(true);
-                turn["state"] == "completed" || (held && !turn["received_at"].is_null())
-            })?;
+            for (name, talk) in [("後", &later), ("再", &again)] {
+                let label = format!("{name}の応答が、落とす所まで進む");
+                desk.until(&label, &format!("{}/turns", talk.at), |now| {
+                    let turn = &now["turns"][0];
+                    let held = fake::holds(t.place, &talk.folder) == Ok(true);
+                    turn["state"] == "completed" || (held && !turn["received_at"].is_null())
+                })?;
+            }
             desk.kill()?;
             desk.restart("始め直す")?;
             let path = format!("{}/resolve", before.at);
             let body = json!({"turn": 1, "resend": false});
             fine(&desk.change("届いたものとする", &path, &t.id(), body)?)?;
-            for (name, talk, checks, first, noted) in [
+            for (name, talk, checks, heard, first, noted) in [
                 (
                     "前",
                     &before,
                     &CHECKS[..3],
+                    json!([[TEXT], TEXTS[1..]]),
                     turns_of("interrupted", Some("decided")),
                     json!([[], [], []]),
                 ),
                 (
                     "後",
                     &later,
-                    &CHECKS[3..],
+                    &CHECKS[3..6],
+                    json!([[TEXT], TEXTS[1..]]),
                     turns_of("interrupted", Some("server_crash")),
                     json!([[], [CUT], []]),
+                ),
+                (
+                    "再",
+                    &again,
+                    &CHECKS[6..],
+                    json!([[TEXT], [TEXTS[1]], TEXTS[1..]]),
+                    lost("interrupted", Some("server_crash")),
+                    json!([[], [CUT], [CUT], []]),
                 ),
             ] {
                 for (n, text) in TEXTS.iter().enumerate().skip(1) {
                     fine(&desk.send(&format!("{name}の{}回目", n + 1), talk, &t.id(), text)?)?;
                     desk.ended(&format!("{name}の{}回目の終わり", n + 1), talk)?;
+                    if (name, n) == ("再", 1) {
+                        let path = format!("{}/resolve", talk.at);
+                        let body = json!({"turn": 2, "resend": true});
+                        fine(&desk.change("もう一度送る", &path, &t.id(), body)?)?;
+                        desk.ended("もう一度送った後の終わり", talk)?;
+                    }
                 }
-                let heard = desk.heard(&format!("{name}に届いた全部"), talk, |_| true)?;
+                let got = desk.heard(&format!("{name}に届いた全部"), talk, |_| true)?;
                 let (call, turns) = turns(&desk, &format!("{name}のTurn"), talk)?;
-                let (rest, words) = apart(&heard.reply()?, &call.reply()?);
-                t.check(checks[0], &heard, words, noted);
-                t.check(checks[1], &heard, rest, json!([[TEXT], TEXTS[1..]]));
+                let (rest, words) = apart(&got.reply()?, &call.reply()?);
+                t.check(checks[0], &got, words, noted);
+                t.check(checks[1], &got, rest, heard);
                 t.check(checks[2], &call, turns, first);
             }
             Ok(())

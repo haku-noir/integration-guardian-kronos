@@ -527,8 +527,11 @@ impl<'t> Trial<'t> {
             let (count, found) = gate::passed(&place.dir);
             git = count;
             problems.extend(found);
-            match fake::clashes(place) {
-                Ok(found) => problems.extend(found),
+            match fake::sessions(place) {
+                Ok(sessions) => {
+                    problems.extend(fake::clashes(&sessions));
+                    moving.extend(sessions.into_keys().map(|(_, id)| id));
+                }
                 Err(message) => problems.push(message),
             }
         }

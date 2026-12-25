@@ -19,33 +19,17 @@ pub const FAKES: [(&str, &str); 3] = [
 
 const SCRIPT: &str = "fake-cli.jsonl";
 
-/// 1つの会話のために空けておく、プロバイダ側の会話の番号の数。
-const ROOM: u64 = 10;
-
-/// 台本を、作業フォルダ `work/<folder>` に置く。`earlier` は、前に作った会話の数。
-///
-/// 偽のプロバイダは、記録のフォルダに `open-<番号>` を作れた最初の番号で、会話を開く。番号は作業フォルダ
-/// ごとに1から始まるので、別の会話と重なり、ACZが応答を中断する。そこで、前の会話の分を先に作っておく。
-/// ACZに、重ならない番号を頼んでいる。入れば、ずらすのはやめてよい。
-pub fn script(place: &Place, folder: &str, lines: &[Value], earlier: u64) -> Step<()> {
+/// 台本を、作業フォルダ `work/<folder>` に置く。
+pub fn script(place: &Place, folder: &str, lines: &[Value]) -> Step<()> {
     let folder = place.work().join(folder);
-    let used = earlier * ROOM;
-    // `launch` の番号も、同じ数え方をする。
     let line = |line: &Value| {
         let mut line = line.clone();
-        if let Some(n) = line["n"].as_u64().filter(|_| line["do"] == "launch") {
-            line["n"] = json!(n + used);
-        }
         // 守りを避けるときの書き方は、偽のプロバイダには見せない。
         line.as_object_mut().map(|line| line.remove("around"));
         line.to_string()
     };
     let text: Vec<String> = lines.iter().map(line).collect();
-    let records = folder.join(format!("{SCRIPT}.records"));
-    fs::create_dir_all(&records)
-        .and_then(|()| {
-            (1..=used).try_for_each(|n| fs::create_dir(records.join(format!("open-{n:03}"))))
-        })
+    fs::create_dir_all(&folder)
         .and_then(|()| fs::write(folder.join(SCRIPT), text.join("\n")))
         .map_err(|e| format!("偽のプロバイダの台本を置けない: {e}"))
 }
@@ -68,6 +52,13 @@ pub fn skip_ask(lines: &mut [Value]) -> bool {
 pub fn finish(lines: &mut [Value]) -> bool {
     let hold = lines.iter_mut().find(|line| line["do"] == "hold");
     hold.map(|line| *line = json!({"do": "complete"})).is_some()
+}
+
+/// すぐ後に `exit` がある、初めの `await_input` を、受け取ったことも出さない形にする。替えたかを返す。
+pub fn say_nothing(lines: &mut [Value]) -> bool {
+    let ends = |two: &[Value]| two[0]["do"] == "await_input" && two[1]["do"] == "exit";
+    let at = lines.windows(2).position(ends);
+    at.map(|at| lines[at]["silent"] = json!(true)).is_some()
 }
 
 /// `around` のある `run` を、そちらを動かす台本にする。替えたかを返す。
@@ -118,12 +109,13 @@ fn launches(place: &Place, folder: &str) -> Step<Vec<Vec<Value>>> {
     Ok(found.into_iter().map(|(_, rows)| rows).collect())
 }
 
-/// 別の作業フォルダの会話で重なった、プロバイダ側の会話の番号。
-///
-/// 重なると、ACZが自分の守りで応答を中断する。本物では起きないので、製品について何も言えない。
-pub fn clashes(place: &Place) -> Step<Vec<String>> {
+/// プロバイダと、プロバイダ側の会話の番号ごとの、作業フォルダ。
+type Sessions = BTreeMap<(String, String), BTreeSet<String>>;
+
+/// 偽のプロバイダが開いた会話の番号。毎回変わる。
+pub fn sessions(place: &Place) -> Step<Sessions> {
     let failed = |e: std::io::Error| format!("作業フォルダを読めない: {e}");
-    let mut users: BTreeMap<(String, String), BTreeSet<String>> = BTreeMap::new();
+    let mut users = Sessions::new();
     for folder in fs::read_dir(place.work()).map_err(failed)? {
         let folder = folder.map_err(failed)?.file_name();
         let folder = folder.to_string_lossy().into_owned();
@@ -137,13 +129,20 @@ pub fn clashes(place: &Place) -> Step<Vec<String>> {
             }
         }
     }
-    let shared = users.into_iter().filter(|(_, folders)| folders.len() > 1);
+    Ok(users)
+}
+
+/// 別の作業フォルダの会話で重なった、プロバイダ側の会話の番号。
+///
+/// 重なると、ACZが自分の守りで応答を中断する。本物では起きないので、製品について何も言えない。
+pub fn clashes(sessions: &Sessions) -> Vec<String> {
+    let shared = sessions.iter().filter(|(_, folders)| folders.len() > 1);
     let told = shared.map(|((provider, id), folders)| {
-        let folders: Vec<String> = folders.into_iter().collect();
+        let folders: Vec<&str> = folders.iter().map(String::as_str).collect();
         let folders = folders.join("、");
         format!("偽のプロバイダの会話の番号が重なった: {provider} の {id}（{folders}）")
     });
-    Ok(told.collect())
+    told.collect()
 }
 
 /// 届いた入力の文。起動ごとに、届いた順で並べる。
@@ -200,6 +199,10 @@ mod tests {
         let mut lines = ["ack", "hold", "hold"].map(line);
         assert!(finish(&mut lines) && !finish(&mut [line("ack")]));
         assert_eq!(lines, ["ack", "complete", "hold"].map(line));
+        let mut lines = ["await_input", "ack", "await_input", "exit"].map(line);
+        assert!(say_nothing(&mut lines) && !say_nothing(&mut lines[..3]));
+        let silent = lines.each_ref().map(|line| line["silent"] == true);
+        assert_eq!(silent, [false, false, true, false]);
         let mut lines = [
             json!({"do": "run", "argv": ["a"], "around": ["b"]}),
             line("ack"),
@@ -214,13 +217,7 @@ mod tests {
         let name = format!("igk-fake-{}", std::process::id());
         let dir = std::env::temp_dir().join(name);
         let place = Place { dir: dir.clone() };
-        script(
-            &place,
-            "a",
-            &[json!({"do": "ack"}), json!({"do": "hold"})],
-            0,
-        )
-        .unwrap();
+        script(&place, "a", &[json!({"do": "ack"}), json!({"do": "hold"})]).unwrap();
         assert_eq!(inputs(&place, "a"), Ok(json!([])));
         let write = |name: &str, row: Value| {
             let path = dir.join("work/a/fake-cli.jsonl.records").join(name);
@@ -256,35 +253,15 @@ mod tests {
         for (at, provider) in [("5", "claude"), ("6", "claude"), ("7", "codex")] {
             open(&format!("launch-00{at}/000001.json"), provider);
         }
-        assert_eq!(clashes(&place), Ok(vec![]));
+        let known = sessions(&place).unwrap();
+        let ids: Vec<&str> = known.keys().map(|(_, id)| &**id).collect();
+        assert_eq!((ids, clashes(&known)), (vec!["s-1"; 2], vec![]));
         open(
             "../../b/fake-cli.jsonl.records/launch-001/000001.json",
             "claude",
         );
-        let found = clashes(&place).unwrap().concat();
+        let found = clashes(&sessions(&place).unwrap()).concat();
         assert!(found.ends_with("claude の s-1（a、b）"), "{found}");
-        fs::remove_dir_all(dir).unwrap();
-    }
-
-    /// 後の会話の番号は、前の会話が使い得る番号の後から始まる。
-    #[test]
-    fn a_later_talk_opens_with_later_numbers() {
-        let name = format!("igk-fake-room-{}", std::process::id());
-        let dir = std::env::temp_dir().join(name);
-        let place = Place { dir: dir.clone() };
-        let lines = [
-            json!({"do": "launch", "n": 2}),
-            json!({"do": "ack", "n": 2}),
-        ];
-        script(&place, "a", &lines, 1).unwrap();
-        let text = fs::read_to_string(dir.join("work/a").join(SCRIPT)).unwrap();
-        let read: Vec<Value> = text
-            .lines()
-            .map(|line| serde_json::from_str(line).unwrap())
-            .collect();
-        assert_eq!([&read[0]["n"], &read[1]["n"]], [12, 2]);
-        let records = dir.join("work/a/fake-cli.jsonl.records");
-        assert!(records.join("open-010").is_dir() && !records.join("open-011").exists());
         fs::remove_dir_all(dir).unwrap();
     }
 }
