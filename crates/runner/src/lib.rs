@@ -12,6 +12,7 @@ pub mod acz_push_killed;
 pub mod adoption;
 pub mod busy;
 pub mod calls;
+pub mod collection_hidden;
 pub mod collections;
 pub mod collections_untouched;
 pub mod copies;

@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 use crate::actor::{Agent, Ask, Entries, Person, named};
 use crate::acz;
 use crate::busy;
+use crate::collection_hidden;
 use crate::collections_untouched;
 use crate::copies;
 use crate::current;
@@ -80,6 +81,7 @@ pub fn all() -> Vec<Scenario> {
     all.extend(search_restricted::all());
     all.extend(search_tighten::all());
     all.extend(search_current::all());
+    all.extend(collection_hidden::all());
     all.extend(copies::all());
     all.extend(current::all());
     all.extend(examples::all());
