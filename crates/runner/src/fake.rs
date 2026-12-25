@@ -148,9 +148,15 @@ pub fn inputs(place: &Place, folder: &str) -> Step<Value> {
 
 /// 偽のプロバイダが、実際に動かしたコマンドの数。
 pub fn ran(place: &Place, folder: &str) -> Step<usize> {
+    Ok(codes(place, folder)?.len())
+}
+
+/// 実際に動かしたコマンドの、終了コード。動かした順。
+pub fn codes(place: &Place, folder: &str) -> Step<Vec<Value>> {
     let launches = launches(place, folder)?;
     let rows = launches.iter().flatten();
-    Ok(rows.filter(|row| row["kind"] == "command").count())
+    let commands = rows.filter(|row| row["kind"] == "command");
+    Ok(commands.map(|row| row["code"].clone()).collect())
 }
 
 /// 標準入力の1行が利用者の入力なら、その文。書き方は、プロバイダごとに違う。

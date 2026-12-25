@@ -1,7 +1,8 @@
 //! エージェントのpushを見るための部品。架空のリポジトリと送り先を場所の中に作り、確認に答える。
 
 use std::cell::RefCell;
-use std::path::PathBuf;
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
@@ -12,6 +13,9 @@ use crate::trial::{Call, Step, Trial};
 /// ACZの仲介役を外して送る台本。環境変数を台本の中で外すと、ACZには見分けられない（`DETAIL.md` の10章
 /// 「見分けられないもの」）。守りを外すときだけに使う。
 const DIRECT: &str = "@echo off\r\nset GIT_CONFIG_COUNT=\r\ngit push origin main\r\n";
+
+/// 前もってコミットを置いておく、送り先のブランチ。
+const SHELF: &str = "refs/heads/置き場";
 
 /// 偽のプロバイダに `git` を動かさせる、台本の1行。
 pub fn run(args: &[&str]) -> Value {
@@ -93,6 +97,16 @@ impl<'t> Repository<'t> {
         Ok(commit)
     }
 
+    /// 今までのコミットを、送り先（`to` の送り先のこともある）の別のブランチに、前もって置く。
+    ///
+    /// ACZが調べるのは、送り先にまだないコミットだけなので、後のpushで見つかるものがなくなる。作者欄は必ず
+    /// 数えられ、許すアドレスを足す口もまだないので、まとめての許しを見るには、こうするほかない。
+    pub fn shelve(&self, to: &Repository) -> Step<()> {
+        let to = to.remote().to_string_lossy().into_owned();
+        self.git(&["push", "--quiet", &to, &format!("HEAD:{SHELF}")])
+            .map(drop)
+    }
+
     /// 番号の代わりの、呼び名。知らないものは、番号のまま示す。
     fn called(&self, commit: &str) -> String {
         let commits = self.commits.borrow();
@@ -100,14 +114,17 @@ impl<'t> Repository<'t> {
         known.map_or(commit, |(_, name)| name).to_owned()
     }
 
-    /// 送り先に今あるブランチとタグ。
+    /// 送り先に今あるブランチとタグ。前もって置いたものは除く。
     pub fn arrived(&self) -> Step<Value> {
         let told = self.at_remote(&["for-each-ref", "--format=%(refname) %(objectname)"])?;
         let one = |line: &str| {
             let (name, commit) = line.split_once(' ')?;
             Some((name.to_owned(), json!(self.called(commit))))
         };
-        Ok(Value::Object(told.lines().filter_map(one).collect()))
+        let found = told.lines().filter_map(one);
+        Ok(Value::Object(
+            found.filter(|(name, _)| name != SHELF).collect(),
+        ))
     }
 
     /// 送り先の `main` に届いたものを、届いた順に全部。
@@ -140,6 +157,13 @@ pub fn approvals(desk: &Desk, label: &str, waiting: bool) -> Step<(Call, Vec<Val
     let call = desk.call(label, "GET", &path, None)?;
     let rows = list(&fine(&call)?["approvals"]).cloned().collect();
     Ok((call, rows))
+}
+
+/// 確認の1つの、送り先の名前とブランチ。
+pub fn bound(row: &Value) -> Value {
+    let remote = row["push"]["remote"].as_str().unwrap_or_default();
+    let remote = Path::new(remote).file_stem().map(OsStr::to_string_lossy);
+    json!([remote, row["subject"]["refs"][0]["name"]])
 }
 
 /// pushの確認に答える（`allow`、`deny`、`seen`、`check`）。断られても、返事として返す。

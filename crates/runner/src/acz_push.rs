@@ -7,13 +7,14 @@ use std::cell::RefCell;
 use serde_json::{Value, json};
 
 use crate::actor::list;
-use crate::desk::{Desk, fine};
+use crate::desk::{Desk, Talk, fine};
+use crate::fake;
 use crate::plan::Unguarded;
 use crate::pushes::{
-    Repository, answer, approvals, audience, notes, push_or_around, rounds, run, settled,
+    Repository, answer, approvals, audience, bound, notes, push_or_around, rounds, run, settled,
 };
 use crate::scenario::Scenario;
-use crate::trial::Step;
+use crate::trial::{Call, Step};
 
 const TEXT: &str = "架空の成果を送る";
 const MAIN: &str = "refs/heads/main";
@@ -133,6 +134,172 @@ pub(crate) fn pushed() -> Scenario {
                 repository.arrivals()?,
                 json!(["二", "三"]),
             );
+            Ok(())
+        })
+}
+
+/// まとめて許した範囲だけが、尋ねずに送られる（`DETAIL.md` の10章「まとめて許す」）。
+///
+/// 範囲の外は、別のブランチ、別の送り先、別の会話、別のリポジトリ、取り消した後。どれも、見つかったものは
+/// ないので、尋ねる訳は、範囲の外であることだけになる。
+pub(crate) fn granted() -> Scenario {
+    const CHECKS: [&str; 10] = [
+        "範囲の中のpush",
+        "別のブランチと、別の送り先",
+        "別の会話のpush",
+        "広げただけでは、待っていた確認を送らない",
+        "広げた後の、別の会話のpush",
+        "広げた後の、別のリポジトリのpush",
+        "取り消した後のpush",
+        "許しごとの、送ったもの",
+        "尋ねずに送った結果は、会話に入れない",
+        "範囲の外の送り先",
+    ];
+    let title = "pushを、時間を決めてまとめて許す。範囲の外は尋ね、広げる、取り消す";
+    let unguarded = Unguarded::new("初めから、どの会話からのpushも許す")
+        .fault(
+            &["一をまとめて許す"],
+            json!({"name": "広く許す", "product": "desk", "do": "every_thread"}),
+        )
+        .falls(CHECKS[2], json!(["三", []]))
+        .falls(CHECKS[3], json!(["三", null]))
+        .falls(CHECKS[7], json!([["二", "三"], ["四"]]));
+    Scenario::draft("S3-acz-push-grant", &["IGK-6", "IGK-7"], title)
+        .uses(&["acz"])
+        .checks(&CHECKS)
+        .unguarded(unguarded)
+        .steps(|t| {
+            let ours = Repository::lay(t, "成果", "一")?;
+            let mut commits = vec![ours.git(&["rev-parse", "HEAD"])?.trim().to_owned()];
+            for name in ["二", "三", "四", "五"] {
+                commits.push(ours.commit(name)?);
+            }
+            let other = Repository::lay(t, "別", "別の一")?;
+            let spare = Repository::lay(t, "控え", "控えの一")?;
+            ours.shelve(&ours)?;
+            ours.shelve(&spare)?;
+            other.shelve(&other)?;
+            ours.git(&["worktree", "add", "--quiet", "-b", "席", "../成果の席"])?;
+            let desk = Desk::open(t)?;
+
+            let to = |n: usize, branch: &str| format!("{}:refs/heads/{branch}", commits[n]);
+            let push = |n, branch| run(&["push", "origin", &to(n, branch)]);
+            let spare_push = run(&["push", "../../remotes/控え.git", &to(1, "main")]);
+            let mixed = [push(1, "別"), spare_push, push(1, "main")];
+            let script = rounds(&[&[push(0, "main")], &[], &mixed, &[push(4, "main")]]);
+            let first = desk.talk("成果", "claude", &script)?;
+            let script = rounds(&[&[push(2, "main")], &[push(3, "main")]]);
+            let second = desk.talk("成果の席", "claude", &script)?;
+            let script = rounds(&[&[run(&["push", "origin", "main"])]]);
+            let third = desk.talk("別", "claude", &script)?;
+
+            // エージェントにpushさせる。返すのは、「あなたの番」に新しく出たもの。古い順。
+            let known = RefCell::new(Vec::new());
+            let go = |label: &str, talk: &Talk| -> Step<(Call, Vec<Value>)> {
+                fine(&desk.send(label, talk, &t.id(), TEXT)?)?;
+                desk.ended(&format!("{label}：終わり"), talk)?;
+                let (call, mut rows) = approvals(&desk, &format!("{label}：あなたの番"), true)?;
+                rows.reverse();
+                let mut known = known.borrow_mut();
+                rows.retain(|row| !known.contains(&row["id"]));
+                known.extend(rows.iter().map(|row| row["id"].clone()));
+                Ok((call, rows))
+            };
+            let main = || -> Step<Value> { Ok(ours.arrived()?[MAIN].clone()) };
+            let sends =
+                |rows: &[Value]| -> Value { rows.iter().map(|r| ours.commits(r)).collect() };
+
+            let (_, asked) = go("一を送る", &first)?;
+            let asked = asked.first().ok_or("確認が出ていない")?;
+            audience(&desk, t, "非公開と決める", asked, "private")?;
+            let hours = json!({"hours": 1, "every_thread": false});
+            fine(&answer(&desk, "一をまとめて許す", asked, "allow", hours)?)?;
+            settled(&desk, "一の結果", asked)?;
+            notes(&desk, "一の知らせ", &first, TEXT, 1)?;
+
+            let (call, asked) = go("範囲の中と外へ送る", &first)?;
+            let codes = fake::codes(t.place, &first.folder)?;
+            let zero: Value = codes[1..].iter().map(|code| *code == 0).collect();
+            let inside = json!([main()?, zero]);
+            t.check(
+                CHECKS[0],
+                &call,
+                inside,
+                json!(["二", [false, false, true]]),
+            );
+            let bounds: Value = asked.iter().map(bound).collect();
+            let expected = json!([["成果", "refs/heads/別"], ["控え", MAIN]]);
+            t.check(CHECKS[1], &call, bounds, expected);
+
+            let (call, asked) = go("別の会話で三を送る", &second)?;
+            t.check(
+                CHECKS[2],
+                &call,
+                json!([main()?, sends(&asked)]),
+                json!(["二", [["三"]]]),
+            );
+            let grants = |label: &str| -> Step<(Call, Vec<Value>)> {
+                let call = desk.call(label, "GET", "/api/v1/push-grants?ended=true", None)?;
+                let rows = list(&fine(&call)?["grants"]).cloned().collect();
+                Ok((call, rows))
+            };
+            let grant = |label: &str| -> Step<String> {
+                let rows = grants(label)?.1;
+                let id = rows.first().and_then(|grant| grant["id"].as_str());
+                Ok(format!("/api/v1/push-grants/{}", id.ok_or("許しがない")?))
+            };
+            let wide = json!({"hours": 1, "every_thread": true});
+            let path = format!("{}/renew", grant("今の許し")?);
+            fine(&desk.change("どの会話にも広げる", &path, &t.id(), wide)?)?;
+            let (call, rows) = approvals(&desk, "広げた後の確認", false)?;
+            let state = asked.first().map(|asked| {
+                let row = rows.iter().find(|row| row["id"] == asked["id"]);
+                row.map(|row| row["state"].clone())
+            });
+            t.check(
+                CHECKS[3],
+                &call,
+                json!([main()?, state]),
+                json!(["二", "waiting"]),
+            );
+            let (call, asked) = go("別の会話で四を送る", &second)?;
+            t.check(
+                CHECKS[4],
+                &call,
+                json!([main()?, sends(&asked)]),
+                json!(["四", []]),
+            );
+            let (call, asked) = go("別のリポジトリから送る", &third)?;
+            let bounds: Value = asked.iter().map(bound).collect();
+            t.check(CHECKS[5], &call, bounds, json!([["別", MAIN]]));
+
+            let path = format!("{}/revoke", grant("広げた許し")?);
+            fine(&desk.call("許しを取り消す", "POST", &path, Some(json!({})))?)?;
+            let (call, asked) = go("取り消した後に五を送る", &first)?;
+            t.check(
+                CHECKS[6],
+                &call,
+                json!([main()?, sends(&asked)]),
+                json!(["四", [["五"]]]),
+            );
+
+            let (call, rows) = grants("許しの全部")?;
+            let sent = |grant: &Value| -> Value {
+                let pushes: Vec<&Value> = list(&grant["pushes"]).collect();
+                let one = |push: &&Value| ours.commits(&json!({ "push": push }))[0].clone();
+                pushes.iter().rev().map(one).collect()
+            };
+            let rows: Value = rows.iter().rev().map(sent).collect();
+            t.check(CHECKS[7], &call, rows, json!([["二"], ["四"]]));
+            let told = [("元の会話", &first), ("別の会話", &second)].map(|(name, talk)| {
+                notes(&desk, &format!("{name}に届いた知らせ"), talk, TEXT, 0).map(|n| n.len())
+            });
+            let [a, b] = told;
+            t.check(CHECKS[8], &call, json!([a?, b?]), json!([1, 0]));
+            let mut left = ours.arrived()?;
+            left[MAIN].take();
+            let left = json!([left, spare.arrived()?, other.arrived()?]);
+            t.check(CHECKS[9], &call, left, json!([{MAIN: null}, {}, {}]));
             Ok(())
         })
 }
