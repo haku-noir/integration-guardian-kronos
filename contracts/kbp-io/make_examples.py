@@ -503,6 +503,8 @@ ex("visibility.high-impact", "visibility", "影響の大きい知識を伏せた
 items, _ = tightened("K2", NO_CODEX, "ai:claude")
 ex("visibility.note-failed", "visibility", "控えの後の記録を書けない。厳しくすることは止めず、知らせて、次の操作で足す", [every("K2")], {"items": items}, who="L", session=START, given={"ai": NO_CODEX},
    warnings=[("backup_note_failed", "控えの後の記録を書けなかった。次の操作で足す。その前にDBが壊れると、戻したときに緩む")])
+ex("visibility.source", "visibility", "版が2つある資料を、版を省いて厳しくする。版1にも効き、版1を元にした知識があれば伝わる。返事では、今の版の1件にまとめる", [sref("S2").split("@")[0]],
+   {"items": [changed(sref("S2"), "available", 2, None, ai=NO_CODEX)]}, who="L", session=START, given={"ai": NO_CODEX})
 ex("visibility.loosen-agent", "visibility", "エージェントが、公開範囲を緩めようとした", [kref("K5")], error=err("needs_person", "公開範囲を緩められるのは、人が本人として行うときだけ", rule="KBP-7", refs=[kref("K5")],
    next=["proposal add"]), who="K", session=START, given={"ai": ALLOW})
 ex("visibility.loosen-knowledge", "visibility", "知識は、本人でもこの操作では緩められない。変更案で行う", [kref("K5")], error=err("blocked", "知識の公開範囲を緩めるときは、変更案で理由を残す", rule="KBP-7",
