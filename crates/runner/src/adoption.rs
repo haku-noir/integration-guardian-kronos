@@ -86,9 +86,20 @@ pub fn retired(knowledge: &str) -> String {
 impl Stage<'_> {
     /// エージェントが変更案を出す。返すのは、版のない参照と、更新番号。
     pub(crate) fn proposal(&self, label: &str, text: &str) -> Step<(String, String)> {
+        self.written(label, &["add"], text)
+    }
+
+    /// 変更案の文を、`words`（`add` か `revise <参照>`）で渡す。返すものは、[`Stage::proposal`] と同じ。
+    pub(crate) fn written(
+        &self,
+        label: &str,
+        words: &[&str],
+        text: &str,
+    ) -> Step<(String, String)> {
         let file = self.t.place.dir.join(format!("turn/{label}.md"));
         fs::write(&file, text).map_err(|e| format!("変更案を書けない: {e}"))?;
-        let words = ["proposal", "add", "--file", &file.to_string_lossy()];
+        let file = file.to_string_lossy();
+        let words = [&["proposal"], words, &["--file", &file]].concat();
         let made = self.change(self.agent.ask("kbp", label, &words))?;
         let rev = made["data"]["items"][0]["rev"].to_string();
         Ok((first(&made, "proposal")?, rev))

@@ -513,14 +513,14 @@ pub(crate) fn proposing(at: &'static str) -> Allowed {
         product: "kbp",
         op: "",
         kind: "unknown_op",
-        reason: "KBPだけが持つ操作（proposal add）で、約束の一覧にない",
+        reason: "KBPだけが持つ操作（proposal add・revise）で、約束の一覧にない",
     }
 }
 
 /// 資料を足す呼び出しで、出ると分かっている違反。
 pub(crate) fn sourcing(at: &'static str) -> Allowed {
     Allowed {
-        reason: "KBPだけが持つ操作（source add）で、約束の一覧にない",
+        reason: "KBPだけが持つ操作（source add・version）で、約束の一覧にない",
         ..proposing(at)
     }
 }
