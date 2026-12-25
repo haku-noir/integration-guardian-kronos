@@ -265,11 +265,35 @@ impl Place {
     /// 製品が作ったファイルを読む。リンクに替えられていれば、場所の外を読まないように断る。
     pub fn read_file(&self, path: &Path) -> Result<Vec<u8>, String> {
         let failed = |e: io::Error| format!("ファイルを読めない（{}）: {e}", path.display());
-        if !path.symlink_metadata().map_err(failed)?.is_file() {
+        self.ordinary(path)?;
+        fs::read(path).map_err(failed)
+    }
+
+    /// この場所の中の、リンクでないファイルか。
+    fn ordinary(&self, path: &Path) -> Result<(), String> {
+        let kind = path.symlink_metadata();
+        let kind = kind.map_err(|e| format!("ファイルを読めない（{}）: {e}", path.display()))?;
+        if !kind.is_file() {
             return Err(format!("ふつうのファイルでない: {}", path.display()));
         }
-        self.inside("読むファイル", path)?;
-        fs::read(path).map_err(failed)
+        self.inside("読むファイル", path)
+    }
+
+    /// 製品が変更の間に取る鍵（DBの隣の `lock`）を、代わりに取る。返したものを放すまで、製品は変更できない。
+    ///
+    /// 触れるのは、この場所の中の、製品が作った鍵だけ。DBは開かない。
+    pub fn hold(&self, product: &str) -> Result<fs::File, String> {
+        let path = self.dir.join("data/cosmos/main").join(match product {
+            "wmh" => "underworld/lock",
+            "kbp" => "ocean/lock",
+            _ => return Err(format!("鍵の場所を知らない製品: {product}")),
+        });
+        self.ordinary(&path)?;
+        let file = fs::File::options().read(true).write(true).open(&path);
+        let file = file.map_err(|e| format!("鍵を開けない: {e}"))?;
+        let taken = file.try_lock();
+        taken.map_err(|e| format!("{product} の鍵を取れない: {e}"))?;
+        Ok(file)
     }
 
     /// 製品が書いたファイル（[`WRITTEN`]）のうち、`words` が残るもの。触れるのは、この場所の中だけ。
@@ -301,6 +325,15 @@ impl Place {
         let mut file = fs::File::create_new(&path).map_err(failed)?;
         file.write_all(text.as_bytes()).map_err(failed)?;
         Ok(path.to_string_lossy().replace('\\', "/"))
+    }
+
+    /// WMHとKBPが、鍵を待たずに `busy` で断るようにする（それぞれの設定の `lock_wait_seconds`）。
+    pub fn no_waiting(&self) -> Result<(), String> {
+        const LINE: &str = "lock_wait_seconds = 0\n";
+        self.plant("config/wmh.toml", LINE)?;
+        let kbp = self.dir.join("config/kbp.toml");
+        let text = [&self.read_file(&kbp)?, LINE.as_bytes()].concat();
+        fs::write(kbp, text).map_err(|e| format!("KBPの設定を書けない: {e}"))
     }
 
     /// 製品のDB本体の場所と中身。触れてよいのは、この場所の中の、決まったものだけ。

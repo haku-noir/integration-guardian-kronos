@@ -366,7 +366,7 @@ pub(crate) fn numbers(restored: &Call) -> Value {
 }
 
 /// 残った投入の全部の本文。
-fn bodies(entries: &Entries) -> Value {
+pub(crate) fn bodies(entries: &Entries) -> Value {
     let mut bodies: Vec<_> = entries.saved.values().map(|(body, _)| body).collect();
     bodies.sort();
     json!(bodies)

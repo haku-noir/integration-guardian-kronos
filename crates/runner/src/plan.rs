@@ -27,8 +27,8 @@ impl Fault {
 }
 
 /// 進行役が起こせること。`drop_reply` は返事を捨て、`new_op` は操作IDを作り直す。`skip_ask` は、偽の
-/// プロバイダに、許可を尋ねずにコマンドを動かさせる。
-const BY_RUNNER: [&str; 3] = ["drop_reply", "new_op", "skip_ask"];
+/// プロバイダに、許可を尋ねずにコマンドを動かさせる。`finish` は、止まるはずの応答を終わらせる。
+const BY_RUNNER: [&str; 4] = ["drop_reply", "new_op", "skip_ask", "finish"];
 
 /// 製品が自分から行った呼び出しを指すときの名前。
 pub const BY_PRODUCT: &str = "製品からの呼び出し";

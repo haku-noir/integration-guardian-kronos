@@ -9,13 +9,14 @@ use std::fs;
 use std::net::{Ipv4Addr, TcpListener};
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Barrier;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
 use crate::fake::{self, FAKES};
-use crate::http::{Port, Secret};
+use crate::http::{Answer, Port, Secret};
 use crate::place::Place;
 use crate::trial::{Call, Step, Trial};
 
@@ -29,7 +30,14 @@ pub struct Desk<'t> {
     key: Rc<Secret>,
     /// 今のサーバー。
     server: Cell<usize>,
+    /// 作った会話の数。
+    talks: Cell<u64>,
+    /// 同時に呼んだことがある。
+    crowded: Cell<bool>,
 }
+
+/// 同時に呼ぶ入力。呼び出しの名前、会話、操作ID、文。
+pub type Sending<'s> = (String, &'s Talk, &'s str, &'s str);
 
 /// 1つの会話。
 pub struct Talk {
@@ -103,11 +111,59 @@ impl<'t> Desk<'t> {
             port,
             key,
             server,
+            talks: Cell::new(0),
+            crowded: Cell::new(false),
         })
     }
 
-    /// 口を1回呼ぶ。断られても、返事として返す。書いた失敗は、ここで起こす。
+    /// 口を1回呼ぶ。断られても、返事として返す。
     pub fn call(&self, label: &str, method: &str, path: &str, body: Option<Value>) -> Step<Call> {
+        let (told, given) = self.ask(label, method, path, body);
+        let answer = self
+            .port
+            .call(Some(&*self.key), method, path, given.as_ref())?;
+        self.answered(told, answer)
+    }
+
+    /// 入力を、同時に送る。記録は、渡した順に書く。
+    pub fn together(&self, sendings: &[Sending]) -> Step<Vec<Call>> {
+        self.crowded.set(true);
+        let ask = |(label, talk, op, text): &Sending| {
+            let path = format!("{}/inputs", talk.at);
+            let (told, given) = self.ask(
+                label,
+                "POST",
+                &path,
+                Some(json!({"operation": op, "text": text})),
+            );
+            (told, path, given)
+        };
+        let asked: Vec<_> = sendings.iter().map(ask).collect();
+        let (port, key, start) = (self.port, &*self.key, Barrier::new(asked.len()));
+        let send = |(_, path, given): &(Value, String, Option<Value>)| {
+            start.wait();
+            port.call(Some(key), "POST", path, given.as_ref())
+        };
+        let send = &send;
+        let answers: Vec<_> = thread::scope(|scope| {
+            let begin = |one| scope.spawn(move || send(one));
+            let sent: Vec<_> = asked.iter().map(begin).collect();
+            sent.into_iter().map(|one| one.join()).collect()
+        });
+        let told = asked.into_iter().zip(answers).map(|((told, ..), answer)| {
+            self.answered(told, answer.map_err(|_| "同時の呼び出しが、異常終了した")??)
+        });
+        told.collect()
+    }
+
+    /// 送る前の記録と、送るもの。書いた失敗は、ここで起こす。
+    fn ask(
+        &self,
+        label: &str,
+        method: &str,
+        path: &str,
+        body: Option<Value>,
+    ) -> (Value, Option<Value>) {
         let mut told = json!({"label": label, "method": method, "path": path, "body": body});
         let mut given = body;
         if let Some((name, act)) = self.t.fault(label) {
@@ -126,11 +182,20 @@ impl<'t> Desk<'t> {
                 _ => {}
             }
         }
-        let answer = self
-            .port
-            .call(Some(&*self.key), method, path, given.as_ref())?;
+        (told, given)
+    }
+
+    fn answered(&self, mut told: Value, answer: Answer) -> Step<Call> {
         told["status"] = json!(answer.status);
         told["reply"] = answer.body;
+        self.tell(told)
+    }
+
+    /// 同時に呼んだ後は、記録の番号（`seq`）が毎回変わるので、残さない。全部の会話で1つの並びのため。
+    fn tell(&self, mut told: Value) -> Step<Call> {
+        if self.crowded.get() {
+            unnumbered(&mut told["reply"]);
+        }
         self.t.tell(told)
     }
 
@@ -150,12 +215,18 @@ impl<'t> Desk<'t> {
         let label = format!("{folder}の台本");
         let mut told = json!({"label": label, "script": script});
         let mut script = script.to_vec();
-        if let Some((name, _)) = self.t.fault(&label).filter(|(_, act)| act == "skip_ask")
-            && fake::skip_ask(&mut script)
-        {
-            told["fault"] = json!(name);
+        if let Some((name, act)) = self.t.fault(&label) {
+            let done = match act.as_str() {
+                "skip_ask" => fake::skip_ask(&mut script),
+                "finish" => fake::finish(&mut script),
+                _ => false,
+            };
+            if done {
+                told["fault"] = json!(name);
+            }
         }
-        fake::script(self.t.place, folder, &script)?;
+        fake::script(self.t.place, folder, &script, self.talks.get())?;
+        self.talks.set(self.talks.get() + 1);
         self.t.tell(told)?;
         let made = |what: &str, path: &str, body: Value| -> Step<String> {
             let label = format!("{folder}の{what}");
@@ -213,7 +284,7 @@ impl<'t> Desk<'t> {
         loop {
             let (ready, told) = read()?;
             if ready {
-                return self.t.tell(told);
+                return self.tell(told);
             }
             if self
                 .t
@@ -252,6 +323,17 @@ impl<'t> Desk<'t> {
     pub fn restart(&self, label: &str) -> Step<()> {
         self.server.set(start(self.t, label, self.port.number)?);
         Ok(())
+    }
+}
+
+fn unnumbered(reply: &mut Value) {
+    match reply {
+        Value::Array(items) => items.iter_mut().for_each(unnumbered),
+        Value::Object(map) => {
+            map.retain(|key, _| key != "seq");
+            map.values_mut().for_each(unnumbered);
+        }
+        _ => {}
     }
 }
 
@@ -338,6 +420,16 @@ mod tests {
             }
         }
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn only_the_numbers_shared_by_all_talks_are_dropped() {
+        let mut reply = json!({"rev": 7, "events": [{"seq": 3, "turn": 1, "text": "rev"}]});
+        unnumbered(&mut reply);
+        assert_eq!(
+            reply,
+            json!({"rev": 7, "events": [{"turn": 1, "text": "rev"}]})
+        );
     }
 
     fn exe_at(place: &Place, name: &str) -> PathBuf {

@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 
 use crate::actor::{Agent, Ask, Entries, Person, named};
 use crate::acz;
+use crate::busy;
 use crate::copies;
 use crate::current;
 use crate::filtered;
@@ -61,6 +62,7 @@ pub fn all() -> Vec<Scenario> {
         one_after_another("S10-init-wmh-first", ["wmh", "kbp"]),
         one_after_another("S10-init-kbp-first", ["kbp", "wmh"]),
     ]);
+    all.push(busy::refused());
     all.push(versions::init());
     all.extend(person_only::all());
     all.extend(restore::all());
