@@ -367,6 +367,9 @@ ex_search("search.value-file-unreadable", "会話の値のファイルが読め�
 after = "10:" + hashlib.sha256("前の並び".encode("utf-8")).hexdigest()[:20]       # 件数と、そこまでに返した参照の並びの照合値
 ex("search.resync", "search", "続きの位置が、並びが変わって使えなくなった", ["撮影日", "--in", "documents", "--after", after], error=err("resync", "続きの位置が、今の並びと合わない。初めから探してください",
    next=["search"]), who="K", session=START)
+# どのパスも送れない取り込み元は、世界の表には置かない。ないときの返事と、一字も違わないことが、この例の中身のため
+ex("search.collection-hidden", "search", "どのパスも codex に送れない取り込み元を、名指しして探す。あることを示さず、ないときと同じ文で断る", ["撮影日", "--collection", "預かりもの"],
+   error=err("not_found", "その名前の取り込み元はない"), who="L", reader="ai:codex", session=START)
 ex("search.unsupported", "search", "盲検の資料は、最小版では扱わない", ["撮影日", "--class", "dataset"], error=err("unsupported", "dataset は、この版では扱えない"), who="K", session=START)
 
 # ---- 読む：照合 ----
