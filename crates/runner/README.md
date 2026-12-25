@@ -67,7 +67,7 @@ stand_in = false
 
 相対パスは、設定ファイルのフォルダから数える。`stand-in.toml` が隣にある製品は代役なので、`stand_in = false` なら止まる。同梱の試験用の製品も、`version` の返事の印で見分けて止まる。それ以外は見分けられないので、`true` と書く。
 
-ACZのシナリオを流すには、`folder` に、ACZの `acz`、`acz-server-desk`、`git-remote-acz`、`fake-claude`、`fake-codex`、`fake-acp` を入れる。ビルドの出力先を、そのまま指さない（ほかのものまで写す）。写すときは、結べる所では結ぶ（ハードリンク）ので、場所の中のものに書くと元も変わる。変わったことは、流した後に見つけて無効にする。
+ACZのシナリオを流すには、`folder` に、ACZの `acz`、`acz-server`、`git-remote-acz`、`fake-claude`、`fake-codex`、`fake-acp` を入れる。ビルドの出力先を、そのまま指さない（ほかのものまで写す）。写すときは、結べる所では結ぶ（ハードリンク）ので、場所の中のものに書くと元も変わる。変わったことは、流した後に見つけて無効にする。
 
 ## 結果
 

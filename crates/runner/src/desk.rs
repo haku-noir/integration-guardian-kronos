@@ -20,7 +20,7 @@ use crate::http::{Answer, Port, Secret};
 use crate::place::Place;
 use crate::trial::{Call, Step, Trial};
 
-const SERVER: &str = "acz-server-desk";
+const SERVER: &str = "acz-server";
 const READY: &str = "待ち受け: ";
 const PAUSE: Duration = Duration::from_millis(50);
 
