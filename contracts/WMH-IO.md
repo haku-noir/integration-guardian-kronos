@@ -85,7 +85,7 @@
 - `changes` の `position` は、返した所までの位置。`more.limited` が0になるまで、その位置を `--after` に渡して読む。例は `changes.more`。
 - `links` の `match` は、`overlap`（範囲が重なる）、`whole`（箇所を付けずに全体へ結んだ）、`object`（箇所を指定せずに引いた）、`unclear`（行と見出しのように、書き方が違って比べられない）。例は `links.range`、`links.unclear`。
 - `backup` の `by` は、作り手。自動で作ったものは `null`。各月の最初の1個は、作り手ごとに残る。
-- `backup list` の `reapplicable` は、その控えより後に厳しくした公開範囲と消した本文の記録が、途切れずにそろっているか。偽の控えから戻すと、`--accept-loss` が要ることがある。`troubles` は、控えの場所で起きて、まだ続いていること。記号は `warnings` の `backup_failed` と `backup_note_restarted` で、`at` は起きた日時。
+- `backup list` の `reapplicable` は、その控えより後に厳しくした公開範囲と消した本文の記録が、途切れずにそろっているか。`false` の控えから戻すと、`--accept-loss` が要ることがある。`troubles` は、控えの場所で起きて、まだ続いていること。記号は `warnings` の `backup_failed` と `backup_note_restarted` で、`at` は起きた日時。
 - 差し戻しと受入の取り消しの理由は、報告の `detail.returned` にある。判断、回答、差し戻しには、操作IDの `op` が付く。代理で記録した差し戻しと、代理の操作の `history` には、本人が確かめたかを示す `proxy`（`unreviewed`、`confirmed`、`rejected`）も付く。
 - `changes` の `source` は、対象の発端。`history` の `source` は、その操作の発端。
 - `next` の `goals` には、取り組み中の目標のうち、結んだTaskがすべて終わったものと、結んだTaskがまだないものが入る。どちらかは `message` で分かる。例は `next.lead`。
