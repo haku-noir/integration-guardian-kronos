@@ -55,6 +55,7 @@ pub mod search_sealed;
 pub mod search_tighten;
 pub mod sends;
 pub mod settings;
+pub mod staging;
 pub mod suite;
 pub mod told;
 pub mod trial;

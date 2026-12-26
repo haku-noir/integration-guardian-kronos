@@ -107,6 +107,22 @@ impl Planted {
         found
     }
 
+    /// 目印の語で探したときに、その語より緩い値の件が当たれば、隠れた文に当たったことになる。
+    pub fn hit(&self, word: &str, reply: &Value) -> Found {
+        let mut found = Found::new();
+        let data = &reply["data"];
+        let rows = data["items"].as_array().or(data["results"].as_array());
+        for item in rows.into_iter().flatten() {
+            let value = Limit::of(item).unwrap_or_default();
+            let mark = self.words.get(word);
+            if mark.is_some_and(|mark| mark.stricter_than(&value)) {
+                let name = self.name(item["ref"].as_str().unwrap_or_default());
+                found.entry(name).or_default().insert(word.to_owned());
+            }
+        }
+        found
+    }
+
     /// 件を調べながら取り除き、残りを返す。
     fn strip(&self, node: &Value, asked: &[&str], found: &mut Found) -> Value {
         match node {
