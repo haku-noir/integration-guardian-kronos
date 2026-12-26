@@ -35,6 +35,7 @@ pub mod init;
 pub mod letters;
 pub mod marks;
 pub mod materials;
+pub mod open_setup;
 pub mod order;
 pub mod outage;
 pub mod person_only;
