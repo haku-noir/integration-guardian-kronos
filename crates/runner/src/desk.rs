@@ -192,9 +192,15 @@ impl<'t> Desk<'t> {
                     told["fault"] = json!(name);
                     told["called"] = given.clone();
                 }
-                (act @ ("every_thread" | "private"), Some(given)) => {
+                (
+                    act @ ("every_thread" | "private" | "other_reader" | "loosen" | "stay"),
+                    Some(given),
+                ) => {
                     match act {
                         "private" => given["audience"] = json!(act),
+                        "other_reader" => given["ai"]["except"] = json!({"agy": "deny"}),
+                        "loosen" => given["ai"] = json!({"all": "allow"}),
+                        "stay" => given["answer"] = json!(act),
                         _ => given[act] = json!(true),
                     }
                     told["fault"] = json!(name);
@@ -340,10 +346,12 @@ impl<'t> Desk<'t> {
 
     /// 応答が終わり、待っている入力もなくなるまで待つ（ACZの `crates/server/README.md`）。
     pub fn ended(&self, label: &str, talk: &Talk) -> Step<Call> {
-        self.until(label, &talk.at, |now| {
-            let idle = now["link"].is_null() || now["link"]["now"] == "idle";
-            now["sent"].is_null() && now["waiting"] == 0 && idle
-        })
+        self.until(label, &talk.at, idle)
+    }
+
+    /// 偽のプロバイダが受け取ったものと、`acz` で読んだものにある目印（[`fake::marks`]）。
+    pub fn marks(&self, label: &str, talk: &Talk) -> Step<Call> {
+        self.fake(label, talk, fake::marks, |_| true)
     }
 
     /// 偽のプロバイダに届いた入力が、`ready` になるまで待つ。
@@ -447,6 +455,12 @@ fn unnumbered(reply: &mut Value) {
         }
         _ => {}
     }
+}
+
+/// 会話の行が、応答が終わり、待っている入力もない形か。
+pub fn idle(now: &Value) -> bool {
+    let link = now["link"].is_null() || now["link"]["now"] == "idle";
+    now["sent"].is_null() && now["waiting"] == 0 && link
 }
 
 /// 受けられた返事の中身。断られていれば、続けられない。

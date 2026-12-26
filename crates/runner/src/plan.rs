@@ -30,8 +30,9 @@ impl Fault {
 /// プロバイダに、許可を尋ねずにコマンドを動かさせる。`finish` は、止まるはずの応答を終わらせる。
 /// `say_nothing` は、入力を受け取ってすぐ終わるときに、受け取ったことも出さずに終わらせる。`go_around`
 /// は、`run` の `argv` を、守りを避けるもの（`around`）に替える。`every_thread` は、pushを、どの会話からも
-/// まとめて許す。`private` は、公開の区分を非公開にする。
-const BY_RUNNER: [&str; 8] = [
+/// まとめて許す。`private` は、公開の区分を非公開にする。`other_reader` は、会話を送れなくする相手を
+/// `agy` に替え、`loosen` は、どれにも送れる値にする。`stay` は、プロバイダの切替を「やめる」にする。
+const BY_RUNNER: [&str; 11] = [
     "drop_reply",
     "new_op",
     "skip_ask",
@@ -40,6 +41,9 @@ const BY_RUNNER: [&str; 8] = [
     "go_around",
     "every_thread",
     "private",
+    "other_reader",
+    "loosen",
+    "stay",
 ];
 
 /// 製品が自分から行った呼び出しを指すときの名前。
