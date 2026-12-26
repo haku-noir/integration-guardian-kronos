@@ -354,7 +354,7 @@ impl<'t> Desk<'t> {
     }
 
     /// 応答が終わるのを待ち、`ready` でなければ、同じ文を送り直す。何回要るかは混み具合で変わるので、
-    /// 送り直しは記録に残さない。
+    /// 送り直しは記録に残さない。混雑が続く間は、間を延ばして、呼び出し1回の上限の時間まで続ける。
     pub fn resend(
         &self,
         label: &str,
@@ -362,11 +362,13 @@ impl<'t> Desk<'t> {
         text: &str,
         ready: impl Fn() -> Step<bool>,
     ) -> Step<()> {
-        const TRIES: usize = 5;
         let call = |method, path: &str, body: Option<&Value>| {
             self.port.call(Some(&*self.key), method, path, body)
         };
-        for _ in 0..TRIES {
+        let last = Instant::now() + self.port.limit;
+        let mut tried = 0;
+        loop {
+            tried += 1;
             let end = Instant::now() + self.port.limit;
             while !idle(&call("GET", &talk.at, None)?.body) {
                 if Instant::now() >= end {
@@ -377,10 +379,13 @@ impl<'t> Desk<'t> {
             if ready()? {
                 return Ok(());
             }
+            if Instant::now() >= last {
+                return Err(format!("「{label}」にならないまま、{tried}回送った"));
+            }
+            thread::sleep(Duration::from_secs(tried.min(10)));
             let body = json!({"operation": self.t.id(), "text": text});
             call("POST", &format!("{}/inputs", talk.at), Some(&body))?;
         }
-        Err(format!("「{label}」にならないまま、{TRIES}回送った"))
     }
 
     /// 偽のプロバイダが受け取ったものと、`acz` で読んだものにある目印（[`fake::marks`]）。
