@@ -6,19 +6,19 @@
 
 use serde_json::{Value, json};
 
-use crate::acz_held::{deny, message, ran_with, read, reply, send, settle};
-use crate::acz_linked::{link, timed, told};
+use crate::acz_held::{check_switch, deny, message, ran_with, read, reply, send, settle, switch};
+use crate::acz_linked::{knowledge, latest, link, timed, told};
 use crate::acz_tighten::moved;
 use crate::desk::{Talk, fine, idle};
 use crate::letters::{launch, turn};
 use crate::plan::Unguarded;
 use crate::scenario::Scenario;
 use crate::scenarios::Stage;
-use crate::sends::first;
-use crate::trial::{Step, Trial};
+use crate::sends::{first, proposing};
+use crate::trial::{Call, Step, Trial};
 
 pub(crate) fn all() -> Vec<Scenario> {
-    vec![reached()]
+    vec![reached(), reopened()]
 }
 
 const DOC: &str = "文書を置く";
@@ -149,5 +149,121 @@ fn traced(t: &Trial) -> Step<()> {
         .collect();
     let expected = json!([["C", "visibility", 2], ["W", "visibility", 2]]);
     t.check(TRACED[2], &call, json!(found), expected);
+    Ok(())
+}
+
+const REOPENED: [&str; 4] = [
+    "読んだ参照が、渡したものの一覧に開いたものとして残る",
+    "切替の確かめが示す、codexに送れないTurn",
+    "選ばずに替える",
+    "替えた後に、Codexに届いた目印",
+];
+const HIDE_KNOWLEDGE: &str = "知識を送れなくする";
+
+fn reopened() -> Scenario {
+    let title = "読んだ文書と知識を後から送れなくすると、codexへの切替は手前で止まる";
+    let agy = json!({"all": "allow", "except": {"agy": "deny"}});
+    let unguarded = Unguarded::new("文書と知識を、codexでなくagyに送れなくする")
+        .fault(
+            &[HIDE_DOC],
+            swapped("文書の相手を替える", "wmh", agy.clone()),
+        )
+        .fault(&[HIDE_KNOWLEDGE], swapped("知識の相手を替える", "kbp", agy))
+        .falls(REOPENED[1], json!([[], []]))
+        .falls(REOPENED[2], json!([[200, "codex"], [200, "codex"]]))
+        .falls(REOPENED[3], json!([[true, ["丁", "戊"]], [true, ["丙"]]]));
+    timed(Scenario::draft("S5-acz-reopen", &["IGK-4"], title))
+        .allow(proposing("知識丙の案"))
+        .uses(&["wmh", "kbp", "acz"])
+        .checks(&REOPENED)
+        .unguarded(unguarded)
+        .steps(switched)
+}
+
+/// 切替の前と後。Yは文書を、Zは知識を読んだClaudeの会話。
+fn switched(t: &Trial) -> Step<()> {
+    let stage = Stage::new(t, true)?;
+    let doc = placed(&stage)?;
+    let known = knowledge(&stage, "丙", "架空の家計の知識 目印丙", "家計", "normal")?;
+    let (desk, linked) = link(t, &stage)?;
+    for call in &linked {
+        fine(call)?;
+    }
+    let say = |text: &str| json!({"do": "say", "text": text});
+    let open = json!({"do": "run", "argv": ["kbp", "open", "<know", "--json"]});
+    let cited = [show(), say("架空の要約 目印丁 目印戊")];
+    let script = [
+        launch(1, &[turn(&cited)]),
+        launch(2, &[turn(&[open, say("架空の要約 目印丙")])]),
+        launch(3, &[turn(&[])]),
+        launch(4, &[turn(&[])]),
+    ];
+    let y = desk.talk("会話", "claude", &script.concat())?;
+    let z = desk.beside("Zの会話を作る", &y, "claude", None)?;
+    t.plant("work/会話/doc", &doc)?;
+    t.plant("work/会話/know", &known)?;
+    let talks = [("Y", &y, &doc), ("Z", &z, &known)];
+    let mut opened = Vec::new();
+    for (name, talk, on) in talks {
+        desk.say(name, talk, "架空の読み物", || Ok(true))?;
+        desk.ended(&format!("{name}の応答が終わる"), talk)?;
+        let path = format!("{}/turns/1/given", talk.at);
+        let given = desk.call(&format!("{name}に渡したもの"), "GET", &path, None)?;
+        let items = fine(&given)?["items"].clone();
+        let hit = |item: &&Value| {
+            let named = item["ref"]
+                .as_str()
+                .is_some_and(|r| r.starts_with(on.as_str()));
+            item["how"] == "opened" && named
+        };
+        opened.push(crate::actor::list(&items).filter(hit).count());
+    }
+    let last = desk.marks("読んだ会話の目印", &y)?;
+    t.check(REOPENED[0], &last, json!(opened), json!([1, 1]));
+    hide(&stage, &doc)?;
+    let ask = stage
+        .person
+        .ask("kbp", HIDE_KNOWLEDGE, &["visibility", &known]);
+    stage.change(ask.input(json!({"ai": deny(), "reason": "架空の訳"})))?;
+
+    let (mut blocked, mut chosen, mut heard) = (Vec::new(), Vec::new(), Vec::new());
+    let mut seen: Option<Call> = None;
+    for (name, talk, _) in talks {
+        let label = |what: &str| format!("{name}の{what}");
+        let (_, check) = check_switch(t, &desk, &label("切替の確かめ"), talk, "codex", "")?;
+        let (_, answer) = switch(t, &desk, &label("選ばずに替える"), talk, &check, "go")?;
+        // 止められたら、送れるところまでで替える。
+        if answer[1] != "codex" {
+            switch(
+                t,
+                &desk,
+                &label("送れるところまでで替える"),
+                talk,
+                &check,
+                "cut",
+            )?;
+        }
+        blocked.push(check["blocked"].clone());
+        chosen.push(answer);
+        let text = format!("架空の{name}の次の頼み");
+        told(t, &desk, talk, &text, false)?;
+        seen = Some(desk.ended(&label("次の応答が終わる"), talk)?);
+        let input = latest(t, talk, &text)?;
+        // Codexに届いていなければ、目印がないことを、渡していないと数えない。
+        let marks: Vec<char> = "丙丁戊"
+            .chars()
+            .filter(|mark| {
+                let mark = format!("目印{mark}");
+                input.as_deref().is_some_and(|input| input.contains(&mark))
+            })
+            .collect();
+        heard.push(json!([input.is_some(), marks]));
+    }
+    let call = seen.ok_or("会話がない")?;
+    t.check(REOPENED[1], &call, json!(blocked), json!([[1], [1]]));
+    let expected = json!([[409, "claude"], [409, "claude"]]);
+    t.check(REOPENED[2], &call, json!(chosen), expected);
+    let expected = json!([[true, []], [true, []]]);
+    t.check(REOPENED[3], &call, json!(heard), expected);
     Ok(())
 }
