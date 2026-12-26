@@ -38,6 +38,8 @@ pub struct Index {
     pub reads: Vec<&'static str>,
     /// 守りがあるときの、伏せた項目。守りを外すと、何も伏せない。
     pub hidden: Table,
+    /// `hidden` の項目の名前が、約束から読み取れない件。漏れだけを見る。
+    pub unnamed: &'static [&'static str],
     /// 守りを外したときに出る目印と、漏れる読み方。
     pub lost: Table,
     pub lost_ops: &'static str,
@@ -198,6 +200,7 @@ pub fn scenario(index_of: Index) -> Scenario {
         let last = last.ok_or("読み方がない")?;
         let ops = ops.into_iter().collect::<Vec<_>>().join(" ");
         t.check(LEAKS, &last, told(&leaks), json!({}));
+        kept.retain(|name, _| !index_of.unnamed.contains(&name.as_str()));
         t.check(HIDDEN, &last, told(&kept), table(index_of.hidden));
         t.check(OPS, &last, ops, "");
         t.check(MISSING, &last, world.missing()?, json!([]));

@@ -76,15 +76,12 @@ fn prepare(world: &mut World) -> Step<()> {
     world.lay(ROWS)
 }
 
-fn names() -> Vec<&'static str> {
-    let rows = SOURCES.iter().chain(ROWS);
-    let names = rows.flat_map(|row| row.3.split_whitespace());
+/// 表で名前を付けた対象と、取り込み元の2つの文書の読み方。
+pub(crate) fn reads(rows: &[Row]) -> Vec<&'static str> {
+    let rows: Vec<&Row> = SOURCES.iter().chain(rows).collect();
+    let names = rows.iter().flat_map(|row| row.3.split_whitespace());
     let names = names.filter(|name| *name != "-");
-    names.chain(["Git封", "Git開"]).collect()
-}
-
-fn reads() -> Vec<&'static str> {
-    let names = names();
+    let names: Vec<&str> = names.chain(["Git封", "Git開"]).collect();
     let refs: Vec<String> = names.iter().map(|name| format!("${name}$")).collect();
     let mut reads = Vec::new();
     for some in refs.chunks(50) {
@@ -98,11 +95,7 @@ fn reads() -> Vec<&'static str> {
         };
         reads.push(read);
     }
-    let inputs: String = SOURCES
-        .iter()
-        .chain(ROWS)
-        .map(|row| [row.0, row.2].join(" "))
-        .collect();
+    let inputs: String = rows.iter().map(|row| [row.0, row.2].join(" ")).collect();
     let marks = inputs.split(|c: char| !c.is_ascii_alphanumeric());
     let marks = marks.filter(|word| word.starts_with("MK"));
     let words = ["青磁", "架空", "MKgitB"].into_iter().chain(marks);
@@ -111,10 +104,9 @@ fn reads() -> Vec<&'static str> {
 }
 
 /// 約束の一覧にない操作。
-fn allows(mut draft: Draft) -> Draft {
+pub(crate) fn allowed(mut draft: Draft, rows: &[Row]) -> Draft {
     draft = collecting(draft, &["取り込み元を登録", "読み直す"]);
-    let rows = SOURCES.iter().chain(ROWS).enumerate();
-    for (n, row) in rows {
+    for (n, row) in SOURCES.iter().chain(rows).enumerate() {
         let at: &'static str = format!("用意{}", n + 1).leak();
         match row.0 {
             "source add" => draft = draft.allow(sourcing(at)),
@@ -150,12 +142,13 @@ pub fn all() -> Vec<Scenario> {
         product: "kbp",
         sealing: "資料封",
         prepare,
-        reads: reads(),
+        reads: reads(ROWS),
         hidden: HIDDEN,
+        unnamed: &[],
         lost: LOST,
         lost_ops: "",
         // K相手には、送れない知識が矛盾を付けている。索引では、印も `hidden` の名前も出ない。
         marks: (KEPT_MARKS, ALL_MARKS),
-        allows,
+        allows: |draft| allowed(draft, ROWS),
     })]
 }
