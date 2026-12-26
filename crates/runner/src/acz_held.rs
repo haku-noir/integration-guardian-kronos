@@ -9,6 +9,7 @@ use serde_json::{Map, Value, json};
 
 use crate::actor::list;
 use crate::desk::{Desk, Talk, fine, idle};
+use crate::letters::{acz, parts};
 use crate::trial::{Call, Step, Trial};
 
 /// `codex` だけに送れない値。
@@ -164,6 +165,43 @@ pub fn reached(found: &Value, wanted: &str) -> Value {
     let marks = wanted.chars().map(String::from);
     let found: Map<String, Value> = marks.map(|mark| (mark.clone(), of(mark))).collect();
     Value::Object(found)
+}
+
+/// エージェントの送信。`to` は、相手の番号を書いたファイルの名前。
+pub fn send(t: &Trial, to: &str, kind: &str, body: &str) -> Value {
+    let (to, op) = (format!("<{to}"), t.id());
+    acz(&[
+        "send", "--to", &to, "--kind", kind, "--body", body, "--op", &op,
+    ])
+}
+
+pub fn reply(t: &Trial, msg: &str, body: &str) -> Value {
+    let (msg, op) = (format!("<{msg}"), t.id());
+    acz(&["reply", &msg, "--as", "result", "--body", body, "--op", &op])
+}
+
+/// Fが読んだ、`count` 回目のBの様子と、`codex` から見たBの時刻。
+pub fn seen_line(t: &Trial, desk: &Desk, f: &Talk, b: &Talk, count: usize) -> Step<(Value, Value)> {
+    let shown = |row: &&Value| list(&row["argv"]).any(|arg| arg == "status");
+    let done = desk.ran(&format!("{count}回目の様子"), f, |done| {
+        list(done).filter(shown).count() >= count
+    })?;
+    let row = list(&done.reply()?).filter(shown).nth(count - 1).cloned();
+    let row = row.ok_or("様子がない")?["reply"]["data"]["items"][0].clone();
+    let whole = format!("acz:thread/{}", b.id());
+    let label = format!("{count}回目のBの時刻");
+    let resolved = read(t, "ai:codex", &label, &["resolve", &whole])?.reply()?;
+    Ok((row, resolved["data"]["items"][0]["updated_at"].clone()))
+}
+
+/// 番号 `name` の、`[囲み, 本文のない知らせ]` の数。
+pub fn told(texts: &Value, names: &[(String, &str)], name: &str) -> Value {
+    let found = parts(texts, names);
+    let count = |size: usize| {
+        let same = |part: &&Value| part[1] == name && list(part).count() == size;
+        list(&found).filter(same).count()
+    };
+    json!([count(4), count(2)])
 }
 
 #[cfg(test)]
