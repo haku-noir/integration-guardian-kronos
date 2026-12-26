@@ -5,6 +5,7 @@ pub mod acz;
 pub mod acz_crowd;
 pub mod acz_exit;
 pub mod acz_freeze;
+pub mod acz_letters;
 pub mod acz_products;
 pub mod acz_push;
 pub mod acz_push_found;
