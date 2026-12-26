@@ -1129,6 +1129,10 @@
       "actors": {
        "type": "integer",
        "minimum": 0
+      },
+      "rewound": {
+       "type": "integer",
+       "minimum": 0
       }
      },
      "required": [
@@ -1137,6 +1141,7 @@
       "frozen",
       "push_denied",
       "redacted",
+      "rewound",
       "settings",
       "visibility"
      ],

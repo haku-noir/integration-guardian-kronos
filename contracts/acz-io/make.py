@@ -66,7 +66,7 @@ DEFS = {
                          "unusable": {"type": "array", "items": obj({"id": R("ulid"), "place": S, "problem": S})}}),
     "data_verify": obj({"backup": {"anyOf": [R("backup"), R("backup_unread")]}, "good": B, "problems": {"type": "array", "items": S}}),
     "data_restore": obj({"backup": R("backup"), "position": MAYBE(S), "numbers": {"enum": ["carried", "skipped"]},
-                         "reapplied": obj({k: I for k in ("visibility", "redacted", "frozen", "push_denied", "browsers", "settings", "actors")}),
+                         "reapplied": obj({k: I for k in ("visibility", "redacted", "frozen", "push_denied", "browsers", "settings", "actors", "rewound")}),
                          "previous_place": MAYBE(S), "complete": B, "lost_threads": {"type": "array", "items": R("thread_ref")},
                          "lost_turns": {"type": "array", "items": obj({"thread": R("thread_ref"), "first": I, "last": I})}, "lost_results": I,
                          "changed": {"type": "array", "items": S}, "repositories": {"type": "array", "items": S}, "unsure": MAYBE(S)},
@@ -229,7 +229,7 @@ def backup(key, h, m, position, by=None, reason="daily", objects=412, threads=6,
             "objects": objects, "reason": reason, "threads": threads, "turns": turns}
 B1, B2, B3 = "01QAP30VM0V7Q2T9X4C8M1K6ND", "01QAP8R1C0B5W8Y3H6N2F9J4SA", "01QAP8R1C0P7D1Z4R6T3V9G2XK"
 DAILY, ASKED = backup(B1, 9, 0, 3, objects=60, threads=1, turns=0), backup(B2, 10, 45, 58, USER, "asked")
-AGAIN = {"visibility": 1, "redacted": 1, "frozen": 0, "push_denied": 1, "browsers": 0, "settings": 0, "actors": 0}
+AGAIN = {"visibility": 1, "redacted": 1, "frozen": 0, "push_denied": 1, "browsers": 0, "settings": 0, "actors": 0, "rewound": 0}
 BACK = {"backup": ASKED, "position": "01QAP8V5T0X2K7M4C9R1H6W3ZE:62", "numbers": "carried", "reapplied": AGAIN, "previous_place": "backup/%s.sqlite3.gz" % B3,
         "complete": True, "lost_threads": [th(PLAIN)], "lost_turns": [{"thread": th(LEAD), "first": 19, "last": 21}], "lost_results": 0,
         "changed": ["path_rules"], "repositories": [], "unsure": None}
@@ -245,8 +245,8 @@ ex("backup-verify.broken", "backup verify", "控えの記録か本体が読め�
    {"backup": {"id": B3, "place": "backup/%s.sqlite3.gz" % B3}, "good": False, "problems": ["控えの本体が、作った時と違う"]}, env="human")
 ex("backup-restore.ok", "backup restore", "サーバーを止めてから戻す。控えの後の会話と応答は失われる。控えの後に厳しくしたものと消したものは、当て直した", [B2] + ME("01QAP8V5T0N3P6R9W2X5A8D1GH"),
    dict(BACK, processes_left=[]), env="human", opid="01QAP8V5T0N3P6R9W2X5A8D1GH")
-ex("backup-restore.tried", "backup restore", "戻す前に試す。何も変えない。戻すまで決まらない position と previous_place は null", [B2, "--dry-run", "--as", USER],
-   dict(BACK, position=None, previous_place=None, database="readable", resync=True), env="human")
+ex("backup-restore.tried", "backup restore", "戻す前に試す。何も変えない。戻すまで決まらない position と previous_place は null", [B2, "--dry-run"] + ME("01QAP8V5T0B7D9G2J4M6Q8S1VX"),
+   dict(BACK, position=None, previous_place=None, database="readable", resync=True), env="human", opid="01QAP8V5T0B7D9G2J4M6Q8S1VX")
 ex("backup-restore.cannot-reapply", "backup restore", "控えの後に消したものと、送れなくしたものの記録が、すべては分からない", [B1] + ME("01QAP8V5T0K8M1Q4S7V0Y3B6EF"),
    error=("blocked", "控えの後に消したものと、送れなくしたものを、すべては確かめられない（控えの後の記録が途切れている）。承知の上なら続けられる", ["backup restore --accept-loss"]), env="human", opid="01QAP8V5T0K8M1Q4S7V0Y3B6EF")
 ex("export.ok", "export", "すべての会話と設定を、新しいフォルダに書き出す。bytes と sha256 は、その中の acz.jsonl のもの", ["--to", "外付けの保存場所/acz-20300401"] + ME("01QAP8W2J0C4F7H0K3N6R9T2WZ"),

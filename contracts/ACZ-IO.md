@@ -53,7 +53,7 @@
 
 項目の意味は、WMHの `backup`・`export` と同じ。違うのは次の所。
 
-- **WMHにつないでいなければ、`--as` を省ける。** 利用者の担当（`user_actor`）がまだ決まっていないACZに限り、`backup create`、`backup restore`、`export`、`redact` で省ける。書ける担当がないため。省くと、控えの `by` は `null` になる。担当が決まっていれば、必ず要る。どちらでも、利用者の端末からだけ行える。例は `backup-create.without-wmh`。
+- **WMHにつないでいなければ、`--as` を省ける。** 利用者の担当（`user_actor`）がまだ決まっていないACZに限り、`backup create`、`backup restore`、`export`、`redact` で省ける。書ける担当がないため。省くと、控えの `by` は `null` になる。担当が決まっていれば、必ず要り、省くと `invalid_input` で断る。つなぎを解いた後も、担当が決まったままなら同じ。どちらでも、利用者の端末からだけ行える。例は `backup-create.without-wmh`。
 - **どの操作も、利用者だけが行える。** `list` と `verify` も、エージェントには `needs_person` で断る。会話の数と、使っていた時期が分かるため。例は `backup-list.by-agent`。
 - `backup` の1件には、作った訳（`reason`）、会話の数（`threads`）、応答の数（`turns`）を足す。
 - **使えない控えは、`backups` に混ぜず `unusable` に分ける。** 必ず返す項目の多くが読めないため。`verify` では、その控えの `backup` は `id` と `place` だけになる。例は `backup-list.ok`、`backup-verify.broken`。
@@ -63,7 +63,7 @@
   - `lost_threads`：控えの後に作った会話。なくなる。
   - `lost_turns`：なくなる応答の番号の範囲（`thread`、`first`、`last`）。`lost_results` は、全文が欠けているツールの結果の数。
   - `changed`：控えの後に変わっていた、設定の表の名前。控えの時点に戻るので、利用者が見直す。`repositories` は、公開の区分とpushの方針を選び直すリポジトリ。
-  - `reapplied`：当て直した数。`visibility` と `redacted` のほかに、`frozen`、`push_denied`、`browsers`、`settings`、`actors`。
+  - `reapplied`：当て直した数。`visibility` と `redacted` のほかに、`frozen`、`push_denied`、`browsers`、`settings`、`actors`、`rewound`（取り消したTurn）。
   - `processes_left`：止めきれずに残ったプロセスの番号。試したときは付かない。
 - **`export` は、フォルダに書く。** `bytes` と `sha256` は、その中の `acz.jsonl` のもの。種類ごとの件数を `counts` に、横に写した結果と添付の数を `results` と `attachments` に、失われていて写せなかったものを `lost` に示す。`notice` は、後の消去が届かないことの知らせ。
 

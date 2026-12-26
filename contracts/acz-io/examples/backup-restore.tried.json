@@ -13,6 +13,8 @@
   "--dry-run",
   "--as",
   "wmh:actor/01QAP30VM0M9AH7HZ0YVNAG2HK",
+  "--op",
+  "01QAP8V5T0B7D9G2J4M6Q8S1VX",
   "--space",
   "main",
   "--json"
@@ -23,7 +25,7 @@
   "contract": "0.9",
   "ok": true,
   "space": "main",
-  "op": null,
+  "op": "01QAP8V5T0B7D9G2J4M6Q8S1VX",
   "data": {
    "backup": {
     "id": "01QAP8R1C0B5W8Y3H6N2F9J4SA",
@@ -46,7 +48,8 @@
     "push_denied": 1,
     "browsers": 0,
     "settings": 0,
-    "actors": 0
+    "actors": 0,
+    "rewound": 0
    },
    "previous_place": null,
    "complete": true,

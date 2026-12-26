@@ -47,7 +47,8 @@
     "push_denied": 1,
     "browsers": 0,
     "settings": 0,
-    "actors": 0
+    "actors": 0,
+    "rewound": 0
    },
    "previous_place": "backup/01QAP8R1C0P7D1Z4R6T3V9G2XK.sqlite3.gz",
    "complete": true,
