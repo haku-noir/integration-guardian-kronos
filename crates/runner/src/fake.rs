@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 
 use crate::actor::list;
 use crate::place::Place;
+use crate::same::decoded;
 use crate::settings::files;
 use crate::trial::Step;
 
@@ -152,6 +153,39 @@ pub fn inputs(place: &Place, folder: &str) -> Step<Value> {
     Ok(launches.iter().map(texts).collect())
 }
 
+/// 届いた入力の文を、プロバイダごとに、届いた順で並べる。
+pub fn by_provider(place: &Place, folder: &str) -> Step<Value> {
+    let mut found: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+    for rows in launches(place, folder)? {
+        let provider = rows.iter().find(|row| row["kind"] == "start");
+        if let Some(provider) = provider.and_then(|row| row["provider"].as_str()) {
+            let texts = rows.iter().filter_map(input);
+            found.entry(provider.to_owned()).or_default().extend(texts);
+        }
+    }
+    Ok(json!(found))
+}
+
+/// 動かしたコマンドの、引数、終了コード、JSONの答え。起動の順で、動かした順。
+pub fn commands(place: &Place, folder: &str) -> Step<Value> {
+    let launches = launches(place, folder)?;
+    let rows = launches.iter().flatten();
+    let commands = rows.filter(|row| row["kind"] == "command");
+    let command = |row: &Value| {
+        let reply = decoded(&row["stdout"]);
+        json!({"argv": row["argv"], "code": row["code"], "reply": reply})
+    };
+    Ok(commands.map(command).collect())
+}
+
+/// 依頼や返信を囲む、終わりの印の番号。書いた側が知り得ないように、毎回変わる。
+pub fn end_marks(value: &Value) -> Vec<String> {
+    let text = value.to_string();
+    let marks = text.split("本文は「").skip(1);
+    let marks = marks.filter_map(|rest| rest.split_once(" の終わり」"));
+    marks.map(|(mark, _)| mark.to_owned()).collect()
+}
+
 /// 偽のプロバイダが、実際に動かしたコマンドの数。
 pub fn ran(place: &Place, folder: &str) -> Step<usize> {
     Ok(codes(place, folder)?.len())
@@ -243,7 +277,13 @@ mod tests {
         write("session-x.json", user("起動の外"));
         let expected = json!([["一", "二"], [], ["三"], ["三"]]);
         assert_eq!(inputs(&place, "a"), Ok(expected));
+        // 始まりの行がない起動は、プロバイダが分からないので、数えない。
+        assert_eq!(by_provider(&place, "a"), Ok(json!({})));
         assert_eq!(ran(&place, "a"), Ok(1));
+        let done = commands(&place, "a").unwrap();
+        assert_eq!(done, json!([{"argv": null, "code": null, "reply": null}]));
+        let told = json!(["本文は「A1 の終わり」まで", "本文は「B2 の終わり」まで"]);
+        assert_eq!(end_marks(&told), ["A1", "B2"]);
         // 同じ番号でも、同じ会話の開き直しと、別のプロバイダは、重なりではない。
         let open = |at: &str, provider: &str| {
             write(at, json!({"kind": "start", "provider": provider}));

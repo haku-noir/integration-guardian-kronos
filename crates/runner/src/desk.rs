@@ -43,6 +43,15 @@ pub struct Talk {
     pub folder: String,
     /// 会話の口（`/api/v1/threads/<ID>`）。
     pub at: String,
+    /// 作業場所の番号。
+    workspace: String,
+}
+
+impl Talk {
+    /// 会話の番号。
+    pub fn id(&self) -> &str {
+        self.at.rsplit('/').next().unwrap_or_default()
+    }
 }
 
 fn exe(place: &Place, name: &str) -> Step<PathBuf> {
@@ -236,23 +245,58 @@ impl<'t> Desk<'t> {
         }
         fake::script(self.t.place, folder, &script)?;
         self.t.tell(told)?;
-        let made = |what: &str, path: &str, body: Value| -> Step<String> {
-            let label = format!("{folder}の{what}");
-            let reply = fine(&self.change(&label, path, &self.t.id(), body)?)?;
-            let made = reply["items"][0]["ref"].as_str();
-            let id = made.and_then(|made| made.rsplit_once('/'));
-            Ok(id
-                .ok_or_else(|| format!("{label}の参照がない: {reply}"))?
-                .1
-                .to_owned())
-        };
         let path = self.t.place.work().join(folder);
         let path = json!({"path": path.to_string_lossy()});
-        let workspace = made("作業場所を登録する", "/api/v1/workspaces", path)?;
+        let what = format!("{folder}の作業場所を登録する");
+        let workspace = self.made(&what, "/api/v1/workspaces", path)?;
         let body = json!({"workspace": workspace, "provider": provider});
-        let id = made("会話を作る", "/api/v1/threads", body)?;
+        let what = format!("{folder}の会話を作る");
+        self.open_talk(&what, folder, workspace, body)
+    }
+
+    /// `talk` と同じ作業場所に、会話をもう1つ作る。台本は、作業フォルダで1つ。`profile` を書かなければ、
+    /// ACZの初めのもの。
+    pub fn beside(
+        &self,
+        what: &str,
+        talk: &Talk,
+        provider: &str,
+        profile: Option<&str>,
+    ) -> Step<Talk> {
+        let mut body = json!({"workspace": talk.workspace, "provider": provider});
+        if let Some(profile) = profile {
+            body["profile"] = json!(profile);
+        }
+        self.open_talk(what, &talk.folder, talk.workspace.clone(), body)
+    }
+
+    /// 権限だけを決めたProfileを作り、番号を返す。
+    pub fn profile(&self, name: &str, permissions: Value) -> Step<String> {
+        let body = json!({"name": name, "permissions": permissions});
+        self.made(
+            &format!("Profile「{name}」を作る"),
+            "/api/v1/profiles",
+            body,
+        )
+    }
+
+    fn open_talk(&self, what: &str, folder: &str, workspace: String, body: Value) -> Step<Talk> {
+        let id = self.made(what, "/api/v1/threads", body)?;
         let (folder, at) = (folder.to_owned(), format!("/api/v1/threads/{id}"));
-        Ok(Talk { folder, at })
+        Ok(Talk {
+            folder,
+            at,
+            workspace,
+        })
+    }
+
+    /// 作って、番号を返す。
+    fn made(&self, label: &str, path: &str, body: Value) -> Step<String> {
+        let reply = fine(&self.change(label, path, &self.t.id(), body)?)?;
+        let made = reply["items"][0]["ref"].as_str();
+        let id = made.and_then(|made| made.rsplit_once('/'));
+        let id = id.ok_or_else(|| format!("{label}の参照がない: {reply}"))?;
+        Ok(id.1.to_owned())
     }
 
     /// `ready` になるまで読む。回数は毎回変わるので、最後の1回だけを記録する。
@@ -299,12 +343,39 @@ impl<'t> Desk<'t> {
 
     /// 偽のプロバイダに届いた入力が、`ready` になるまで待つ。
     pub fn heard(&self, label: &str, talk: &Talk, ready: impl Fn(&Value) -> bool) -> Step<Call> {
+        self.fake(label, talk, fake::inputs, ready)
+    }
+
+    /// [`Desk::heard`] を、プロバイダごとに分けたもの。同じ作業場所の会話を、プロバイダで見分ける。
+    ///
+    /// 依頼や返信の囲みの終わりには、毎回変わる番号があるので、覚えておく。
+    pub fn got(&self, label: &str, talk: &Talk, ready: impl Fn(&Value) -> bool) -> Step<Call> {
+        let call = self.fake(label, talk, fake::by_provider, ready)?;
+        let got = call.reply()?;
+        fake::end_marks(&got)
+            .iter()
+            .for_each(|mark| self.t.learn(mark));
+        Ok(call)
+    }
+
+    /// 偽のプロバイダが動かしたコマンドが、`ready` になるまで待つ。
+    pub fn ran(&self, label: &str, talk: &Talk, ready: impl Fn(&Value) -> bool) -> Step<Call> {
+        self.fake(label, talk, fake::commands, ready)
+    }
+
+    fn fake(
+        &self,
+        label: &str,
+        talk: &Talk,
+        of: fn(&Place, &str) -> Step<Value>,
+        ready: impl Fn(&Value) -> bool,
+    ) -> Step<Call> {
         let read = || {
-            let inputs = fake::inputs(self.t.place, &talk.folder)?;
-            let ready = ready(&inputs);
+            let found = of(self.t.place, &talk.folder)?;
+            let ready = ready(&found);
             Ok((
                 ready,
-                json!({"label": label, "read": &talk.folder, "reply": inputs}),
+                json!({"label": label, "read": &talk.folder, "reply": found}),
             ))
         };
         self.poll(self.port.limit, label, read)
