@@ -8,7 +8,7 @@
 |---|---|
 | `acz-io/acz.schema.json` | 形の定義（JSON Schema） |
 | `acz-io/ops.json` | 操作の一覧と、断る記号と終了コードの対応 |
-| `acz-io/examples/*.json` | 例37件。一つのファイルに一回の呼び出し |
+| `acz-io/examples/*.json` | 例47件。一つのファイルに一回の呼び出し |
 | `acz-io/check.py` | 例が形と約束に合うかを確かめる。標準のPythonだけで動く |
 | `acz-io/make.py` | 上の3つを作る |
 
@@ -16,13 +16,17 @@
 
 ## 2　操作
 
-`redact` のほかは読むだけで、サーバーが止まっていても答える。読む相手は `--for` か `ACZ_FOR` で示す。省くと `ai`（すべてのプロバイダに送れるものだけ）になる。`ACZ_FOR` で渡された相手を、`--for` で別の相手に替える呼び出しは断る（例 `thread-read.reader-changed`）。`ai` に狭めることはできる。
+読むだけの操作は、サーバーが止まっていても答える。変えるのは `redact`、`backup create`、`backup restore`、`export`。読む相手は `--for` か `ACZ_FOR` で示す。省くと `ai`（すべてのプロバイダに送れるものだけ）になる。`ACZ_FOR` で渡された相手を、`--for` で別の相手に替える呼び出しは断る（例 `thread-read.reader-changed`）。`ai` に狭めることはできる。
 
 | 操作 | 引数と主な指定 | `data` |
 |---|---|---|
 | `resolve` | 参照を50件まで | `items` |
 | `thread read <参照>` | `#turn=12`、`#turn=12-15`、箇所なし。`--limit`（Turnの数）、`--after` | `ref`、`status`、`title`、`turns` |
 | `changes` | `--after`、`--type`、`--wait`、`--limit`（初めは200件）。`--after` を省くと、今の位置だけを返す | `position`、`items` |
+| `backup list`、`backup verify <控え>` | — | `backups`・`unusable`、`backup`・`good`・`problems` |
+| `backup create` | `--as` | `backup` |
+| `backup restore <控え>` | `--place`（ほかの場所へ写した控え）、`--dry-run`、`--accept-loss`、`--only acz`、`--as` | `backup`、`position`、`numbers`、`reapplied`、`previous_place`、`complete` と、下の項目 |
+| `export` | `--to`（まだないフォルダ）、`--as` | `place`、`at`、`schema`、`objects`、`bytes`、`sha256` と、下の項目 |
 | `redact` | `--match -`（文字列は標準入力から）、`--dry-run`、`--count`、`--reason`、`--as`、`--accept-unreachable`、`--continues` | `found`、`erased`、`pending`、`backups_erased`、`outside` |
 
 ### 決め足したこと
@@ -44,6 +48,23 @@
 - `thread read` に箇所を渡さないときは、失われた番号を並べない。戻すと番号が大きく飛ぶことがあり、並びが終わらないため。
 - Turnの参照の `rev` は、いつも1。Turnには更新番号がない。
 - 続きを読むときは、`next` の値を、中を読まずに `--after` へ渡す。形と意味は操作ごとに違う。
+
+### 控え、復元、書き出し
+
+項目の意味は、WMHの `backup`・`export` と同じ。違うのは次の所。
+
+- **どの操作も、利用者だけが行える。** `list` と `verify` も、エージェントには `needs_person` で断る。会話の数と、使っていた時期が分かるため。例は `backup-list.by-agent`。
+- `backup` の1件には、作った訳（`reason`）、会話の数（`threads`）、応答の数（`turns`）を足す。
+- **使えない控えは、`backups` に混ぜず `unusable` に分ける。** 必ず返す項目の多くが読めないため。`verify` では、その控えの `backup` は `id` と `place` だけになる。例は `backup-list.ok`、`backup-verify.broken`。
+- `reapplicable` と `troubles` は返さない。当て直せるかは、`backup restore --dry-run` の `complete` と `unsure`（分からない訳。なければ `null`）で分かる。
+- **戻すのは、サーバーを止めてから行う。** 動いていれば `busy` で断る。3製品の組はまだないので、`--only` に書けるのは `acz` だけ。
+- `backup restore` には、次も付く。
+  - `lost_threads`：控えの後に作った会話。なくなる。
+  - `lost_turns`：なくなる応答の番号の範囲（`thread`、`first`、`last`）。`lost_results` は、全文が欠けているツールの結果の数。
+  - `changed`：控えの後に変わっていた、設定の表の名前。控えの時点に戻るので、利用者が見直す。`repositories` は、公開の区分とpushの方針を選び直すリポジトリ。
+  - `reapplied`：当て直した数。`visibility` と `redacted` のほかに、`frozen`、`push_denied`、`browsers`、`settings`、`actors`。
+  - `processes_left`：止めきれずに残ったプロセスの番号。試したときは付かない。
+- **`export` は、フォルダに書く。** `bytes` と `sha256` は、その中の `acz.jsonl` のもの。種類ごとの件数を `counts` に、横に写した結果と添付の数を `results` と `attachments` に、失われていて写せなかったものを `lost` に示す。`notice` は、後の消去が届かないことの知らせ。
 
 ### `state` の値
 
