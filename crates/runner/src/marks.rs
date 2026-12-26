@@ -23,6 +23,7 @@ pub struct Marked {
 fn marks(row: &Value) -> BTreeSet<&str> {
     match row {
         Value::String(text) if text.starts_with('<') && text.ends_with('>') => [&**text].into(),
+        Value::Array(items) => items.iter().flat_map(marks).collect(),
         Value::Object(map) => map.values().flat_map(marks).collect(),
         _ => BTreeSet::new(),
     }

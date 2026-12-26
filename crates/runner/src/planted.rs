@@ -42,6 +42,14 @@ impl Limit {
         Some(Limit::new(&deny, external))
     }
 
+    /// 2つを合わせた、厳しい方。
+    pub(crate) fn strictest(&self, other: &Limit) -> Limit {
+        Limit {
+            deny: self.deny.union(&other.deny).cloned().collect(),
+            external: self.external.min(other.external),
+        }
+    }
+
     /// この値のものが、`item` の値の件に入っていてはいけないか。
     fn stricter_than(&self, item: &Limit) -> bool {
         !self.deny.is_subset(&item.deny) || self.external < item.external
