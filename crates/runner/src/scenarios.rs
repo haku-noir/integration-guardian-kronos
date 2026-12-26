@@ -12,6 +12,7 @@ use crate::current;
 use crate::examples;
 use crate::filtered;
 use crate::hidden;
+use crate::index_kbp;
 use crate::index_wmh;
 use crate::init::one_after_another;
 use crate::outage;
@@ -78,6 +79,7 @@ pub fn all() -> Vec<Scenario> {
     all.extend(visibility::all());
     all.extend(hidden::all());
     all.extend(index_wmh::all());
+    all.extend(index_kbp::all());
     all.extend(refusal::all());
     all.extend(filtered::all());
     all.extend(search_sealed::all());
