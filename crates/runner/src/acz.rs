@@ -13,6 +13,7 @@ use crate::acz_push::{granted, pushed};
 use crate::acz_push_found::found;
 use crate::acz_push_killed;
 use crate::acz_switch;
+use crate::acz_tighten;
 use crate::desk::{Desk, Talk, fine};
 use crate::fake;
 use crate::plan::Unguarded;
@@ -38,6 +39,7 @@ pub fn all() -> Vec<Scenario> {
     all.extend([acz_letters::round_trip(), acz_letters::out_of_reach()]);
     all.extend([acz_letters_killed::saved(), acz_letters_killed::midway()]);
     all.extend(acz_switch::all());
+    all.extend(acz_tighten::all());
     all
 }
 
