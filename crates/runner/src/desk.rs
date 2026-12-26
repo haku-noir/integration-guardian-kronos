@@ -124,6 +124,11 @@ impl<'t> Desk<'t> {
         })
     }
 
+    /// 会話どうしが重なって進むとき。記録の番号（`seq`）が毎回変わるので、この後の返事では残さない。
+    pub fn overlapping(&self) {
+        self.crowded.set(true);
+    }
+
     /// 口を1回呼ぶ。断られても、返事として返す。
     pub fn call(&self, label: &str, method: &str, path: &str, body: Option<Value>) -> Step<Call> {
         let (told, given) = self.ask(label, method, path, body);

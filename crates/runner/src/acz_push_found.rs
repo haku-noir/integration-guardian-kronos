@@ -58,6 +58,7 @@ pub(crate) fn found() -> Scenario {
             open.commit_file("記録", "記録.sqlite3", &database)?;
             closed.commit_file("鍵", "鍵.md", &format!("token = {}\n", key("1")))?;
             let desk = Desk::open(t)?;
+            desk.overlapping();
             let push = [run(&["push", "origin", "main"])];
             let script = rounds(&[&push, &[], &push]);
             let talk = desk.talk("公開", "claude", &script)?;
