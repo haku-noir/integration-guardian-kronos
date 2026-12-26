@@ -187,8 +187,12 @@ fn later(t: &Trial, desk: &Desk, stage: &Stage, b: &Talk, task: &str) -> Step<()
     // いつ確かめた値かは、渡す文と、利用者への知らせに書く（ACZの `docs/DETAIL.md` の8章）。
     let notices = desk.call("読めない間の知らせ", "GET", "/api/v1/notices", None)?;
     let shown = fine(&notices)?;
-    let told_user =
-        crate::actor::list(&shown["notices"]).any(|one| one["kind"] == "task_unchecked");
+    // 混んで打ち切られただけの知らせは、数えない。
+    let told_user = crate::actor::list(&shown["notices"]).any(|one| {
+        let (why, at) = (&one["body"]["why"], &one["body"]["checked_at"]);
+        let refused = why.as_str().is_some_and(|why| UNSURE.ends_with(why));
+        one["kind"] == "task_unchecked" && refused && at.as_str().is_some_and(has_time)
+    });
     let time = input.as_deref().is_some_and(dated);
     let found = json!([reason, last, has(&input, UNREAD), time, told_user]);
     t.check(

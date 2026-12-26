@@ -1,7 +1,7 @@
 //! 索引のために読む `links` の、行ごとの値（S4、IGK-4、約束の4章）。
 //!
 //! 索引のために読む `links` は、行ごとに使っている対象の値を付ける。値は、本人が `resolve` で読む
-//! その対象の値と同じ。KBPの根拠の行は、指す先の参照も載るので、指す先の値と合わせた、厳しい方になる
+//! その対象の値と同じ。KBPの行には、指す先の参照も載るので、指す先の値と合わせた、厳しい方になる
 //! （`KBP-IO.md` の「`links` の項目」）。
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -185,11 +185,9 @@ fn scenario(links: Links) -> Scenario {
                         own[key] = of[key].clone();
                     }
                 }
-                let evidence = product == "kbp" && row["role"] == "support";
-                let expected = if evidence {
-                    value.strictest(&pointed)
-                } else {
-                    value
+                let expected = match product {
+                    "kbp" => value.strictest(&pointed),
+                    _ => value,
                 };
                 if Limit::of(&own) != Some(expected) {
                     differs.insert(at);
