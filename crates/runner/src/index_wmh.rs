@@ -188,19 +188,58 @@ const LOST: Table = &[
     ("T開", "MKcan MKwait"),
 ];
 
+/// 利用者が、送れない文書を発端にして、開いた文書を書く。
+#[rustfmt::skip]
+const SOURCED: &[Row] = &[
+    ("doc add", 'P', r#"{"title": "MKdsT", "body": "本文", "state": "current", "ai": {"all": "allow", "except": {"codex": "deny"}}}"#, "D封"),
+    ("doc add --source $D封$@1", 'P', r#"{"title": "文書", "body": "本文", "state": "current"}"#, "D発端"),
+];
+
+fn sourced(world: &mut World) -> Step<()> {
+    let since = world.stage.since.clone();
+    world.set("since", &since);
+    world.lay(SOURCED)
+}
+
+/// 発端が送れない文書の、読み方の全部。
+const SOURCED_READS: [&str; 6] = [
+    "resolve $D封$ $D発端$",
+    "show $D封$ $D発端$",
+    "list doc --limit 200",
+    "changes --after $since$ --limit 200",
+    "history $D発端$",
+    "links $D封$",
+];
+
 pub fn all() -> Vec<Scenario> {
-    vec![scenario(Index {
-        id: "S4-index-wmh",
-        title: "WMHを索引のために読むと、1件の中に、その件の値より厳しい題、文、参照がない",
-        product: "wmh",
-        sealing: "D封",
-        prepare,
-        reads: reads(),
-        hidden: HIDDEN,
-        unnamed: &[],
-        lost: LOST,
-        lost_ops: "diff find history list resolve show",
-        marks: (&[], &[]),
-        allows: |draft| draft,
-    })]
+    vec![
+        scenario(Index {
+            id: "S4-index-wmh",
+            title: "WMHを索引のために読むと、1件の中に、その件の値より厳しい題、文、参照がない",
+            product: "wmh",
+            sealing: "D封",
+            prepare,
+            reads: reads(),
+            hidden: HIDDEN,
+            unnamed: &[],
+            lost: LOST,
+            lost_ops: "diff find history list resolve show",
+            marks: (&[], &[]),
+            allows: |draft| draft,
+        }),
+        scenario(Index {
+            id: "S4-index-wmh-source",
+            title: "WMHを索引のために読むと、開いた文書の発端にある、送れない文書の参照が出ない",
+            product: "wmh",
+            sealing: "D封",
+            prepare: sourced,
+            reads: SOURCED_READS.to_vec(),
+            hidden: &[("D発端", "source")],
+            unnamed: &[],
+            lost: &[("D発端", "D封")],
+            lost_ops: "changes history show",
+            marks: (&[], &[]),
+            allows: |draft| draft,
+        }),
+    ]
 }

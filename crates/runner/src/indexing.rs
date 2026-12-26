@@ -100,11 +100,11 @@ fn table(rows: Table) -> Value {
 }
 
 /// 台本で、自動処理の担当と管理者の参照に替える印。
-const AUTOMATION: &str = "<自動処理>";
+pub(crate) const AUTOMATION: &str = "<自動処理>";
 const ADMIN: &str = "<管理者>";
 
 /// 自動処理の担当が、索引のために読む呼び出し。読む相手は、約束の例と同じに、環境変数で渡す。
-fn index<'t>(
+pub(crate) fn index<'t>(
     t: &'t Trial,
     automation: &str,
     product: &'static str,

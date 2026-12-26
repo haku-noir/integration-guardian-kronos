@@ -323,7 +323,8 @@ fn links(asked: &str, mode: &Value) -> Value {
         .map(|entry| {
             json!({"ref": entry["ref"], "role": "source", "title": title, "state": "unhandled",
                    "to": asked, "match": "overlap", "other_version": false, "impact": null,
-                   "excerpt_bytes": 0, "ai": {"all": "allow", "except": {}}})
+                   "excerpt_bytes": 0, "ai": {"all": "allow", "except": {}},
+                   "external": "none"})
         })
         .collect();
     json!({"results": [{"ref": asked, "items": items, "restricted": []}]})

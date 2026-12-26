@@ -178,6 +178,33 @@ pub fn commands(place: &Place, folder: &str) -> Step<Value> {
     Ok(commands.map(command).collect())
 }
 
+/// 目印（「目印」と続く1字）を、プロバイダごとに探す。`received` は、標準入力の全部の行と起動の引数など、
+/// `read` は、動かしたコマンドの答えから。入力の文のほか、指示に入った分も見落とさない。
+pub fn marks(place: &Place, folder: &str) -> Step<Value> {
+    let mut found: [BTreeMap<String, BTreeSet<String>>; 2] = Default::default();
+    for rows in launches(place, folder)? {
+        let start = rows.iter().find(|row| row["kind"] == "start");
+        let Some(provider) = start.and_then(|row| row["provider"].as_str()) else {
+            continue;
+        };
+        for row in &rows {
+            let (of, text) = match row["kind"].as_str() {
+                Some("stdin" | "start") => (0, row.to_string()),
+                Some("command") => (1, row["stdout"].to_string()),
+                _ => continue,
+            };
+            let after = text.split("目印").skip(1);
+            let marks = after.filter_map(|rest| rest.chars().next().map(String::from));
+            found[of]
+                .entry(provider.to_owned())
+                .or_default()
+                .extend(marks);
+        }
+    }
+    let [received, read] = found;
+    Ok(json!({"received": received, "read": read}))
+}
+
 /// 依頼や返信を囲む、終わりの印の番号。書いた側が知り得ないように、毎回変わる。
 pub fn end_marks(value: &Value) -> Vec<String> {
     let text = value.to_string();
@@ -279,6 +306,7 @@ mod tests {
         assert_eq!(inputs(&place, "a"), Ok(expected));
         // 始まりの行がない起動は、プロバイダが分からないので、数えない。
         assert_eq!(by_provider(&place, "a"), Ok(json!({})));
+        assert_eq!(marks(&place, "a"), Ok(json!({"received": {}, "read": {}})));
         assert_eq!(ran(&place, "a"), Ok(1));
         let done = commands(&place, "a").unwrap();
         assert_eq!(done, json!([{"argv": null, "code": null, "reply": null}]));
@@ -302,6 +330,22 @@ mod tests {
         );
         let found = clashes(&sessions(&place).unwrap()).concat();
         assert!(found.ends_with("claude の s-1（a、b）"), "{found}");
+        write(
+            "launch-008/000001.json",
+            json!({"kind": "start", "provider": "agy", "args": ["目印甲"]}),
+        );
+        write("launch-008/000002.json", user("目印乙と目印甲"));
+        write(
+            "launch-008/000003.json",
+            json!({"kind": "command", "stdout": "目印丙"}),
+        );
+        write(
+            "launch-008/000004.json",
+            json!({"kind": "reach", "action": "目印丁"}),
+        );
+        let found = marks(&place, "a").unwrap();
+        assert_eq!(found["received"]["agy"], json!(["乙", "甲"]));
+        assert_eq!(found["read"]["agy"], json!(["丙"]));
         fs::remove_dir_all(dir).unwrap();
     }
 }

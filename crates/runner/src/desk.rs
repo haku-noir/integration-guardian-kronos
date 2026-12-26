@@ -62,12 +62,11 @@ fn exe(place: &Place, name: &str) -> Step<PathBuf> {
     found.ok_or_else(|| format!("ACZの写しに {name} がない。`folder` に入れて指す"))
 }
 
-/// 設定を書く。待ち受けの番号は、今空いているもの。
-fn configure(place: &Place) -> Step<u16> {
-    let free = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).and_then(|one| one.local_addr());
-    let port = free
-        .map_err(|e| format!("空いている番号がない: {e}"))?
-        .port();
+/// 設定を書く。待ち受けの番号は、今空いているもの。返すものを放すまで、ほかの流れには取られない。
+fn configure(place: &Place) -> Step<(TcpListener, u16)> {
+    let none = |e| format!("空いている番号がない: {e}");
+    let kept = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map_err(none)?;
+    let port = kept.local_addr().map_err(none)?.port();
     let mut text = format!("port = {port}\n[programs]\n");
     for (name, fake) in FAKES {
         let exe = exe(place, fake)?;
@@ -77,7 +76,7 @@ fn configure(place: &Place) -> Step<u16> {
     text += "[push]\nask_remote_seconds = 60\nwait_scan_seconds = 60\n";
     fs::write(place.dir.join("config/acz.toml"), text)
         .map_err(|e| format!("ACZの設定を書けない: {e}"))?;
-    Ok(port)
+    Ok((kept, port))
 }
 
 /// 本物のプロバイダを、起動し得ない設定か。サーバーを動かす前に、毎回見る。
@@ -100,9 +99,12 @@ impl<'t> Desk<'t> {
     /// データを作り、起動し、画面を開いて鍵を受け取る。
     pub fn open(t: &'t Trial<'t>) -> Step<Desk<'t>> {
         let limit = t.limits().call();
-        let number = configure(t.place)?;
+        let (kept, number) = configure(t.place)?;
         let port = Port { number, limit };
+        // エージェントの環境変数に、待ち受けの番号が入る。
+        t.learn(&format!("127.0.0.1:{number}"));
         run(t, "ACZのデータを作る", SERVER, &["--create"])?;
+        drop(kept);
         let server = Cell::new(start(t, "ACZを起動する", number)?);
         let (link, noise) = run(t, "リンクを作る", "acz", &["open", "--print"])?;
         let code = link.trim().split_once("#open=").map(|(_, code)| code);
@@ -192,9 +194,15 @@ impl<'t> Desk<'t> {
                     told["fault"] = json!(name);
                     told["called"] = given.clone();
                 }
-                (act @ ("every_thread" | "private"), Some(given)) => {
+                (
+                    act @ ("every_thread" | "private" | "other_reader" | "loosen" | "stay"),
+                    Some(given),
+                ) => {
                     match act {
                         "private" => given["audience"] = json!(act),
+                        "other_reader" => given["ai"]["except"] = json!({"agy": "deny"}),
+                        "loosen" => given["ai"] = json!({"all": "allow"}),
+                        "stay" => given["answer"] = json!(act),
                         _ => given[act] = json!(true),
                     }
                     told["fault"] = json!(name);
@@ -301,6 +309,8 @@ impl<'t> Desk<'t> {
         let made = reply["items"][0]["ref"].as_str();
         let id = made.and_then(|made| made.rsplit_once('/'));
         let id = id.ok_or_else(|| format!("{label}の参照がない: {reply}"))?;
+        // 会話の番号は、つないだ製品の呼び出しで、パスの中にも出る。
+        self.t.learn(id.1);
         Ok(id.1.to_owned())
     }
 
@@ -340,10 +350,47 @@ impl<'t> Desk<'t> {
 
     /// 応答が終わり、待っている入力もなくなるまで待つ（ACZの `crates/server/README.md`）。
     pub fn ended(&self, label: &str, talk: &Talk) -> Step<Call> {
-        self.until(label, &talk.at, |now| {
-            let idle = now["link"].is_null() || now["link"]["now"] == "idle";
-            now["sent"].is_null() && now["waiting"] == 0 && idle
-        })
+        self.until(label, &talk.at, idle)
+    }
+
+    /// 応答が終わるのを待ち、`ready` でなければ、同じ文を送り直す。何回要るかは混み具合で変わるので、
+    /// 送り直しは記録に残さない。混雑が続く間は、間を延ばして、呼び出し1回の上限の時間まで続ける。
+    pub fn resend(
+        &self,
+        label: &str,
+        talk: &Talk,
+        text: &str,
+        ready: impl Fn() -> Step<bool>,
+    ) -> Step<()> {
+        let call = |method, path: &str, body: Option<&Value>| {
+            self.port.call(Some(&*self.key), method, path, body)
+        };
+        let last = Instant::now() + self.port.limit;
+        let mut tried = 0;
+        loop {
+            tried += 1;
+            let end = Instant::now() + self.port.limit;
+            while !idle(&call("GET", &talk.at, None)?.body) {
+                if Instant::now() >= end {
+                    return Err(format!("時間切れ: 「{label}」の応答が終わらない"));
+                }
+                thread::sleep(PAUSE);
+            }
+            if ready()? {
+                return Ok(());
+            }
+            if Instant::now() >= last {
+                return Err(format!("「{label}」にならないまま、{tried}回送った"));
+            }
+            thread::sleep(Duration::from_secs(tried.min(10)));
+            let body = json!({"operation": self.t.id(), "text": text});
+            call("POST", &format!("{}/inputs", talk.at), Some(&body))?;
+        }
+    }
+
+    /// 偽のプロバイダが受け取ったものと、`acz` で読んだものにある目印（[`fake::marks`]）。
+    pub fn marks(&self, label: &str, talk: &Talk) -> Step<Call> {
+        self.fake(label, talk, fake::marks, |_| true)
     }
 
     /// 偽のプロバイダに届いた入力が、`ready` になるまで待つ。
@@ -368,7 +415,8 @@ impl<'t> Desk<'t> {
         self.fake(label, talk, fake::commands, ready)
     }
 
-    fn fake(
+    /// 偽のプロバイダの記録を `of` で読み、`ready` になるまで待つ。
+    pub fn fake(
         &self,
         label: &str,
         talk: &Talk,
@@ -447,6 +495,12 @@ fn unnumbered(reply: &mut Value) {
         }
         _ => {}
     }
+}
+
+/// 会話の行が、応答が終わり、待っている入力もない形か。
+pub fn idle(now: &Value) -> bool {
+    let link = now["link"].is_null() || now["link"]["now"] == "idle";
+    now["sent"].is_null() && now["waiting"] == 0 && link
 }
 
 /// 受けられた返事の中身。断られていれば、続けられない。
