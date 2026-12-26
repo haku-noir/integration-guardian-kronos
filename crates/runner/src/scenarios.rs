@@ -11,6 +11,7 @@ use crate::copies;
 use crate::current;
 use crate::examples;
 use crate::filtered;
+use crate::git_basis;
 use crate::hidden;
 use crate::index_kbp;
 use crate::index_wmh;
@@ -82,6 +83,7 @@ pub fn all() -> Vec<Scenario> {
     all.extend(index_wmh::all());
     all.extend(index_kbp::all());
     all.extend(open_kbp::all());
+    all.extend(git_basis::all());
     all.extend(refusal::all());
     all.extend(filtered::all());
     all.extend(search_sealed::all());

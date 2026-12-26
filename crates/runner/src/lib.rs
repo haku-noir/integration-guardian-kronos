@@ -26,6 +26,7 @@ pub mod fake;
 pub mod filtered;
 pub mod freeze;
 pub mod gate;
+pub mod git_basis;
 pub mod hidden;
 pub mod http;
 pub mod index_kbp;
