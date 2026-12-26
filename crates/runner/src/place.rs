@@ -128,11 +128,11 @@ impl Place {
             fs::write(place.dir.join("relay").join(name), value.to_string()).map_err(failed)
         };
         write("relay.json", relay)?;
-        // KBPは、`PATH` より先に、設定に書いた場所を見る。混んだPCで、WMHを待ちきれずに断ることが
+        // KBPは、`PATH` より先に、設定に書いた場所を見る。混んだPCで、WMHやGitを待ちきれずに断ることが
         // ないように、待つ上限も長くする。
         let wmh = place.relay("wmh");
         let config = format!(
-            "wmh = {}\npeer_wait_seconds = 30\n",
+            "wmh = {}\npeer_wait_seconds = 30\nreread_wait_seconds = 30\n",
             json!(wmh.to_string_lossy())
         );
         fs::write(place.dir.join("config/kbp.toml"), config).map_err(failed)?;
