@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use crate::actor::list;
 use crate::adoption::DRAFT;
 use crate::desk::{Desk, Talk};
+use crate::letters::{launch, turn};
 use crate::plan::Varies;
 use crate::scenario::Draft;
 use crate::scenarios::Stage;
@@ -55,6 +56,13 @@ pub fn actor(desk: &Desk, label: &str, talk: &Talk) -> Step<String> {
     let reply = call.reply()?;
     let actor = reply["actor"]["ref"].as_str().map(str::to_owned);
     actor.ok_or_else(|| format!("担当がない: {reply}"))
+}
+
+/// 送り直しの分も応じられるように、応答を足した台本。[`launch`] が足す分では、混んだときに足りない。
+pub fn roomy(n: usize, turns: &[Vec<Value>]) -> Vec<Value> {
+    let spare = std::iter::repeat_n(turn(&[]), 40);
+    let turns: Vec<Vec<Value>> = turns.iter().cloned().chain(spare).collect();
+    launch(n, &turns)
 }
 
 /// 知識を1つ、エージェントが案を出して、利用者が採用する。返すのは、版のない参照。

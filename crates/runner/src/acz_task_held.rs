@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use crate::actor::list;
 use crate::acz_held::{check_switch, deny, message, ran_with, reply, send, settle, switch, values};
-use crate::acz_linked::{actor, knowledge, link, mixed, timed};
+use crate::acz_linked::{actor, knowledge, link, mixed, roomy, timed};
 use crate::desk::{Desk, Talk, fine};
 use crate::fake;
 use crate::letters::{acz, launch, turn};
@@ -128,7 +128,7 @@ fn script(t: &Trial) -> Vec<Value> {
         launch(2, &[turn(&[]), answer("msg-d")]),
         launch(3, &[turn(&[request])]),
         launch(4, &[turn(&read)]),
-        launch(5, &[turn(&[])]),
+        roomy(5, &[]),
     ]
     .concat()
 }
