@@ -102,6 +102,8 @@ impl<'t> Desk<'t> {
         let limit = t.limits().call();
         let number = configure(t.place)?;
         let port = Port { number, limit };
+        // エージェントの環境変数に、待ち受けの番号が入る。
+        t.learn(&format!("127.0.0.1:{number}"));
         run(t, "ACZのデータを作る", SERVER, &["--create"])?;
         let server = Cell::new(start(t, "ACZを起動する", number)?);
         let (link, noise) = run(t, "リンクを作る", "acz", &["open", "--print"])?;
@@ -307,6 +309,8 @@ impl<'t> Desk<'t> {
         let made = reply["items"][0]["ref"].as_str();
         let id = made.and_then(|made| made.rsplit_once('/'));
         let id = id.ok_or_else(|| format!("{label}の参照がない: {reply}"))?;
+        // 会話の番号は、つないだ製品の呼び出しで、パスの中にも出る。
+        self.t.learn(id.1);
         Ok(id.1.to_owned())
     }
 
@@ -376,7 +380,8 @@ impl<'t> Desk<'t> {
         self.fake(label, talk, fake::commands, ready)
     }
 
-    fn fake(
+    /// 偽のプロバイダの記録を `of` で読み、`ready` になるまで待つ。
+    pub fn fake(
         &self,
         label: &str,
         talk: &Talk,

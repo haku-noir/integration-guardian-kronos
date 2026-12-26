@@ -4,7 +4,7 @@
 
 ## 使い方
 
-1. `cargo build -p runner -p relay` で作る。
+1. `cargo build -p runner -p relay` で作る。ACZを `wmh`・`kbp` につなぐシナリオ（`S1-acz-task` など）を流すときは、中継役を `cargo build --release -p relay` で作る。ACZは材料を読むのを2秒で打ち切るが、デバッグ版の中継役は、混むと1回の呼び出しに1秒ほどかかるため。
 2. 設定ファイル（下の `igk.toml`）を書く。
 3. 流す。
 
@@ -194,6 +194,8 @@ Scenario::draft("S7-capture-reply", &["IGK-3"], "投入を保存した後、返�
 
 サーバーは、画面が使う口で操作する。口の一覧は、ACZの `crates/server/README.md` にある。開く手順（作る、起動、リンク、鍵）は、`src/desk.rs` の `Desk::open` だけに置く。
 
+`wmh` と `kbp` につなぐ場所は、`src/acz_linked.rs` の `link` で開く。ACZが打ち切り得る呼び出しは、`timed` で、回数が変わるものとして書く。知識が間に合うかは混み具合で変わるので、合否に使わず、入力の文は記録に残さない。
+
 | 道具 | 内容 |
 |---|---|
 | `Desk::open(t)` | データを作り、起動し、鍵を受け取る |
@@ -276,7 +278,7 @@ KBPの取り込み元と検索を見る部品は、`src/collections.rs` にあ�
 ## できないこと
 
 - ACZの普通の停止は、試していない。止めるのは、強制終了だけ。Windowsで停止を求めるには、このリポジトリで使わない `unsafe` か、新しい部品が要るため。
-- ACZを `wmh`・`kbp` とつないだ形は、ACZができるまで流せない。`S4-acz-products` の「`wmh` と `kbp` を呼ぶと断る」は、つないでいない間の決まりで、つないだ後は期待が変わる。
+- ACZを `wmh`・`kbp` とつないだ形は、Taskを付けた依頼（`S1-acz-task`）だけを見ている。`S4-acz-products` の「`wmh` と `kbp` を呼ぶと断る」は、つないでいない間の決まりで、つないだ後は期待が変わる。
 - `S4-acz-products` は、台本の中のプログラムから、製品のデータを読むことは見ていない。ACZが、見分けられないものに挙げているため（ACZの `docs/DETAIL.md` の10章）。
 - ACZの普段の承認モードで、尋ねずに通すものは、初めの値が設計から読み取れないので、見ていない。
 - ACZを控えから戻すこと（S8）は、見ていない。待っているのは、控えと復元の口、公開範囲を厳しくする口、`acz resolve` と `acz changes`。
