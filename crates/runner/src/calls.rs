@@ -312,7 +312,12 @@ fn varying(plan: &Plan, start: &Value, end: &Value) -> bool {
         let same = end["check"]["op"]
             .as_str()
             .map_or_else(begins, |op| v.op == op);
-        start["product"] == v.product && same
+        let args = start["args"].as_array().map_or(&[][..], Vec::as_slice);
+        let reads = |pair: &[Value]| {
+            let value = pair[1].as_str().unwrap_or_default();
+            pair[0] == "--for" && value.starts_with(v.reader)
+        };
+        start["product"] == v.product && same && (v.reader.is_empty() || args.windows(2).any(reads))
     };
     plan.varies.iter().any(matches)
 }
@@ -545,9 +550,13 @@ mod tests {
         plan.varies.push(Varies {
             product: "kbp",
             op: "capture",
+            reader: "",
             reason: "定期の問い合わせ",
         });
         assert_eq!(trace(&plan)["others"], json!([]));
+        // `--for` の値で絞ると、`--for` のないエージェントの呼び出しは、比べたまま。
+        plan.varies[0].reader = "index";
+        assert_eq!(trace(&plan)["others"], first["others"]);
     }
 
     /// 打ち切られて終わりの記録がないのは、回数が変わると書いた、製品からの呼び出しだけが許される。
@@ -558,6 +567,7 @@ mod tests {
             plan.varies.push(Varies {
                 product: "kbp",
                 op: "task check",
+                reader: "",
                 reason: "打ち切る",
             });
             let (mut left, did) = left();

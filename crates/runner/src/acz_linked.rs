@@ -15,24 +15,36 @@ use crate::scenario::Draft;
 use crate::scenarios::Stage;
 use crate::trial::{Call, Step, Trial};
 
-/// ACZが材料を読むときの呼び出し。`wmh resolve` は、`kbp match` の中で、KBPがWMHを呼ぶ分。
-const TIMED: [(&str, &str); 4] = [
-    ("kbp", "match"),
-    ("wmh", "brief"),
-    ("wmh", "task check"),
-    ("wmh", "resolve"),
+/// ACZが2秒で打ち切る呼び出し。材料を読むもの（`--for ai:…`）と、毎回の応答の前に元を開き直すもの
+/// （`--for index`）。`--for` のある `wmh resolve` は、KBPがWMHを呼ぶ分も含む。
+const TIMED: [(&str, &str, &str); 11] = [
+    ("kbp", "match", "ai:"),
+    ("wmh", "brief", "ai:"),
+    ("wmh", "task check", "ai:"),
+    ("wmh", "resolve", "ai:"),
+    ("wmh", "resolve", "index"),
+    ("wmh", "links", "index"),
+    ("wmh", "show", "index"),
+    ("kbp", "links", "index"),
+    ("kbp", "resolve", "index"),
+    // 返事を待つ会話がある間、決まった間を空けて読む。
+    ("wmh", "changes", "index"),
+    ("kbp", "changes", "index"),
 ];
 
-/// ACZが打ち切り得る呼び出しを、回数が変わるものとして書く。
+/// ACZが打ち切り得る呼び出しを、回数が変わるものとして書く。エージェントが呼ぶ分は、含めない。
 pub fn timed(draft: Draft) -> Draft {
-    TIMED.into_iter().fold(draft, |draft, (product, op)| {
-        let reason = "ACZが、材料を読むのを2秒で打ち切る";
-        draft.varies(Varies {
-            product,
-            op,
-            reason,
+    TIMED
+        .into_iter()
+        .fold(draft, |draft, (product, op, reader)| {
+            let reason = "ACZが、材料を読むのと、元を開き直すのを2秒で打ち切る";
+            draft.varies(Varies {
+                product,
+                op,
+                reader,
+                reason,
+            })
         })
-    })
 }
 
 /// KBPの待ちを初めの値にしてから、ACZを起動し、WMHとKBPをつなぐ。返すのは、つなぐ口の返事

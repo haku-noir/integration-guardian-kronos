@@ -4,12 +4,14 @@
 //! 「後からたどれるようにする」「プロバイダを替えるとき」から書く。
 //! 目印は、丙が知識の題、丁が文書の題、戊が文書の本文。
 
+use std::cell::Cell;
+
 use serde_json::{Value, json};
 
 use crate::acz_held::{check_switch, deny, message, ran_with, read, reply, send, settle, switch};
-use crate::acz_linked::{knowledge, latest, link, timed, told};
+use crate::acz_linked::{knowledge, latest, link, roomy, timed, told};
 use crate::acz_tighten::moved;
-use crate::desk::{Talk, fine, idle};
+use crate::desk::{Desk, Talk, fine, idle};
 use crate::letters::{launch, turn};
 use crate::plan::Unguarded;
 use crate::scenario::Scenario;
@@ -88,8 +90,8 @@ fn traced(t: &Trial) -> Step<()> {
     let wait = json!({"do": "wait", "file": "msg"});
     let answer = [wait, reply(t, "msg", "架空の返事")];
     let script = [
-        launch(1, &[turn(&[]), turn(&asking)]),
-        launch(2, &[turn(&[]), turn(&answer)]),
+        roomy(1, &[turn(&[]), turn(&asking)]),
+        roomy(2, &[turn(&[]), turn(&answer)]),
     ];
     let w = desk.talk("会話", "codex", &script.concat())?;
     let talk = |label: &str, talk: &Talk, text: &str| -> Step<()> {
@@ -121,7 +123,7 @@ fn traced(t: &Trial) -> Step<()> {
     let position = position.ok_or_else(|| format!("位置がない: {start}"))?;
     hide(&stage, &doc)?;
     let next = |name: &str, on: &Talk| -> Step<(Value, crate::trial::Call)> {
-        told(t, &desk, on, &format!("架空の{name}の次の頼み"), false)?;
+        reopened_next(t, &desk, on, &doc, &format!("架空の{name}の次の頼み"))?;
         let (call, reason) = settle(&desk, &format!("厳しくした後の{name}"), on)?;
         Ok((reason, call))
     };
@@ -150,6 +152,22 @@ fn traced(t: &Trial) -> Step<()> {
     let expected = json!([["C", "visibility", 2], ["W", "visibility", 2]]);
     t.check(TRACED[2], &call, json!(found), expected);
     Ok(())
+}
+
+/// 開き直さないと見極めるまでに、送る回数。
+const TRIES: usize = 6;
+
+/// 次の頼みを送り、ACZが文書を開き直した答えを受け取った回まで待つ。2秒に間に合わなければ、ACZは
+/// 最後に確かめた値で進んでよいので、その回は数えずに送り直す。1回も開き直さなければ、そのまま確かめる。
+fn reopened_next(t: &Trial, desk: &Desk, talk: &Talk, doc: &str, text: &str) -> Step<()> {
+    let count = || t.opened("wmh", "resolve", doc);
+    let (asked, replied) = count()?;
+    let tried = Cell::new(0);
+    desk.say(text, talk, text, || {
+        tried.set(tried.get() + 1);
+        let now = count()?;
+        Ok(now.1 > replied || (now.0 == asked && tried.get() >= TRIES))
+    })
 }
 
 const REOPENED: [&str; 4] = [
