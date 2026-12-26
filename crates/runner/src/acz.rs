@@ -35,7 +35,7 @@ pub fn all() -> Vec<Scenario> {
     ];
     all.extend(acz_push_killed::all());
     all.extend([acz_letters::round_trip(), acz_letters::out_of_reach()]);
-    all.push(acz_letters_killed::saved());
+    all.extend([acz_letters_killed::saved(), acz_letters_killed::midway()]);
     all
 }
 

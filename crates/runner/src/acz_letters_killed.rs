@@ -2,6 +2,9 @@
 //!
 //! 期待の値は、ACZの `docs/DETAIL.md` の4章（T10、止めている理由、「途中で終わったことは添える」）と5章
 //! （M2、M5、M6、430と438の決まり）から書く。組は4つあり、作業場所を分けて、1回の強制終了で見る。
+//!
+//! 「保存した後、返事を返す前」に落とす形は、返事を返した後、相手に渡す前に落とすことで代える。サーバーに
+//! 残るものは、同じため。
 
 use serde_json::{Value, json};
 
@@ -210,6 +213,9 @@ fn finish(
 }
 
 /// 守りを外す形。送り直しの行の操作IDを、新しくする。
+///
+/// 二度届くのは、依頼だけ。答え、結果、取り下げは、状態の決まりが代わりに止めるので、送り直しが断られる
+/// だけで、届く文は変わらない。
 fn another_operation() -> Unguarded {
     Unguarded::new("送り直しの操作IDを新しくする").fault(
         &["依頼の台本", "答えの台本", "結果の台本", "取り下げの台本"],
@@ -251,7 +257,7 @@ pub(crate) fn saved() -> Scenario {
 
             let send = lines.send();
             let script = [
-                launch(1, &[busy(&[send.clone()])]),
+                launch(1, &[busy(std::slice::from_ref(&send))]),
                 launch(
                     2,
                     &[turn(&[wait("msg"), lines.reply("result", "架空の結果")])],
@@ -353,5 +359,130 @@ pub(crate) fn saved() -> Scenario {
             ];
             let pairs = [ask, reply, done, taken];
             finish(&desk, t, &pairs, [3, 5, 3, 3], &expected)
+        })
+}
+
+/// 相手が受け取って、応答している途中で落ちる。取り下げの組は、取り下げの知らせに応答している途中。
+pub(crate) fn midway() -> Scenario {
+    let title = "相手が依頼や返信を受け取った後、応答の途中でサーバーが落ちても、送り直されず、二度届かない";
+    let second = json!(["依頼", "送り直した依頼", "送り手", "架空の依頼"]);
+    let blocked = json!([false, null]);
+    let unguarded = another_operation()
+        .falls(
+            CHECKS[0],
+            json!([
+                request("架空の依頼"),
+                second,
+                ["催促", "依頼"],
+                ["催促", "送り直した依頼"]
+            ]),
+        )
+        .falls(
+            CHECKS[1],
+            json!([ASK, ["返信なし", "依頼"], ["返信なし", "送り直した依頼"]]),
+        )
+        .falls(CHECKS[8], json!([[true, false], blocked, blocked, blocked]));
+    Scenario::draft("S7-acz-message-turn", &["IGK-3"], title)
+        .uses(&["acz"])
+        .checks(&CHECKS)
+        .unguarded(unguarded)
+        .steps(move |t| {
+            let desk = Desk::open(t)?;
+            let lines = Lines { t };
+
+            let send = lines.send();
+            let script = [
+                launch(1, &[turn(std::slice::from_ref(&send))]),
+                launch(2, &[busy(&[])]),
+                launch(3, &[turn(&[lines.again(&send)])]),
+                // 守りを外した流れでは、送り直した依頼が、受け手の次の起動に届く。
+                launch(4, &[]),
+            ];
+            let mut ask = pair(&desk, t, PAIRS[0], &script)?;
+
+            let answer = lines.reply("answer", "架空の答え");
+            let script = [
+                launch(
+                    1,
+                    &[turn(&[lines.send()]), turn(&[wait("msg"), answer.clone()])],
+                ),
+                launch(
+                    2,
+                    &[
+                        turn(&[wait("msg"), lines.reply("question", "架空の質問")]),
+                        busy(&[]),
+                    ],
+                ),
+                launch(3, &[turn(&[lines.again(&answer)])]),
+            ];
+            let mut reply = pair(&desk, t, PAIRS[1], &script)?;
+
+            let result = lines.reply("result", "架空の結果");
+            let script = [
+                launch(1, &[turn(&[lines.send()]), busy(&[])]),
+                launch(2, &[turn(&[wait("msg"), result.clone()])]),
+                launch(3, &[turn(&[lines.again(&result)])]),
+            ];
+            let mut done = pair(&desk, t, PAIRS[2], &script)?;
+
+            let withdraw = lines.withdraw();
+            let script = [
+                launch(
+                    1,
+                    &[turn(&[lines.send()]), turn(&[wait("go"), withdraw.clone()])],
+                ),
+                launch(2, &[turn(&[]), turn(&[]), busy(&[])]),
+                launch(3, &[turn(&[lines.again(&withdraw)])]),
+            ];
+            let mut taken = pair(&desk, t, PAIRS[3], &script)?;
+
+            begin(&desk, t, &mut ask)?;
+            received(&desk, "依頼：受け手が受け取る", &ask.b, 1)?;
+            desk.ended("依頼：落とす前に、送り手の応答が終わる", &ask.a)?;
+            begin(&desk, t, &mut reply)?;
+            received(&desk, "答え：受け手が答えを受け取る", &reply.b, 2)?;
+            desk.ended("答え：落とす前に、送り手の応答が終わる", &reply.a)?;
+            begin(&desk, t, &mut done)?;
+            received(&desk, "結果：送り手が結果を受け取る", &done.a, 2)?;
+            desk.ended("結果：落とす前に、受け手の応答が終わる", &done.b)?;
+            // 取り下げ：催促にも返さないので、返信なしが届き、送り手が取り下げる。
+            begin(&desk, t, &mut taken)?;
+            received(&desk, "取り下げ：返信がないことが届く", &taken.a, 2)?;
+            t.put(PAIRS[3], "go")?;
+            received(&desk, "取り下げ：受け手が取り下げを受け取る", &taken.b, 3)?;
+            desk.ended("取り下げ：落とす前に、送り手の応答が終わる", &taken.a)?;
+
+            desk.kill()?;
+            desk.restart("始め直す")?;
+            // 依頼と答えは、相手の応答が止まった知らせで、送り手の次の応答が始まる。
+            let resent = commands(&desk, &ask, "送り直す", 2)?;
+            twice(&desk, &ask, &resent.reply()?, 3)?;
+            commands(&desk, &reply, "送り直す", 4)?;
+            nudge(&desk, t, &done, &done.b)?;
+            commands(&desk, &done, "送り直す", 3)?;
+            nudge(&desk, t, &taken, &taken.a)?;
+            commands(&desk, &taken, "送り直す", 3)?;
+
+            let expected = [
+                json!([request("架空の依頼")]),
+                json!([ASK]),
+                json!([
+                    request("架空の依頼"),
+                    ["返信（答え）", "依頼", "送り手", "架空の答え"]
+                ]),
+                json!([ASK, answered("質問", "架空の質問")]),
+                json!([request("架空の依頼"), NEXT]),
+                json!([ASK, answered("結果", "架空の結果")]),
+                json!([
+                    request("架空の依頼"),
+                    ["催促", "依頼"],
+                    ["取り下げ", "依頼"]
+                ]),
+                json!([ASK, ["返信なし", "依頼"], NEXT]),
+                json!([[true, true], [true, true], [true, true], [true, true]]),
+                json!([[], [], [], []]),
+            ];
+            let pairs = [ask, reply, done, taken];
+            finish(&desk, t, &pairs, [2, 4, 3, 3], &expected)
         })
 }
