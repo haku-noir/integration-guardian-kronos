@@ -5,7 +5,7 @@
 use serde_json::{Value, json};
 
 use crate::actor::list;
-use crate::acz::turns;
+use crate::acz::{apart, turns};
 use crate::desk::{Desk, Sending, Talk, fine};
 use crate::plan::Unguarded;
 use crate::scenario::Scenario;
@@ -161,8 +161,12 @@ pub(crate) fn exited() -> Scenario {
             let mut last = None;
             for [taken, again, quiet, twice] in &talks {
                 for (at, talk) in [(3, taken), (5, again)] {
-                    seen[at].push(heard("届いた全部", talk)?);
-                    let (_, rows) = turns(&desk, &format!("{}のTurn", talk.folder), talk)?;
+                    let label = format!("{}：届いた全部", talk.folder);
+                    let got = desk.heard(&label, talk, |_| true)?;
+                    let (call, rows) = turns(&desk, &format!("{}のTurn", talk.folder), talk)?;
+                    // 続きを開けないときは、これまでの会話を渡す文が、入力の前に付く。どのCLIで付くかは見ない。
+                    let (rest, _) = apart(&got.reply()?, &call.reply()?);
+                    seen[at].push(list(&rest).flat_map(list).cloned().collect());
                     seen[at + 1].push(rows);
                 }
                 let (_, rows) = turns(&desk, &format!("{}のTurn", quiet.folder), quiet)?;

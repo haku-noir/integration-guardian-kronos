@@ -61,12 +61,15 @@ pub(crate) fn turns(desk: &Desk, label: &str, talk: &Talk) -> Step<(Call, Value)
 
 /// 前の応答が途中で終わったことを、伝える文。文の全体は、設計で決まっていない。
 const CUT: &str = "途中で終わ";
+/// 新しいSessionで続けるときに渡す文。プロバイダ側の番号を保存する前に落ちたら、続きを開けないので、これまでの
+/// 会話を渡す（`DETAIL.md` の8章「新しいSessionで続けるとき」）。今回の依頼は、終わりに置く。
+const HANDOVER: &str = "引き継ぎ";
 
 /// 届いた文から、画面の口が「添えた文」と示すもの（`added`）を、前から1つずつ除く。
 ///
 /// 返すのは、除いた残り（起動ごと）と、Turnごとの添えた文。残りが利用者の文だけなら、添えた文は、
 /// 入力の前にあり、口で示した数だけ届いている。
-fn apart(heard: &Value, turns: &Value) -> (Value, Value) {
+pub(crate) fn apart(heard: &Value, turns: &Value) -> (Value, Value) {
     let mut added = list(&turns["turns"]).map(|turn| &turn["added"]);
     let mut rest = |text: &Value| {
         let mut rest = text.as_str().unwrap_or_default();
@@ -79,6 +82,7 @@ fn apart(heard: &Value, turns: &Value) -> (Value, Value) {
     let mut launch = |texts: &Value| list(texts).map(&mut rest).collect::<Value>();
     let rest = list(heard).map(&mut launch).collect();
     let name = |one: &Value| match one.as_str() {
+        Some(text) if text.contains("今回の依頼") => json!(HANDOVER),
         Some(text) if text.contains(CUT) => json!(CUT),
         _ => one.clone(),
     };
@@ -193,7 +197,7 @@ fn server_killed() -> Scenario {
                 turn(3, "completed", None, NEXT)
             ]),
         )
-        .falls(CHECKS[9], json!([[], [], []]));
+        .falls(CHECKS[9], json!([[], [HANDOVER], []]));
     Scenario::draft("S7-acz-killed", &["IGK-3", "IGK-8"], title)
         .uses(&["acz"])
         .checks(&CHECKS)
@@ -280,7 +284,7 @@ fn server_killed() -> Scenario {
                     3,
                     json!([decided, turn(2, "completed", None, NEXT)]),
                     CHECKS[9],
-                    json!([[], []]),
+                    json!([[], [HANDOVER]]),
                 ),
                 (
                     "後",
@@ -409,7 +413,7 @@ fn cut_once() -> Scenario {
                     &CHECKS[..3],
                     json!([[TEXT], TEXTS[1..]]),
                     turns_of("interrupted", Some("decided")),
-                    json!([[], [], []]),
+                    json!([[], [HANDOVER], []]),
                 ),
                 (
                     "後",
@@ -471,4 +475,11 @@ fn only_a_shown_note_before_the_input_is_taken_away() {
         assert_ne!(split(heard, added).0, json!("入力"));
     }
     assert_eq!(split(good, json!(["ほかの文"])).1, json!(["ほかの文"]));
+    // これまでの会話を渡す文にも、途中で終わったことが入る。
+    let whole = format!("（Turn 1 は、{note}）\n\n## 今回の依頼（指示）");
+    let heard = format!("{whole}\n入力");
+    assert_eq!(
+        split(heard, json!([whole])),
+        (json!("入力"), json!([HANDOVER]))
+    );
 }

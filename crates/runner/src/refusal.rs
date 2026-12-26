@@ -77,7 +77,7 @@ const HIDDEN_KBP: &[Row] = &[
 const HIDDEN_WMH: &[Row] = &[
     ["置き換えられた文書を引く", "resolve $D", "", "ok replaced_by |", "ok | N"],
     ["置き換えられた文書を開く", "show $D", "", "ok replaced_by |", "ok | N"],
-    ["資料のある作業を開く", "show $T", "", "ok inputs |", "ok | I"],
+    ["資料のある作業を開く", "show $T", "", "ok inputs |", "ok | I題"],
     ["使っているものを引く", "links $I", "", "withheld |", "ok |"],
 ];
 
