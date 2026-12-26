@@ -158,6 +158,20 @@ impl<'t> Trial<'t> {
         Ok(json!(found))
     }
 
+    /// 製品が自分から呼んだ `product` の `op` のうち、標準入力に `words` があって成功した呼び出しの、
+    /// 返事の `data`。打ち切られて終わりの記録がないものは、入らない。
+    pub fn answered(&self, product: &str, op: &str, words: &str) -> Step<Vec<Value>> {
+        let rows = self.rows()?;
+        let asked = |row: &&Value| row["product"] == product && row["args"][0] == op;
+        let answer = |start: &Value| {
+            let ended = |row: &&Value| row["event"] == "end" && row["call"] == start["call"];
+            let end = rows.iter().find(ended)?;
+            let said = end["exit"] == 0 && end["stdin"].as_str()?.contains(words);
+            said.then(|| decoded(&end["stdout"])["data"].clone())
+        };
+        Ok(rows.iter().filter(asked).filter_map(answer).collect())
+    }
+
     /// WMHのDBを読めなくする。製品のプロセスが残っていれば、書かずに誤りにする。
     pub fn break_wmh(&self) -> Step<()> {
         self.quiet()?;
