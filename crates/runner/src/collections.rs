@@ -120,11 +120,15 @@ impl Stage<'_> {
         self.change(ask.input(input)).map(drop)
     }
 
-    /// `kbp.toml` に `lines` を足した、別の設定のフォルダ。呼び出しの `KBP_CONFIG` に渡す。
+    /// `kbp.toml` に `lines` を足した、別の設定のフォルダ。同じ項目があれば、`lines` の方にする。呼び出しの `KBP_CONFIG` に渡す。
     pub(crate) fn configured(&self, name: &str, lines: &str) -> Step<PathBuf> {
         let place = self.t.place;
         let text = place.read_file(&place.dir.join("config/kbp.toml"))?;
-        let text = String::from_utf8_lossy(&text).into_owned() + lines;
+        let text = String::from_utf8_lossy(&text).into_owned();
+        let key = |line: &str| line.split_once(" = ").map(|(key, _)| key.to_owned());
+        let given: Vec<_> = lines.lines().map(key).collect();
+        let kept = text.lines().filter(|line| !given.contains(&key(line)));
+        let text = kept.collect::<Vec<_>>().join("\n") + "\n" + lines;
         place.plant(&format!("turn/{name}/kbp.toml"), &text)?;
         Ok(place.dir.join("turn").join(name))
     }
