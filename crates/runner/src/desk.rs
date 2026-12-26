@@ -62,12 +62,11 @@ fn exe(place: &Place, name: &str) -> Step<PathBuf> {
     found.ok_or_else(|| format!("ACZの写しに {name} がない。`folder` に入れて指す"))
 }
 
-/// 設定を書く。待ち受けの番号は、今空いているもの。
-fn configure(place: &Place) -> Step<u16> {
-    let free = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).and_then(|one| one.local_addr());
-    let port = free
-        .map_err(|e| format!("空いている番号がない: {e}"))?
-        .port();
+/// 設定を書く。待ち受けの番号は、今空いているもの。返すものを放すまで、ほかの流れには取られない。
+fn configure(place: &Place) -> Step<(TcpListener, u16)> {
+    let none = |e| format!("空いている番号がない: {e}");
+    let kept = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map_err(none)?;
+    let port = kept.local_addr().map_err(none)?.port();
     let mut text = format!("port = {port}\n[programs]\n");
     for (name, fake) in FAKES {
         let exe = exe(place, fake)?;
@@ -77,7 +76,7 @@ fn configure(place: &Place) -> Step<u16> {
     text += "[push]\nask_remote_seconds = 60\nwait_scan_seconds = 60\n";
     fs::write(place.dir.join("config/acz.toml"), text)
         .map_err(|e| format!("ACZの設定を書けない: {e}"))?;
-    Ok(port)
+    Ok((kept, port))
 }
 
 /// 本物のプロバイダを、起動し得ない設定か。サーバーを動かす前に、毎回見る。
@@ -100,11 +99,12 @@ impl<'t> Desk<'t> {
     /// データを作り、起動し、画面を開いて鍵を受け取る。
     pub fn open(t: &'t Trial<'t>) -> Step<Desk<'t>> {
         let limit = t.limits().call();
-        let number = configure(t.place)?;
+        let (kept, number) = configure(t.place)?;
         let port = Port { number, limit };
         // エージェントの環境変数に、待ち受けの番号が入る。
         t.learn(&format!("127.0.0.1:{number}"));
         run(t, "ACZのデータを作る", SERVER, &["--create"])?;
+        drop(kept);
         let server = Cell::new(start(t, "ACZを起動する", number)?);
         let (link, noise) = run(t, "リンクを作る", "acz", &["open", "--print"])?;
         let code = link.trim().split_once("#open=").map(|(_, code)| code);
