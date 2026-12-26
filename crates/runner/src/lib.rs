@@ -37,6 +37,7 @@ pub mod outage;
 pub mod person_only;
 pub mod place;
 pub mod plan;
+pub mod planted;
 pub mod process;
 pub mod pushes;
 pub mod redact;
