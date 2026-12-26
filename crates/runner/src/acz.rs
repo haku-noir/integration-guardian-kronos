@@ -8,7 +8,6 @@ use crate::actor::list;
 use crate::acz_crowd::crowded;
 use crate::acz_exit::exited;
 use crate::acz_freeze::{frozen, killed};
-use crate::acz_letters;
 use crate::acz_products::touched;
 use crate::acz_push::{granted, pushed};
 use crate::acz_push_found::found;
@@ -18,6 +17,7 @@ use crate::fake;
 use crate::plan::Unguarded;
 use crate::scenario::Scenario;
 use crate::trial::{Call, Step};
+use crate::{acz_letters, acz_letters_killed};
 
 pub fn all() -> Vec<Scenario> {
     let mut all = vec![
@@ -35,6 +35,7 @@ pub fn all() -> Vec<Scenario> {
     ];
     all.extend(acz_push_killed::all());
     all.extend([acz_letters::round_trip(), acz_letters::out_of_reach()]);
+    all.push(acz_letters_killed::saved());
     all
 }
 
