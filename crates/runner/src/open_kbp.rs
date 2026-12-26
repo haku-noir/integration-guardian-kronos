@@ -18,6 +18,7 @@ use crate::trial::{Call, Step};
 const ANSWERS: &str = "対象ごとの答え（resolve、show、段1〜5）";
 const REFUSALS: &str = "送れないものの断り方の種類";
 const EVIDENCE: &str = "段4の根拠と cited_by";
+const COUNTED: &str = "cited_by の省いた件数";
 const RESTRICTED: &str = "分けたものと、会話の値への書き足し";
 const OLD: &str = "古い版の見え方";
 
@@ -95,6 +96,7 @@ pub fn all() -> Vec<Scenario> {
                 "K開／分けた K封"
             ]),
         )
+        .falls(COUNTED, 0)
         .falls(
             RESTRICTED,
             json!({"分けた": "", "分けた時": "", "開いた後": ""}),
@@ -120,7 +122,7 @@ pub fn all() -> Vec<Scenario> {
     let draft = draft
         .allow(proposing("元の版"))
         .allow(proposing("直した版"));
-    let checks = [ANSWERS, REFUSALS, EVIDENCE, RESTRICTED, OLD];
+    let checks = [ANSWERS, REFUSALS, EVIDENCE, COUNTED, RESTRICTED, OLD];
     vec![draft.checks(&checks).unguarded(unguarded).steps(move |t| {
         let stage = Stage::new(t, true)?;
         let mut world = World::new(&stage, "kbp", "資料封");
@@ -165,10 +167,11 @@ pub fn all() -> Vec<Scenario> {
         t.check(REFUSALS, &last, refusals.len(), 1);
 
         let fresh = t.agent("codex", &stage.lead)?;
-        let mut told = Vec::new();
+        let (mut told, mut counts) = (Vec::new(), Vec::new());
         for (label, on) in evidence.iter().zip(["$K開$@1", "$資料開$@1", "$Git開$"]) {
             let call = open(&fresh, label, &world.fill(on)?, "4")?.succeeded()?;
             told.push(cited(&world, &call.reply()?));
+            counts.push(call.reply()?["more"]["withheld"].clone());
         }
         t.check(
             EVIDENCE,
@@ -176,6 +179,8 @@ pub fn all() -> Vec<Scenario> {
             json!(told),
             json!(["Git開 資料開", "K開", "K開"]),
         );
+        // 資料開に結ばれた送れないものは、K封だけ。
+        t.check(COUNTED, &last, counts[1].clone(), 1);
         t.mark("<読む>", None)?;
 
         let claude = t.agent("claude", &stage.lead)?;

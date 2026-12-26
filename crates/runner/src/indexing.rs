@@ -63,6 +63,9 @@ fn gather(node: &Value, name: &str, planted: &Planted, hidden: &mut Sets, marks:
             for field in list(&node["hidden"]).filter_map(Value::as_str) {
                 let title = node["title"].as_str().filter(|_| field == "title");
                 let field = title.map_or_else(|| field.to_owned(), |t| format!("title={t}"));
+                // 条件ごとの確かめは、番号を持つ1件。名前がその直下にあることを、分けて残す。
+                let of = node["condition"].as_str().map_or("", |_| "条件の");
+                let field = format!("{of}{field}");
                 hidden.entry(name.to_owned()).or_default().insert(field);
             }
             let conflict = (node["has_conflict"] == true).then_some("has_conflict");

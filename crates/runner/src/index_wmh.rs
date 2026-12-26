@@ -168,7 +168,7 @@ const HIDDEN: Table = &[
     ("G開", "achievement evidence note"), ("Q下", "reason"), ("Q保", "deferred_until reason"),
     ("Q参照", "links targets"), ("Q根拠", "conclusion"), ("Q組開", "group_title"),
     ("Q開", "answers conclusion"), ("R差", "reason returned"), ("R成果", "artifacts"),
-    ("R直", "reason returned"), ("R緩", "owner requester text title=報告"),
+    ("R直", "reason returned"), ("R緩", "owner requester title=報告 条件のtext"),
     ("R訂前", "corrected_by"), ("R訂後", "corrects"), ("T依存", "depends_on to"),
     ("T受", "acceptance"), ("T子", "parent"), ("T待", "to waits"), ("T案件", "projects"),
     ("T版", "inputs"), ("T目標", "goals"), ("T訂", "report_in_review"), ("T資料", "inputs"),
