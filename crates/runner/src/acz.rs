@@ -8,7 +8,7 @@ use crate::actor::list;
 use crate::acz_crowd::crowded;
 use crate::acz_exit::exited;
 use crate::acz_freeze::{frozen, killed};
-use crate::acz_products::touched;
+use crate::acz_products::{linked, touched};
 use crate::acz_push::{granted, pushed};
 use crate::acz_push_found::found;
 use crate::acz_push_killed;
@@ -46,6 +46,7 @@ pub fn all() -> Vec<Scenario> {
     all.extend(acz_withheld::all());
     all.extend(acz_task::all());
     all.extend(acz_task_held::all());
+    all.push(linked());
     all
 }
 
