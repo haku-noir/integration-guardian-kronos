@@ -64,7 +64,7 @@
 | `inbox` | `--as` が要る | `items` |
 | `next` | `--as` が要る | `tasks`、`goals` |
 | `task check <task>` | — | `can_ready`、`missing`、`notes` |
-| `links <参照>` | 箇所を省くと、その対象の全部。`--same-version` `--show-restricted` | `items`、`restricted`。使い方を `role`、結んだ先を `to`、合い方を `match`、違う版なら `other_version` に示す |
+| `links <参照>` | 箇所を省くと、その対象の全部。`--same-version` `--show-restricted` | `items`、`restricted`。使い方を `role`、結んだ先を `to`、合い方を `match`、違う版なら `other_version` に示す。1行ごとに、使っている対象の `ai` と `external` を付ける |
 | `changes` | `--after` `--type` `--wait`。`--limit`。`--after` を省くと、今の位置だけを返す | `position`、`items` |
 | `project list`、`actor list`、`grant list` | `project list` は `--show-restricted` | `items`（`project list` は `restricted` も。`actor list` は、分けるものがあるときだけ `restricted` も）、`grants` |
 | `backup list`、`backup verify <控え>` | — | `backups`（起きたままのことがあれば `troubles` も）、`good` と `problems` |
@@ -120,7 +120,7 @@
 ### KBPが索引のために読むとき
 
 - `--for index` と、自動処理のActorを使う。エージェントから受け継いだ `WMH_ACTOR`、`WMH_FOR`、`WMH_AI` は外して呼ぶ。残したままでは、値の替えとして断る。例は `show.report-for-index`、`show.report-title-for-index`、`show.doc-replaced`、`changes.acceptance`、`changes.visibility`。
-- 件の中のものは、約束の4章の、`index` に返すときの決まりで伏せる。WMHで当たるのは、作業から題を借りる報告、条件の文、理由と注記、確定した答え、発端の文字、結んだ対象の題と参照。値の付かない `changes`・`history`・`links`・`diff` では、参照する対象の値で決める。
+- 件の中のものは、約束の4章の、`index` に返すときの決まりで伏せる。WMHで当たるのは、作業から題を借りる報告、条件の文、理由と注記、確定した答え、発端の文字、結んだ対象の題と参照。`links` では、行ごとの値で決める。値の付かない `changes`・`history`・`diff` では、参照する対象の値で決める。
 - 入れるものは、`report` の `accepted` と、`detail.result` が `failed` か `interrupted` の `recorded`、`doc` の `current`。
 - `redacted` を受けたら、その版の写しと抜粋を消し、`show` で読み直す。一部だけを消した場合は、残りの本文が返る。全部を消した場合は `lost` になる。
 - どのプロバイダにも送れなくなったものは、`show` では `withheld` になる。`changes` の `visibility` で知る。
