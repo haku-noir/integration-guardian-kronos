@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 
 use crate::actor::list;
 use crate::acz_crowd::crowded;
+use crate::acz_down;
 use crate::acz_exit::exited;
 use crate::acz_freeze::{frozen, killed};
 use crate::acz_products::{linked, touched};
@@ -46,6 +47,7 @@ pub fn all() -> Vec<Scenario> {
     all.extend(acz_withheld::all());
     all.extend(acz_task::all());
     all.extend(acz_task_held::all());
+    all.extend(acz_down::all());
     all.push(linked());
     all
 }
