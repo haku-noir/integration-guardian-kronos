@@ -159,6 +159,8 @@
 | `redacted` | 人が本文を消した。版を付けて示す。写しも消してほしい |
 | `lost` | 成果物の実体が失われた。写しは残してよい |
 
+`index` では、どのプロバイダにも送れない対象でも、`visibility`・`redacted`・`state`・`answer`・`acceptance` の件は、参照だけで返す。ほかの種類は件数だけになる（約束の5章）。例は `changes.denied-for-index`。
+
 ## 4　変更の操作
 
 ### 共通の指定

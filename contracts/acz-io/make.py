@@ -235,6 +235,7 @@ BACK = {"backup": ASKED, "position": "01QAP8V5T0X2K7M4C9R1H6W3ZE:62", "numbers":
         "changed": ["path_rules"], "repositories": [], "unsure": None}
 ME = lambda op: ["--as", USER, "--op", op]
 ex("backup-create.ok", "backup create", "利用者が、今の控えを取る。サーバーが動いていれば、サーバーが作る", ME("01QAP8R1C0A2E5G8J1M4Q7S0VY"), {"backup": ASKED}, env="human", opid="01QAP8R1C0A2E5G8J1M4Q7S0VY")
+ex("backup-create.without-wmh", "backup create", "WMHにつないでいないので、利用者の担当がない。--as を省き、by は null になる", ["--op", "01QAP8R1C0H6K9N2R5T8W1Z4BD"], {"backup": dict(ASKED, by=None)}, env="human", opid="01QAP8R1C0H6K9N2R5T8W1Z4BD")
 ex("backup-list.ok", "backup list", "控えの一覧。新しい順。使えない控えは、読めない項目があるので unusable に分ける", [],
    {"backups": [ASKED, DAILY], "unusable": [{"id": B3, "place": "backup/%s.sqlite3.gz" % B3, "problem": "控えの本体が、作った時と違う"}]}, env="human")
 ex("backup-list.by-agent", "backup list", "エージェントが、控えの一覧を見ようとした。会話の数と、使っていた時期が分かるので、一覧も利用者だけに見せる", [],

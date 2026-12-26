@@ -8,7 +8,7 @@
 |---|---|
 | `acz-io/acz.schema.json` | 形の定義（JSON Schema） |
 | `acz-io/ops.json` | 操作の一覧と、断る記号と終了コードの対応 |
-| `acz-io/examples/*.json` | 例47件。一つのファイルに一回の呼び出し |
+| `acz-io/examples/*.json` | 例48件。一つのファイルに一回の呼び出し |
 | `acz-io/check.py` | 例が形と約束に合うかを確かめる。標準のPythonだけで動く |
 | `acz-io/make.py` | 上の3つを作る |
 
@@ -53,6 +53,7 @@
 
 項目の意味は、WMHの `backup`・`export` と同じ。違うのは次の所。
 
+- **WMHにつないでいなければ、`--as` を省ける。** 利用者の担当（`user_actor`）がまだ決まっていないACZに限り、`backup create`、`backup restore`、`export`、`redact` で省ける。書ける担当がないため。省くと、控えの `by` は `null` になる。担当が決まっていれば、必ず要る。どちらでも、利用者の端末からだけ行える。例は `backup-create.without-wmh`。
 - **どの操作も、利用者だけが行える。** `list` と `verify` も、エージェントには `needs_person` で断る。会話の数と、使っていた時期が分かるため。例は `backup-list.by-agent`。
 - `backup` の1件には、作った訳（`reason`）、会話の数（`threads`）、応答の数（`turns`）を足す。
 - **使えない控えは、`backups` に混ぜず `unusable` に分ける。** 必ず返す項目の多くが読めないため。`verify` では、その控えの `backup` は `id` と `place` だけになる。例は `backup-list.ok`、`backup-verify.broken`。
