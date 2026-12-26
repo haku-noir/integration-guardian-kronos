@@ -27,6 +27,7 @@ pub mod gate;
 pub mod hidden;
 pub mod http;
 pub mod init;
+pub mod letters;
 pub mod marks;
 pub mod materials;
 pub mod order;
