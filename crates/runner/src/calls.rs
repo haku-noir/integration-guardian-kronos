@@ -232,6 +232,7 @@ impl Left {
             {
                 row[key] = decoded_at(key, &end[key]);
             }
+            unnumber(&mut row, call);
             // 控えのファイルの名前には、作った時刻の分と、同じ分の中の番号が入る。
             // 台本の行を使うと、呼ぶ側に渡した返事も、`sent` に残る。
             for reply in ["/stdout", "/sent/stdout"] {
@@ -279,6 +280,24 @@ impl Left {
             ..Left::default()
         };
         Some(before.trace(plan, did, &mut leveler))
+    }
+}
+
+/// 中継役が替えた入力を置くファイルの名前から、呼び出しの通し番号を外す。製品が自分から出す
+/// 呼び出しの回数が変わると、番号も変わる。
+fn unnumber(row: &mut Value, call: u64) {
+    let Some(args) = row
+        .pointer_mut("/called/args")
+        .and_then(Value::as_array_mut)
+    else {
+        return;
+    };
+    let numbered = format!("-{call}.json");
+    for arg in args {
+        let path = arg.as_str().filter(|path| path.contains("inputs"));
+        if let Some(head) = path.and_then(|path| path.strip_suffix(&numbered)) {
+            *arg = json!(format!("{head}.json"));
+        }
     }
 }
 
@@ -558,6 +577,25 @@ mod tests {
         assert!(cut(["task", "take"], 1).0);
         // 進行役の呼び出しは、打ち切られない。
         assert!(cut(["task", "check"], 0).0);
+    }
+
+    /// 替えた入力のファイルは、呼び出しの通し番号が違っても、同じとみなす。
+    #[test]
+    fn the_call_number_of_a_rewritten_input_is_not_compared() {
+        let trace = |path: &str| {
+            let (mut left, did) = left();
+            left.rows[3]["called"] = json!({"args": ["--input", path]});
+            left.trace(&plan(), &did, &mut Leveler::new(""))
+        };
+        assert_eq!(
+            trace(r"records\inputs\f-1.json"),
+            trace(r"records\inputs\f.json")
+        );
+        assert_ne!(
+            trace(r"records\inputs\f-2.json"),
+            trace(r"records\inputs\f-1.json")
+        );
+        assert_ne!(trace("turn/f-1.json"), trace("turn/f.json"));
     }
 
     /// 控えの場所は、返事の決まった項目だけをそろえる。文の中に出たものは、そのまま比べる。
