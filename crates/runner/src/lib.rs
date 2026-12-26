@@ -15,6 +15,7 @@ pub mod acz_push_found;
 pub mod acz_push_killed;
 pub mod acz_switch;
 pub mod acz_task;
+pub mod acz_task_held;
 pub mod acz_tighten;
 pub mod acz_withheld;
 pub mod adoption;

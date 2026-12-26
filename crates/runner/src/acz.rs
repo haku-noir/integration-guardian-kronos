@@ -14,6 +14,7 @@ use crate::acz_push_found::found;
 use crate::acz_push_killed;
 use crate::acz_switch;
 use crate::acz_task;
+use crate::acz_task_held;
 use crate::acz_tighten;
 use crate::acz_withheld;
 use crate::desk::{Desk, Talk, fine};
@@ -44,6 +45,7 @@ pub fn all() -> Vec<Scenario> {
     all.extend(acz_tighten::all());
     all.extend(acz_withheld::all());
     all.extend(acz_task::all());
+    all.extend(acz_task_held::all());
     all
 }
 
