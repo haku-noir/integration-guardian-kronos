@@ -180,14 +180,30 @@ pub fn reply(t: &Trial, msg: &str, body: &str) -> Value {
     acz(&["reply", &msg, "--as", "result", "--body", body, "--op", &op])
 }
 
+/// 引数に `words` がこの順に続くコマンドの、`count` 回目の答え。
+pub fn nth_reply(
+    desk: &Desk,
+    label: &str,
+    talk: &Talk,
+    words: [&str; 2],
+    count: usize,
+) -> Step<Value> {
+    let same = |row: &&Value| {
+        let argv: Vec<&Value> = list(&row["argv"]).collect();
+        argv.windows(2)
+            .any(|two| *two[0] == words[0] && *two[1] == words[1])
+    };
+    let done = desk.ran(label, talk, |done| list(done).filter(same).count() >= count)?;
+    let row = list(&done.reply()?).filter(same).nth(count - 1).cloned();
+    let row = row.ok_or_else(|| format!("コマンドがない: {words:?}"))?;
+    Ok(row["reply"].clone())
+}
+
 /// Fが読んだ、`count` 回目のBの様子と、`codex` から見たBの時刻。
 pub fn seen_line(t: &Trial, desk: &Desk, f: &Talk, b: &Talk, count: usize) -> Step<(Value, Value)> {
-    let shown = |row: &&Value| list(&row["argv"]).any(|arg| arg == "status");
-    let done = desk.ran(&format!("{count}回目の様子"), f, |done| {
-        list(done).filter(shown).count() >= count
-    })?;
-    let row = list(&done.reply()?).filter(shown).nth(count - 1).cloned();
-    let row = row.ok_or("様子がない")?["reply"]["data"]["items"][0].clone();
+    let label = format!("{count}回目の様子");
+    let status = nth_reply(desk, &label, f, ["thread", "status"], count)?;
+    let row = status["data"]["items"][0].clone();
     let whole = format!("acz:thread/{}", b.id());
     let label = format!("{count}回目のBの時刻");
     let resolved = read(t, "ai:codex", &label, &["resolve", &whole])?.reply()?;

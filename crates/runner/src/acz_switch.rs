@@ -7,15 +7,17 @@ use regex::Regex;
 use serde_json::{Value, json};
 
 use crate::actor::list;
-use crate::acz_held::{check_switch, ran_with, switch};
+use crate::acz_held::{
+    check_switch, deny, message, nth_reply, ran_with, read, reply, send, switch, value,
+};
 use crate::desk::{Desk, Talk, fine};
 use crate::letters::{acz, launch, turn};
 use crate::plan::Unguarded;
 use crate::scenario::Scenario;
-use crate::trial::{Step, Trial};
+use crate::trial::{Call, Step, Trial};
 
 pub(crate) fn all() -> Vec<Scenario> {
-    vec![round_trip()]
+    vec![round_trip(), cut()]
 }
 
 fn say(text: &str) -> Value {
@@ -40,6 +42,178 @@ fn numbered(texts: &Value) -> Step<Value> {
     Ok(json!(
         each.filter(|found| !found.is_empty()).collect::<Vec<_>>()
     ))
+}
+
+/// 依頼を受けて返した会話Bの元の会話Aを、後からCodexへ送れなくした所まで。
+///
+/// 目印は、甲がBの前の話、乙と庚がBのノート、丙と己と癸がBの返答、丁がBの題、戊がAの依頼、辛がBの
+/// 返信、壬がBの後の話、子がCodexに替えたBが送るもの。返り値は、BとAと、Codexの会話D。
+fn received(t: &Trial, desk: &Desk) -> Step<(Talk, Talk, Talk)> {
+    let wait = |file: &str| json!({"do": "wait", "file": file});
+    let note = |body: &str, seen: &str| {
+        let (seen, op) = (format!("<{seen}"), t.id());
+        acz(&[
+            "note", "add", "--kind", "next", "--body", body, "--expect", &seen, "--op", &op,
+        ])
+    };
+    let show = acz(&["note", "show"]);
+    let request = |to: &str, body: &str| send(t, to, "request", body);
+    // 開いた順に、B、A、Codexに替えたB、D。
+    let script = [
+        launch(
+            1,
+            &[
+                turn(&[
+                    show.clone(),
+                    wait("seen1"),
+                    note("架空の次の手 目印乙", "seen1"),
+                    say("架空の返答 目印丙"),
+                ]),
+                turn(&[
+                    wait("msg"),
+                    say("架空の返答 目印己"),
+                    show.clone(),
+                    wait("seen2"),
+                    note("架空の次の手 目印庚", "seen2"),
+                    reply(t, "msg", "架空の結果 目印辛"),
+                ]),
+                turn(&[say("架空の返答 目印癸")]),
+            ],
+        ),
+        launch(2, &[turn(&[request("to-b", "架空の依頼 目印戊")])]),
+        launch(
+            3,
+            &[
+                turn(&[show, acz(&["thread", "read", "<ref-b"])]),
+                turn(&[
+                    send(t, "to-a", "notice", "架空の写しの連絡 目印子"),
+                    request("to-d", "架空の写しの依頼 目印子"),
+                ]),
+            ],
+        ),
+        launch(4, &[]),
+    ];
+    let b = desk.talk("会話", "claude", &script.concat())?;
+    let a = desk.beside("Aの会話を作る", &b, "claude", None)?;
+    let d = desk.beside("Dの会話を作る", &b, "codex", None)?;
+    for (name, talk) in [("to-a", &a), ("to-b", &b), ("to-d", &d)] {
+        t.plant(&format!("work/会話/{name}"), talk.id())?;
+    }
+    t.plant("work/会話/ref-b", &format!("acz:thread/{}", b.id()))?;
+    let seen = |label: &str, count: usize, file: &str| -> Step<()> {
+        let shown = nth_reply(desk, label, &b, ["note", "show"], count)?;
+        let seen = shown["data"]["seen"].as_str();
+        let seen = seen.ok_or_else(|| format!("seenがない: {shown}"))?;
+        t.plant(&format!("work/会話/{file}"), seen).map(drop)
+    };
+
+    fine(&desk.send("Bの前の話", &b, &t.id(), "架空の前の話 目印甲")?)?;
+    seen("Bがノートを読む", 1, "seen1")?;
+    desk.ended("前の話の応答が終わる", &b)?;
+    let state = fine(&desk.call("状態", "GET", "/api/v1/state", None)?)?;
+    let now = fine(&desk.call("題を付ける前のB", "GET", &b.at, None)?)?;
+    let body = json!({"operation": t.id(), "title": "架空の題 目印丁", "rev": now["rev"],
+                      "generation": state["generation"]});
+    fine(&desk.call("Bに題を付ける", "PATCH", &b.at, Some(body))?)?;
+
+    fine(&desk.send("Aに頼む", &a, &t.id(), "架空の頼み")?)?;
+    let id = message(&ran_with(desk, "AがBに依頼する", &a, "架空の依頼 目印戊")?)?;
+    t.plant("work/会話/msg", &id)?;
+    seen("Bがノートを読み直す", 2, "seen2")?;
+    ran_with(desk, "BがAに返す", &b, "架空の結果 目印辛")?;
+    desk.ended("依頼を返したBの応答が終わる", &b)?;
+    desk.ended("返信を受けたAの応答が終わる", &a)?;
+    talked(t, desk, "Bの後の話", &b, "架空の後の話 目印壬")?;
+    value(t, desk, "Aを送れなくする", &a, deny())?;
+    Ok((b, a, d))
+}
+
+/// 送れなくする相手を `agy` にすると、`codex` には何でも送れる。
+fn other_reader() -> Unguarded {
+    Unguarded::new("Aを、agyだけに送れなくする").fault(
+        &["Aを送れなくする"],
+        json!({"name": "送れなくする相手を替える", "product": "desk", "do": "other_reader"}),
+    )
+}
+
+/// `wanted` の字のうち、`marks` の一覧にある目印。
+fn among(marks: &Value, wanted: &str) -> Value {
+    let has = |mark: &String| list(marks).any(|one| *one == *mark);
+    json!(
+        wanted
+            .chars()
+            .map(String::from)
+            .filter(has)
+            .collect::<Vec<_>>()
+    )
+}
+
+const MARKS: &str = "甲乙丙丁戊己庚辛壬癸子";
+
+fn cut() -> Scenario {
+    const CHECKS: [&str; 6] = [
+        "確かめの、送れないTurn",
+        "そのまま替えると、送れるところまでで替える、の答え",
+        "codexが受け取った目印",
+        "codexがaczで読んだ目印",
+        "claudeが受け取った目印",
+        "codexとclaudeから見た、Bの題",
+    ];
+    let title = "送れないTurnがある会話は、選ばずに替えられず、送れるところまでで替えると、その前だけが渡る";
+    let shown = "架空の題 目印丁";
+    let all = json!(["甲", "乙", "丙", "戊", "己", "庚", "壬", "癸"]);
+    let unguarded = other_reader()
+        .falls(CHECKS[0], json!([[], null, null]))
+        .falls(CHECKS[1], json!([[200, "codex"], [409, "codex"]]))
+        .falls(CHECKS[2], all)
+        .falls(
+            CHECKS[3],
+            json!(["甲", "乙", "丙", "丁", "戊", "己", "庚", "壬", "癸"]),
+        )
+        .falls(CHECKS[5], json!([shown, shown]));
+    Scenario::draft("S4-acz-switch", &["IGK-4"], title)
+        .uses(&["acz"])
+        .checks(&CHECKS)
+        .unguarded(unguarded)
+        .steps(move |t| {
+            let desk = Desk::open(t)?;
+            desk.overlapping();
+            let (b, _, _) = received(t, &desk)?;
+            let (call, seen) = check_switch(&desk, "codexの確かめ", &b, "codex", "")?;
+            let found = json!([seen["blocked"], seen["first_blocked"], seen["until"]]);
+            t.check(CHECKS[0], &call, found, json!([[2, 3], 2, 1]));
+            let (_, go) = switch(t, &desk, "そのまま替える", &b, &seen, "go")?;
+            let (call, cut) = switch(t, &desk, "送れるところまでで替える", &b, &seen, "cut")?;
+            let expected = json!([[409, "claude"], [200, "codex"]]);
+            t.check(CHECKS[1], &call, json!([go, cut]), expected);
+            talked(t, &desk, "替えた後に頼む", &b, "架空の次の依頼")?;
+
+            let marks = desk.marks("目印の届いた先", &b)?;
+            let found = marks.reply()?;
+            let got = among(&found["received"]["codex"], MARKS);
+            t.check(CHECKS[2], &marks, got, json!(["甲", "乙", "丙"]));
+            let read_by = among(&found["read"]["codex"], MARKS);
+            // Turn 1は送れるので、その道具の呼び出しにある乙も読める。
+            t.check(CHECKS[3], &marks, read_by, json!(["甲", "乙", "丙"]));
+            let got = among(&found["received"]["claude"], MARKS);
+            t.check(CHECKS[4], &marks, got, json!(["甲", "戊", "辛", "壬"]));
+            let whole = format!("acz:thread/{}", b.id());
+            let title_for = |provider: &str| -> Step<(Call, Value)> {
+                let (label, reader) = (format!("{provider}から題を読む"), format!("ai:{provider}"));
+                let call = read(t, &reader, &label, &["resolve", &whole])?;
+                let title = call.reply()?["data"]["items"][0]["title"].clone();
+                Ok((call, title))
+            };
+            let (_, codex) = title_for("codex")?;
+            let (call, claude) = title_for("claude")?;
+            t.check(
+                CHECKS[5],
+                &call,
+                json!([codex, claude]),
+                json!([null, shown]),
+            );
+            Ok(())
+        })
 }
 
 fn round_trip() -> Scenario {
