@@ -39,6 +39,7 @@ pub mod git_basis;
 pub mod hidden;
 pub mod http;
 pub mod index_kbp;
+pub mod index_links;
 pub mod index_wmh;
 pub mod indexing;
 pub mod init;
