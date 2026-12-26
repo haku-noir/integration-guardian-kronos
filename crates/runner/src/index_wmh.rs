@@ -199,5 +199,7 @@ pub fn all() -> Vec<Scenario> {
         hidden: HIDDEN,
         lost: LOST,
         lost_ops: "diff find history list resolve show",
+        marks: (&[], &[]),
+        allows: |draft| draft,
     })]
 }

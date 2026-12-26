@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use crate::actor::{Ask, list};
 use crate::plan::Unguarded;
 use crate::planted::Planted;
-use crate::scenario::Scenario;
+use crate::scenario::{Draft, Scenario};
 use crate::scenarios::Stage;
 use crate::staging::World;
 use crate::trial::{Call, Step, Trial};
@@ -21,6 +21,7 @@ const LEAKS: &str = "件ごとの、件の値より厳しいもの";
 const HIDDEN: &str = "件ごとの、伏せた項目";
 const OPS: &str = "漏れた読み方";
 const MISSING: &str = "本人の読み方で見つからない目印";
+const MARKS: &str = "件ごとの印";
 
 /// 件の名前と、空白で区切った中身。
 pub type Table = &'static [(&'static str, &'static str)];
@@ -40,26 +41,36 @@ pub struct Index {
     /// 守りを外したときに出る目印と、漏れる読み方。
     pub lost: Table,
     pub lost_ops: &'static str,
+    /// 守りがあるときの印と、守りを外したときの印。後が空なら、印は確かめない。
+    pub marks: (Table, Table),
+    /// 約束の一覧にない操作。
+    pub allows: fn(Draft) -> Draft,
 }
 
 type Sets = BTreeMap<String, BTreeSet<String>>;
 
-/// 件ごとの `hidden` を集める。伏せた題は、代わりに出た題も残す。
-fn hidden(node: &Value, name: &str, planted: &Planted, found: &mut Sets) {
+/// 件ごとの `hidden` と、付いた印を集める。伏せた題は、代わりに出た題も残す。
+fn gather(node: &Value, name: &str, planted: &Planted, hidden: &mut Sets, marks: &mut Sets) {
     match node {
         Value::Array(items) => items
             .iter()
-            .for_each(|item| hidden(item, name, planted, found)),
+            .for_each(|item| gather(item, name, planted, hidden, marks)),
         Value::Object(map) => {
             let own = node["ref"].as_str().map(|on| planted.name(on));
             let name = own.as_deref().unwrap_or(name);
             for field in list(&node["hidden"]).filter_map(Value::as_str) {
                 let title = node["title"].as_str().filter(|_| field == "title");
                 let field = title.map_or_else(|| field.to_owned(), |t| format!("title={t}"));
-                found.entry(name.to_owned()).or_default().insert(field);
+                hidden.entry(name.to_owned()).or_default().insert(field);
+            }
+            let conflict = (node["has_conflict"] == true).then_some("has_conflict");
+            let marked = list(&node["marks"]).filter_map(Value::as_str);
+            for mark in marked.chain(conflict) {
+                let row = marks.entry(name.to_owned()).or_default();
+                row.insert(mark.to_owned());
             }
             map.values()
-                .for_each(|one| hidden(one, name, planted, found));
+                .for_each(|one| gather(one, name, planted, hidden, marks));
         }
         _ => {}
     }
@@ -113,16 +124,26 @@ pub fn scenario(index_of: Index) -> Scenario {
     let row = json!({"name": about, "product": product, "contains": AUTOMATION, "times": "all",
                      "do": "rewrite_call", "env": {"set": {reader: "human"}},
                      "args": {"set": {"--as": ADMIN}}});
-    let unguarded = Unguarded::new(about)
-        .fault(&labels, row)
-        .falls(LEAKS, table(index_of.lost))
-        .falls(HIDDEN, json!({}))
-        .falls(OPS, index_of.lost_ops);
+    // 落ちるはずの確かめは、守りを外すと値の変わるものだけ。
+    let mut unguarded = Unguarded::new(about).fault(&labels, row);
+    let mut checks = vec![LEAKS, HIDDEN, OPS, MISSING];
+    if !index_of.lost.is_empty() {
+        unguarded = unguarded.falls(LEAKS, table(index_of.lost));
+        unguarded = unguarded.falls(OPS, index_of.lost_ops);
+    }
+    if !index_of.hidden.is_empty() {
+        unguarded = unguarded.falls(HIDDEN, json!({}));
+    }
+    let (kept_marks, lost_marks) = index_of.marks;
+    if !lost_marks.is_empty() {
+        unguarded = unguarded.falls(MARKS, table(lost_marks));
+        checks.push(MARKS);
+    }
     let mut draft = Scenario::draft(index_of.id, &["IGK-4"], index_of.title).uses(&["wmh"]);
     if product == "kbp" {
         draft = draft.uses(&["wmh", "kbp"]);
     }
-    let draft = draft.checks(&[LEAKS, HIDDEN, OPS, MISSING]);
+    let draft = (index_of.allows)(draft).checks(&checks);
     draft.unguarded(unguarded).steps(move |t| {
         let stage = Stage::new(t, product == "kbp")?;
         let mut world = World::new(&stage, product, index_of.sealing);
@@ -138,7 +159,7 @@ pub fn scenario(index_of: Index) -> Scenario {
         world.values()?;
         t.mark(AUTOMATION, Some(&automation))?;
         t.mark(ADMIN, Some(&stage.admin))?;
-        let (mut leaks, mut kept) = (Sets::new(), Sets::new());
+        let (mut leaks, mut kept, mut marks) = (Sets::new(), Sets::new(), Sets::new());
         let (mut ops, mut last) = (BTreeSet::new(), None::<Call>);
         for (read, label) in index_of.reads.iter().zip(&labels) {
             let words = world.fill(read)?;
@@ -147,7 +168,7 @@ pub fn scenario(index_of: Index) -> Scenario {
             let call = ask.run()?.succeeded()?;
             let reply = call.reply()?;
             // 対象を1つ指す呼び出しは、渡した参照が返事に出てよい。まとめて引くものは、除かない。
-            let one = ["links", "history", "diff"].contains(&words[0]);
+            let one = ["links", "history", "diff", "proposal"].contains(&words[0]);
             let asked: Vec<&str> = words.iter().copied().filter(|w| w.contains(':')).collect();
             let asked = if one { asked } else { Vec::new() };
             let mut found = world.planted.leaks(&reply, &asked);
@@ -171,7 +192,7 @@ pub fn scenario(index_of: Index) -> Scenario {
             let about = asked
                 .first()
                 .map_or_else(|| "件の外".to_owned(), |on| world.planted.name(on));
-            hidden(&reply, &about, &world.planted, &mut kept);
+            gather(&reply, &about, &world.planted, &mut kept, &mut marks);
             last = Some(call);
         }
         let last = last.ok_or("読み方がない")?;
@@ -180,6 +201,9 @@ pub fn scenario(index_of: Index) -> Scenario {
         t.check(HIDDEN, &last, told(&kept), table(index_of.hidden));
         t.check(OPS, &last, ops, "");
         t.check(MISSING, &last, world.missing()?, json!([]));
+        if !lost_marks.is_empty() {
+            t.check(MARKS, &last, told(&marks), table(kept_marks));
+        }
         Ok(())
     })
 }
