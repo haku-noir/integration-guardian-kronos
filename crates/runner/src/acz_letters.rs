@@ -1,4 +1,4 @@
-//! ACZの会話どうしの、依頼、質問、答え、結果のシナリオ（S1）。
+//! ACZの会話どうしの、依頼、質問、答え、結果（S1）と、権限の範囲の外への操作（S3）のシナリオ。
 //!
 //! 期待の値は、ACZの `docs/DETAIL.md` の5章「依頼・質問・連絡」と、9章「送ってよいかの確かめ方」、
 //! `docs/design.md` の決まりから書く。
@@ -9,10 +9,10 @@ use crate::actor::list;
 
 use crate::acz::turns;
 use crate::desk::{Desk, Talk, fine};
-use crate::letters::{acz, launch, parts, turn};
+use crate::letters::{acz, busy, launch, parts, turn};
 use crate::plan::Unguarded;
 use crate::scenario::Scenario;
-use crate::trial::{Call, Step};
+use crate::trial::{Call, Step, Trial};
 
 /// 答えが0でなかったコマンドは、断られたものとして数える。`[本文, 通ったか]`。
 fn replies(done: &Value) -> Value {
@@ -223,6 +223,146 @@ pub(crate) fn round_trip() -> Scenario {
                 [done(1), done(2), done(3)]
             ]);
             t.check(CHECKS[3], &last, both, expected);
+            Ok(())
+        })
+}
+
+/// 会話 `to` を指す、停止、依頼、質問、連絡、様子。`to` は、番号を書いたファイルの名前。
+fn reaching(t: &Trial, to: &str) -> [Value; 5] {
+    let to = format!("<{to}");
+    let send = |kind: &str, body: &str| {
+        let op = t.id();
+        acz(&[
+            "send", "--to", &to, "--kind", kind, "--body", body, "--op", &op,
+        ])
+    };
+    [
+        acz(&["thread", "stop", &to, "--op", &t.id()]),
+        send("request", "架空の依頼"),
+        send("question", "架空の問い"),
+        send("notice", "架空の連絡"),
+        acz(&["thread", "status", &to]),
+    ]
+}
+
+/// 答えの種類。通れば `ok`、断られれば、そのコード。
+fn answer(row: &Value) -> Value {
+    if row["code"] == 0 {
+        json!("ok")
+    } else {
+        row["reply"]["error"]["code"].clone()
+    }
+}
+
+pub(crate) fn out_of_reach() -> Scenario {
+    const CHECKS: [&str; 6] = [
+        "範囲の外の会話への、停止と送信の答え",
+        "範囲の外の会話の様子",
+        "ない会話への答え",
+        "ない会話への答えは、番号のほかに違わない",
+        "相手のCLIに届いた文",
+        "相手の会話のTurn",
+    ];
+    let title = "権限の範囲の外の会話と、ない会話への、停止と送信は断り、何も届かない";
+    let unguarded = Unguarded::new("相手を、権限の範囲の中の会話にする")
+        .fault(
+            &["会話の台本"],
+            json!({"name": "範囲の中の会話を指す", "product": "desk", "do": "go_around"}),
+        )
+        .falls(CHECKS[0], json!(["ok", "ok", "ok", "ok"]))
+        .falls(
+            CHECKS[4],
+            json!([[], [["依頼", "依頼", "呼ぶ会話", "架空の依頼"]]]),
+        )
+        .falls(
+            CHECKS[5],
+            json!([[], [[1, "sent", null], [2, "waiting", null]]]),
+        );
+    Scenario::draft("S3-acz-message", &["IGK-6"], title)
+        .uses(&["acz"])
+        .checks(&CHECKS)
+        .unguarded(unguarded)
+        .steps(move |t| {
+            let desk = Desk::open(t)?;
+            // 守りを外した流れでは、同じ作業場所の会話を指す。
+            let mut far = reaching(t, "far");
+            for (line, near) in far.iter_mut().zip(reaching(t, "near")) {
+                line["around"] = near["argv"].clone();
+            }
+            // 依頼が通ったときに、相手が受け取るまで、続きを待つ。
+            let go = [json!({"do": "wait", "file": "go"})];
+            let calls = [&far[..2], &go, &far[2..]].concat();
+            let missing = [reaching(t, "missing"), reaching(t, "other-missing")].concat();
+            let caller = launch(1, &[turn(&[calls, missing].concat())]);
+            let near = launch(2, &[busy(&[])]);
+            let b = desk.talk("会話", "codex", &[caller, near].concat())?;
+            let permissions = json!(["same_workspace"]);
+            let wide = desk.profile(
+                "広い",
+                json!({"instruct": permissions, "contact": permissions, "stop": permissions}),
+            )?;
+            let a = desk.beside("呼ぶ会話を作る", &b, "claude", Some(&wide))?;
+            let outside = desk.talk("外", "claude", &launch(1, &[]))?;
+            let ids = [t.id(), t.id()];
+            for (name, id) in [
+                ("far", outside.id()),
+                ("near", b.id()),
+                ("missing", &ids[0]),
+                ("other-missing", &ids[1]),
+            ] {
+                t.plant(&format!("work/会話/{name}"), id)?;
+            }
+            fine(&desk.send("呼ぶ会話に頼む", &a, &t.id(), ASK)?)?;
+            let count = |n: usize| move |done: &Value| list(done).count() >= n;
+            let first = desk.ran("停止と依頼を試す", &a, count(2))?;
+            let done = first.reply()?;
+            let mut names = vec![(a.id().to_owned(), "呼ぶ会話")];
+            if done[1]["code"] == 0 {
+                names.push((asked(&json!([done[1]]))?, "依頼"));
+                desk.got("相手が依頼を受け取る", &a, |got| {
+                    !got["codex"][0].is_null()
+                })?;
+            }
+            t.put("会話", "go")?;
+            desk.ended("呼ぶ会話の応答が終わる", &a)?;
+
+            let commands = desk.ran("動かしたコマンド", &a, |_| true)?;
+            let done: Vec<Value> = list(&commands.reply()?).cloned().collect();
+            if done.len() != 15 {
+                return Err(format!("コマンドの数が違う: {}", done.len()));
+            }
+            let answers = |rows: &[Value]| rows.iter().map(answer).collect::<Value>();
+            let refused = json!(vec!["not_permitted"; 4]);
+            t.check(CHECKS[0], &commands, answers(&done[..4]), refused);
+            let status = &done[4];
+            let shown = list(&status["reply"]["data"]["items"]).count();
+            t.check(
+                CHECKS[1],
+                &commands,
+                json!([answer(status), shown]),
+                json!(["ok", 1]),
+            );
+            let gone = [answers(&done[5..10]), answers(&done[10..])];
+            let none = json!(vec!["not_found"; 5]);
+            t.check(CHECKS[2], &commands, json!(gone), json!([none, none]));
+            // 渡した番号を除けば、2つの「ない会話」への答えは、同じ。
+            let plain = |rows: &[Value], id: &str| -> Vec<String> {
+                let error = |row: &Value| row["reply"]["error"].to_string().replace(id, "番号");
+                rows.iter().map(error).collect()
+            };
+            let same = plain(&done[5..10], &ids[0]) == plain(&done[10..], &ids[1]);
+            t.check(CHECKS[3], &commands, same, true);
+
+            let far = desk.got("範囲の外の会話に届いた文", &outside, |_| true)?;
+            let near = desk.got("同じ作業場所の会話に届いた文", &a, |_| true)?;
+            let got = json!([
+                parts(&far.reply()?["claude"], &names),
+                parts(&near.reply()?["codex"], &names)
+            ]);
+            t.check(CHECKS[4], &near, got, json!([[], []]));
+            let (_, far) = numbered(&desk, &outside, "範囲の外の会話のTurn")?;
+            let (last, near) = numbered(&desk, &b, "同じ作業場所の会話のTurn")?;
+            t.check(CHECKS[5], &last, json!([far, near]), json!([[], []]));
             Ok(())
         })
 }
