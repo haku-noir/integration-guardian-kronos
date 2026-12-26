@@ -23,7 +23,7 @@ fn say(text: &str) -> Value {
 }
 
 /// 利用者が入力して、応答が終わるまで待つ。
-fn talked(t: &Trial, desk: &Desk, label: &str, talk: &Talk, text: &str) -> Step<()> {
+pub(crate) fn talked(t: &Trial, desk: &Desk, label: &str, talk: &Talk, text: &str) -> Step<()> {
     fine(&desk.send(label, talk, &t.id(), text)?)?;
     desk.ended(&format!("{label}：応答が終わる"), talk)?;
     Ok(())
