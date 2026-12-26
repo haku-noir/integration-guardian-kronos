@@ -28,6 +28,7 @@ pub mod freeze;
 pub mod gate;
 pub mod hidden;
 pub mod http;
+pub mod indexing;
 pub mod init;
 pub mod letters;
 pub mod marks;
