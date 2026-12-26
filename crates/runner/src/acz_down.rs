@@ -104,7 +104,7 @@ fn flow(t: &Trial) -> Step<()> {
         launch(2, &[turn(&[request])]),
     ];
     let b = desk.talk("会話", "codex", &script.concat())?;
-    fine(&desk.send("Bを始める", &b, &t.id(), "架空の始め")?)?;
+    desk.say("Bを始める", &b, "架空の始め", || Ok(true))?;
     desk.ended("Bの始めの応答が終わる", &b)?;
     let who = actor(&desk, "Bの担当", &b)?;
     let input = json!({"title": "架空の写真整理 目印甲", "purpose": "架空の目的 目印乙",

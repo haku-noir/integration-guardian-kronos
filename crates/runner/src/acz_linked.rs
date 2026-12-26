@@ -77,17 +77,14 @@ pub fn latest(t: &Trial, talk: &Talk, words: &str) -> Step<Option<String>> {
 }
 
 /// 文を送り、応答が終わるか、確認待ちで止まるまで待つ。返すのは、Codexに届いた入力。混んでACZが
-/// WMHを読むのを打ち切った入力は、見ずに送り直す。`both` なら、中継役がKBPを断る間に、KBPを打ち切った
-/// 入力も見ない。
+/// WMHを読むのを打ち切った入力は、見ずに送り直す。`both` なら、KBPを打ち切った入力も見ない。
 pub fn told(t: &Trial, desk: &Desk, talk: &Talk, text: &str, both: bool) -> Step<Option<String>> {
-    desk.post(talk, text)?;
     let read = || latest(t, talk, text);
-    desk.resend(text, talk, text, || {
-        let kbp = both && t.faulted("kbp", "match")?;
+    desk.say(text, talk, text, || {
         let late = |input: &str| {
             let late =
                 |product| input.contains(&format!("{product} の返事が、決めた時間に届かない"));
-            late("wmh") || (kbp && late("kbp"))
+            late("wmh") || (both && late("kbp"))
         };
         Ok(read()?.is_some_and(|input| !late(&input)))
     })?;

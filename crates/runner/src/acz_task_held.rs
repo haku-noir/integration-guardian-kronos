@@ -193,7 +193,6 @@ fn flow(t: &Trial) -> Step<()> {
     judge_reader(t, &desk, &c)?;
 
     let e = beside("E", "codex")?;
-    talk("Eに頼む", &e, CONSULT)?;
     let arrived = || {
         let inputs = fake::by_provider(t.place, &e.folder)?;
         let told = list(&inputs["codex"]).filter_map(Value::as_str);
@@ -202,7 +201,7 @@ fn flow(t: &Trial) -> Step<()> {
             .any(|text| text.contains("目印子"));
         Ok(got && !t.answered("kbp", "match", CONSULT)?.is_empty())
     };
-    desk.resend("Eに知識が届く", &e, CONSULT, arrived)?;
+    desk.say("Eに知識が届く", &e, CONSULT, arrived)?;
     judge_codex(t, &desk, &e, [&hidden, &opened])
 }
 

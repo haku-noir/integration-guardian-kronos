@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use crate::actor::list;
 use crate::acz_held::confirming;
 use crate::fake::{self, FAKES};
 use crate::http::{Answer, Port, Secret};
@@ -354,18 +355,12 @@ impl<'t> Desk<'t> {
         self.until(label, &talk.at, idle)
     }
 
-    /// 文を送る。返事のTurnの番号は、送り直した回数で変わるので、記録に残さない。
-    pub fn post(&self, talk: &Talk, text: &str) -> Step<()> {
-        let body = json!({"operation": self.t.id(), "text": text});
-        let path = format!("{}/inputs", talk.at);
-        self.port
-            .call(Some(&*self.key), "POST", &path, Some(&body))?;
-        Ok(())
-    }
-
-    /// 応答が終わるのを待ち、`ready` でなければ、同じ文を送り直す。確認待ちで止まれば、そこで戻る。何回要るかは混み具合で変わるので、
-    /// 送り直しは記録に残さない。混雑が続く間は、間を延ばして、呼び出し1回の上限の時間まで続ける。
-    pub fn resend(
+    /// 文を送り、届いて応答が終わるのを待つ。`ready` でなければ、同じ文を送り直し、確認待ちで止まれば
+    /// そこで戻る。何回要るかは混み具合で変わるので、記録に残さない。混雑が続く間は、間を延ばして、
+    /// 呼び出し1回の上限の時間まで続ける。
+    ///
+    /// 準備の間も、会話の行は待ちも送信中も示さないので、偽のプロバイダに届いたことまで見る。
+    pub fn say(
         &self,
         label: &str,
         talk: &Talk,
@@ -375,14 +370,27 @@ impl<'t> Desk<'t> {
         let call = |method, path: &str, body: Option<&Value>| {
             self.port.call(Some(&*self.key), method, path, body)
         };
+        let arrived = || -> Step<usize> {
+            let inputs = fake::by_provider(self.t.place, &talk.folder)?;
+            let texts = inputs.as_object().into_iter().flatten();
+            let texts = texts.flat_map(|(_, texts)| list(texts));
+            Ok(texts
+                .filter(|one| one.as_str().is_some_and(|one| one.contains(text)))
+                .count())
+        };
         let last = Instant::now() + self.port.limit;
         let mut tried = 0;
         loop {
             tried += 1;
+            let before = arrived()?;
+            let body = json!({"operation": self.t.id(), "text": text});
+            call("POST", &format!("{}/inputs", talk.at), Some(&body))?;
             let end = Instant::now() + self.port.limit;
             let held = loop {
+                // 届いたかを先に見る。後で見ると、届く前の行を、終わった後とみなす。
+                let there = arrived()? > before;
                 let now = call("GET", &talk.at, None)?.body;
-                if idle(&now) || confirming(&now) {
+                if confirming(&now) || (there && idle(&now)) {
                     break confirming(&now);
                 }
                 if Instant::now() >= end {
@@ -397,7 +405,6 @@ impl<'t> Desk<'t> {
                 return Err(format!("「{label}」にならないまま、{tried}回送った"));
             }
             thread::sleep(Duration::from_secs(tried.min(10)));
-            self.post(talk, text)?;
         }
     }
 
