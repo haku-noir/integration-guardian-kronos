@@ -17,7 +17,7 @@ use crate::sends::first;
 use crate::trial::{Step, Trial};
 
 pub(crate) fn all() -> Vec<Scenario> {
-    vec![down()]
+    vec![down(), dated()]
 }
 
 const CHECKS: [&str; 5] = [
@@ -39,21 +39,12 @@ const UNREAD: &str = "（取得できなかった：中継役が起こした断�
 
 fn down() -> Scenario {
     let title = "読めない間は前の版に断りを添え、戻れば読み直し、知った厳しい値は守る";
-    let refuse = |name: &str, product: &str, op: &str, mark: &str| {
-        json!({"name": name, "product": product, "op": op, "contains": mark, "do": "refuse",
-               "code": "unavailable", "times": "all"})
-    };
     let agy = json!({"name": "送れない相手を替える", "product": "wmh", "op": "visibility",
         "do": "rewrite_call", "input": {"set": {"$.ai": {"all": "allow", "except": {"agy": "deny"}}}}});
     let unguarded = Unguarded::new("読むのを断らず、Taskはcodexでなくagyに送れなくする")
         .without("briefを断る")
         .without("matchを断る")
-        // 守りを外す前の比べ方は、ここで終わる。
-        .fault(
-            &[TASK],
-            json!({"name": "起票を1ミリ秒待たせる", "product": "wmh", "op": "task add",
-                   "do": "delay", "when": "call", "ms": 1}),
-        )
+        .fault(&[TASK], paused())
         .fault(&[TIGHTEN], agy)
         .falls(CHECKS[0], json!([null, 1]))
         .falls(CHECKS[2], json!([null, false, false]))
@@ -67,6 +58,18 @@ fn down() -> Scenario {
         .steps(flow)
 }
 
+/// 中継役が、呼び出しを断る行。
+fn refuse(name: &str, product: &str, op: &str, mark: &str) -> Value {
+    json!({"name": name, "product": product, "op": op, "contains": mark, "do": "refuse",
+           "code": "unavailable", "times": "all"})
+}
+
+/// 守りを外す前の比べ方を終える、進行役の呼び出し。
+fn paused() -> Value {
+    json!({"name": "起票を1ミリ秒待たせる", "product": "wmh", "op": "task add",
+           "do": "delay", "when": "call", "ms": 1})
+}
+
 /// Codexに届いた入力のうち、`words` があるものの数。
 fn count(t: &Trial, talk: &Talk, words: &str) -> Step<usize> {
     let inputs = crate::fake::by_provider(t.place, &talk.folder)?;
@@ -74,7 +77,16 @@ fn count(t: &Trial, talk: &Talk, words: &str) -> Step<usize> {
     Ok(texts.filter(|text| text.contains(words)).count())
 }
 
-fn flow(t: &Trial) -> Step<()> {
+/// つないだ場所と、担当がBのTask。Aは、まだ依頼を送っていない。
+struct Arranged<'t> {
+    stage: Stage<'t>,
+    desk: Desk<'t>,
+    a: Talk,
+    b: Talk,
+    task: String,
+}
+
+fn arranged<'t>(t: &'t Trial<'t>) -> Step<Arranged<'t>> {
     let stage = Stage::new(t, true)?;
     let (desk, linked) = link(t, &stage)?;
     for call in &linked {
@@ -114,26 +126,50 @@ fn flow(t: &Trial) -> Step<()> {
     let a = desk.beside("Aの会話を作る", &b, "claude", None)?;
     t.plant("work/会話/task", &task)?;
     t.plant("work/会話/to-b", b.id())?;
+    Ok(Arranged {
+        stage,
+        desk,
+        a,
+        b,
+        task,
+    })
+}
 
+/// Aに依頼を送らせる。
+fn requested(t: &Trial, desk: &Desk, a: &Talk) -> Step<()> {
+    fine(&desk.send("Aに頼む", a, &t.id(), "架空の頼み")?)?;
+    let sent = ran_with(desk, "Aの依頼の返事", a, "架空の補足")?;
+    t.plant("work/会話/msg", &message(&sent)?).map(drop)
+}
+
+/// 催促が届いたか。届くまで待てば、受け手の依頼の応答は終わっている。
+fn reminded(t: &Trial, b: &Talk) -> bool {
+    count(t, b, "ACZからの知らせ").is_ok_and(|n| n > 0)
+}
+
+fn flow(t: &Trial) -> Step<()> {
+    let Arranged {
+        stage,
+        desk,
+        a,
+        b,
+        task,
+    } = arranged(t)?;
     t.mark(BRIEF, ON)?;
-    fine(&desk.send("Aに頼む", &a, &t.id(), "架空の頼み")?)?;
-    let sent = ran_with(&desk, "Aの依頼の返事", &a, "架空の補足")?;
-    t.plant("work/会話/msg", &message(&sent)?)?;
-    // 催促が届くまで待てば、受け手の応答は終わっている。
-    let reminded = || count(t, &b, "ACZからの知らせ").is_ok_and(|n| n > 0);
+    requested(t, &desk, &a)?;
     let held =
         |now: &Value| crate::actor::list(&now["holds"]).any(|hold| hold["reason"] == "materials");
     // 混んで打ち切られただけの確認待ちは、数えない。
     let refused = || t.faulted("wmh", "brief").unwrap_or(false);
     let call = desk.until("Bが止まる", &b.at, |now| {
-        (held(now) && refused()) || (reminded() && idle(now))
+        (held(now) && refused()) || (reminded(t, &b) && idle(now))
     })?;
     let reason = call.reply()?["holds"][0]["reason"].clone();
     let found = json!([reason, count(t, &b, "目印乙")?]);
     t.check(CHECKS[0], &call, found, json!(["materials", 0]));
 
     t.mark(BRIEF, None)?;
-    let call = desk.until("Bに渡る", &b.at, |now| reminded() && idle(now))?;
+    let call = desk.until("Bに渡る", &b.at, |now| reminded(t, &b) && idle(now))?;
     t.check(CHECKS[1], &call, json!(count(t, &b, "目印乙")?), json!(1));
     later(t, &desk, &stage, &b, &task)
 }
@@ -174,4 +210,77 @@ fn later(t: &Trial, desk: &Desk, stage: &Stage, b: &Talk, task: &str) -> Step<()
     let expected = json!(["confirm_send", "confirm_send", false]);
     t.check(CHECKS[4], &call, found, expected);
     Ok(())
+}
+
+const DATED: [&str; 1] = ["TaskとKBPを読めない間の送りで、warningsに時刻がある"];
+
+fn dated() -> Scenario {
+    let title = "読めない間に送ると、いつ確かめた値かを warnings に示す";
+    let unguarded = Unguarded::new("読むのを断らない")
+        .without("briefを断る")
+        .without("matchを断る")
+        .fault(&[TASK], paused())
+        .falls(DATED[0], json!(false));
+    timed(Scenario::draft("S6-acz-link-time", &["IGK-6"], title))
+        .uses(&["wmh", "kbp", "acz"])
+        .checks(&DATED)
+        .fault(&[BY_PRODUCT], refuse("briefを断る", "wmh", "brief", BRIEF))
+        .fault(&[BY_PRODUCT], refuse("matchを断る", "kbp", "match", MATCH))
+        .unguarded(unguarded)
+        .steps(timing)
+}
+
+/// どこかの `warnings` に、日時があるか。
+fn has_time(reply: &Value) -> bool {
+    let time = |value: &Value| {
+        let text = value.to_string();
+        let shape = "0000-00-00T00:00";
+        text.as_bytes().windows(shape.len()).any(|part| {
+            let same = |(c, s): (&u8, u8)| {
+                if s == b'0' {
+                    c.is_ascii_digit()
+                } else {
+                    *c == s
+                }
+            };
+            part.iter().zip(shape.bytes()).all(same)
+        })
+    };
+    match reply {
+        Value::Object(map) => map
+            .iter()
+            .any(|(key, value)| (key == "warnings" && time(value)) || has_time(value)),
+        Value::Array(items) => items.iter().any(has_time),
+        _ => false,
+    }
+}
+
+fn timing(t: &Trial) -> Step<()> {
+    let Arranged { desk, a, b, .. } = arranged(t)?;
+    requested(t, &desk, &a)?;
+    desk.until("Bに渡る", &b.at, |now| reminded(t, &b) && idle(now))?;
+    t.mark(BRIEF, ON)?;
+    t.mark(MATCH, ON)?;
+    let sent = desk.send("読めない間に送る", &b, &t.id(), "架空の写真整理の続き")?;
+    // 混むと、中継役が断る前にACZが打ち切る。断りが届くまで、同じ文を送り直す。
+    told(t, &desk, &b, "架空の写真整理の続き", true)?;
+    let row = desk.ended("読めない間のB", &b)?;
+    // 画面の口のどこに `warnings` を置くかは、約束で決まらないので、送りに関わる返事を全部見る。
+    // Turnの一覧は、送り直した回数で変わるので、初めに送ったTurnの分を読む。
+    let path = format!("{}/turns/4/given", b.at);
+    let given = desk.call("Bに渡したもの", "GET", &path, None)?;
+    let seen = [fine(&sent)?, row.reply()?.clone(), fine(&given)?];
+    let found = seen.iter().any(has_time);
+    t.check(DATED[0], &row, json!(found), json!(true));
+    Ok(())
+}
+
+#[test]
+fn only_times_inside_warnings_count() {
+    let at = "2030-04-01T10:20:00.000Z";
+    assert!(has_time(
+        &json!({"items": [{"warnings": [{"message": format!("{at} に確かめた")}]}]})
+    ));
+    assert!(!has_time(&json!({"at": at, "warnings": []})));
+    assert!(!has_time(&json!({"warnings": ["今は確かめられない"]})));
 }
