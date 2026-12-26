@@ -8,11 +8,13 @@ use crate::actor::list;
 use crate::acz_crowd::crowded;
 use crate::acz_exit::exited;
 use crate::acz_freeze::{frozen, killed};
-use crate::acz_products::touched;
+use crate::acz_products::{linked, touched};
 use crate::acz_push::{granted, pushed};
 use crate::acz_push_found::found;
 use crate::acz_push_killed;
 use crate::acz_switch;
+use crate::acz_task;
+use crate::acz_task_held;
 use crate::acz_tighten;
 use crate::acz_withheld;
 use crate::desk::{Desk, Talk, fine};
@@ -42,6 +44,9 @@ pub fn all() -> Vec<Scenario> {
     all.extend(acz_switch::all());
     all.extend(acz_tighten::all());
     all.extend(acz_withheld::all());
+    all.extend(acz_task::all());
+    all.extend(acz_task_held::all());
+    all.push(linked());
     all
 }
 

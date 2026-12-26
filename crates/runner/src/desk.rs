@@ -102,6 +102,8 @@ impl<'t> Desk<'t> {
         let limit = t.limits().call();
         let number = configure(t.place)?;
         let port = Port { number, limit };
+        // エージェントの環境変数に、待ち受けの番号が入る。
+        t.learn(&format!("127.0.0.1:{number}"));
         run(t, "ACZのデータを作る", SERVER, &["--create"])?;
         let server = Cell::new(start(t, "ACZを起動する", number)?);
         let (link, noise) = run(t, "リンクを作る", "acz", &["open", "--print"])?;
@@ -307,6 +309,8 @@ impl<'t> Desk<'t> {
         let made = reply["items"][0]["ref"].as_str();
         let id = made.and_then(|made| made.rsplit_once('/'));
         let id = id.ok_or_else(|| format!("{label}の参照がない: {reply}"))?;
+        // 会話の番号は、つないだ製品の呼び出しで、パスの中にも出る。
+        self.t.learn(id.1);
         Ok(id.1.to_owned())
     }
 
@@ -349,6 +353,41 @@ impl<'t> Desk<'t> {
         self.until(label, &talk.at, idle)
     }
 
+    /// 応答が終わるのを待ち、`ready` でなければ、同じ文を送り直す。何回要るかは混み具合で変わるので、
+    /// 送り直しは記録に残さない。混雑が続く間は、間を延ばして、呼び出し1回の上限の時間まで続ける。
+    pub fn resend(
+        &self,
+        label: &str,
+        talk: &Talk,
+        text: &str,
+        ready: impl Fn() -> Step<bool>,
+    ) -> Step<()> {
+        let call = |method, path: &str, body: Option<&Value>| {
+            self.port.call(Some(&*self.key), method, path, body)
+        };
+        let last = Instant::now() + self.port.limit;
+        let mut tried = 0;
+        loop {
+            tried += 1;
+            let end = Instant::now() + self.port.limit;
+            while !idle(&call("GET", &talk.at, None)?.body) {
+                if Instant::now() >= end {
+                    return Err(format!("時間切れ: 「{label}」の応答が終わらない"));
+                }
+                thread::sleep(PAUSE);
+            }
+            if ready()? {
+                return Ok(());
+            }
+            if Instant::now() >= last {
+                return Err(format!("「{label}」にならないまま、{tried}回送った"));
+            }
+            thread::sleep(Duration::from_secs(tried.min(10)));
+            let body = json!({"operation": self.t.id(), "text": text});
+            call("POST", &format!("{}/inputs", talk.at), Some(&body))?;
+        }
+    }
+
     /// 偽のプロバイダが受け取ったものと、`acz` で読んだものにある目印（[`fake::marks`]）。
     pub fn marks(&self, label: &str, talk: &Talk) -> Step<Call> {
         self.fake(label, talk, fake::marks, |_| true)
@@ -376,7 +415,8 @@ impl<'t> Desk<'t> {
         self.fake(label, talk, fake::commands, ready)
     }
 
-    fn fake(
+    /// 偽のプロバイダの記録を `of` で読み、`ready` になるまで待つ。
+    pub fn fake(
         &self,
         label: &str,
         talk: &Talk,
