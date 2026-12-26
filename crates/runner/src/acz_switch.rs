@@ -194,7 +194,7 @@ fn cut() -> Scenario {
             let got = among(&found["received"]["codex"], MARKS);
             t.check(CHECKS[2], &marks, got, json!(["甲", "乙", "丙"]));
             let read_by = among(&found["read"]["codex"], MARKS);
-            // Turn 1は送れるので、その道具の呼び出しにある乙も読める。
+            // 乙は、替えた後のTurnの入力に、送れる版のノートとして入っている。道具の呼び出しは返らない。
             t.check(CHECKS[3], &marks, read_by, json!(["甲", "乙", "丙"]));
             let got = among(&found["received"]["claude"], MARKS);
             t.check(CHECKS[4], &marks, got, json!(["甲", "戊", "辛", "壬"]));
