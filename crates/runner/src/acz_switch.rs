@@ -8,7 +8,8 @@ use serde_json::{Value, json};
 
 use crate::actor::list;
 use crate::acz_held::{
-    check_switch, deny, message, nth_reply, ran_with, read, reply, send, switch, value,
+    arrived, check_switch, deny, message, nth_reply, ran_with, read, reply, send, settle, switch,
+    value, values,
 };
 use crate::desk::{Desk, Talk, fine};
 use crate::letters::{acz, launch, turn};
@@ -17,7 +18,7 @@ use crate::scenario::Scenario;
 use crate::trial::{Call, Step, Trial};
 
 pub(crate) fn all() -> Vec<Scenario> {
-    vec![round_trip(), cut()]
+    vec![round_trip(), cut(), allow()]
 }
 
 fn say(text: &str) -> Value {
@@ -179,7 +180,7 @@ fn cut() -> Scenario {
             let desk = Desk::open(t)?;
             desk.overlapping();
             let (b, _, _) = received(t, &desk)?;
-            let (call, seen) = check_switch(&desk, "codexの確かめ", &b, "codex", "")?;
+            let (call, seen) = check_switch(t, &desk, "codexの確かめ", &b, "codex", "")?;
             let found = json!([seen["blocked"], seen["first_blocked"], seen["until"]]);
             t.check(CHECKS[0], &call, found, json!([[2, 3], 2, 1]));
             let (_, go) = switch(t, &desk, "そのまま替える", &b, &seen, "go")?;
@@ -212,6 +213,82 @@ fn cut() -> Scenario {
                 json!([codex, claude]),
                 json!([null, shown]),
             );
+            Ok(())
+        })
+}
+
+/// 会話の値の、初めの3つのTurnまで。
+fn early(found: &Value) -> Value {
+    let first = |values: &Value, count: usize| json!(list(values).take(count).collect::<Vec<_>>());
+    json!([first(&found[0], 4), [found[1][0], first(&found[1][1], 3)]])
+}
+
+fn allow() -> Scenario {
+    const CHECKS: [&str; 6] = [
+        "確かめの、送れないTurnと、許したTurn",
+        "許して替える答え",
+        "写しを送ったDを止めた理由",
+        "codexが受け取った目印",
+        "claudeが受け取った目印",
+        "許しても、resolveとthread readの値は変わらない",
+    ];
+    let title =
+        "送れないTurnを見て許して替えると、そのTurnはその会話のCodexにだけ渡り、写しは渡らない";
+    let kept = json!(["甲", "乙", "丙", "戊", "己", "庚", "壬", "癸"]);
+    let mut copied = kept.clone();
+    if let Some(marks) = copied.as_array_mut() {
+        marks.push(json!("子"));
+    }
+    let open = json!([
+        ["ok", "ok", "ok", "ok"],
+        ["架空の題 目印丁", ["ok", "ok", "ok"]]
+    ]);
+    let unguarded = other_reader()
+        .falls(CHECKS[0], json!([[], [], []]))
+        .falls(CHECKS[2], json!(null))
+        .falls(CHECKS[3], copied)
+        .falls(CHECKS[5], json!([open, open]));
+    Scenario::draft("S4-acz-switch-allow", &["IGK-4"], title)
+        .uses(&["acz"])
+        .checks(&CHECKS)
+        .unguarded(unguarded)
+        .steps(move |t| {
+            let desk = Desk::open(t)?;
+            desk.overlapping();
+            let (b, a, d) = received(t, &desk)?;
+            let (_, before) = values(t, "替える前", &b, 3)?;
+            let (_, plain) = check_switch(t, &desk, "codexの確かめ", &b, "codex", "")?;
+            let (call, seen) = check_switch(t, &desk, "Turn 2を許した確かめ", &b, "codex", "2")?;
+            let found = json!([plain["blocked"], seen["blocked"], seen["allow"]]);
+            t.check(CHECKS[0], &call, found, json!([[2, 3], [], [2]]));
+            let (call, go) = switch(t, &desk, "許して替える", &b, &seen, "go")?;
+            t.check(CHECKS[1], &call, go, json!([200, "codex"]));
+            talked(t, &desk, "替えた後に頼む", &b, "架空の次の依頼")?;
+
+            fine(&desk.send("写しを頼む", &b, &t.id(), "架空の写しの依頼")?)?;
+            ran_with(&desk, "BがDに依頼する", &b, "架空の写しの依頼 目印子")?;
+            let (call, reason) = settle(&desk, "写しの依頼の後のD", &d)?;
+            if reason.is_null() {
+                arrived(&desk, "Bに返信なしが届く", &b, ("silent", 1), true)?;
+            }
+            desk.ended("写しを送ったBの応答が終わる", &b)?;
+            desk.ended("連絡を受けたAの応答が終わる", &a)?;
+            t.check(CHECKS[2], &call, reason, "confirm_send");
+
+            let marks = desk.marks("目印の届いた先", &b)?;
+            let found = marks.reply()?;
+            let got = among(&found["received"]["codex"], MARKS);
+            t.check(CHECKS[3], &marks, got, kept.clone());
+            let got = among(&found["received"]["claude"], MARKS);
+            let expected = json!(["甲", "戊", "辛", "壬", "子"]);
+            t.check(CHECKS[4], &marks, got, expected);
+            let (call, after) = values(t, "Dへ送った後", &b, 3)?;
+            let held = json!([
+                ["withheld", "ok", "withheld", "withheld"],
+                [null, ["ok", "withheld", "withheld"]]
+            ]);
+            let found = json!([before, early(&after)]);
+            t.check(CHECKS[5], &call, found, json!([held, held]));
             Ok(())
         })
 }
@@ -275,14 +352,14 @@ fn round_trip() -> Scenario {
             t.plant("work/会話/to", b.id())?;
 
             talked(t, &desk, "一番を頼む", &b, "架空の一番の依頼")?;
-            let (_, away) = check_switch(&desk, "codexの確かめ", &b, "codex", "")?;
+            let (_, away) = check_switch(t, &desk, "codexの確かめ", &b, "codex", "")?;
             switch(t, &desk, "codexに替える", &b, &away, "go")?;
             talked(t, &desk, "二番を頼む", &b, "架空の二番の依頼")?;
             fine(&desk.send("連絡を頼む", &a, &t.id(), "架空の頼み")?)?;
             ran_with(&desk, "連絡を出す", &a, "架空の三番の連絡")?;
             desk.ended("連絡を受けた応答が終わる", &b)?;
             desk.ended("連絡を送った応答が終わる", &a)?;
-            let (seen, back) = check_switch(&desk, "claudeの確かめ", &b, "claude", "")?;
+            let (seen, back) = check_switch(t, &desk, "claudeの確かめ", &b, "claude", "")?;
             switch(t, &desk, "claudeに戻す", &b, &back, "go")?;
             talked(t, &desk, "四番を頼む", &b, "架空の四番の依頼")?;
             talked(t, &desk, "五番を頼む", &b, "架空の五番の依頼")?;

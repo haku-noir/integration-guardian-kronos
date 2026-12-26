@@ -85,6 +85,7 @@ pub fn message(reply: &Value) -> Step<String> {
 
 /// 切替の確かめ。`allow` は、利用者が見て許すTurnの番号（`,` で区切る）。
 pub fn check_switch(
+    t: &Trial,
     desk: &Desk,
     label: &str,
     talk: &Talk,
@@ -94,6 +95,8 @@ pub fn check_switch(
     let path = format!("{}/switch?provider={to}&allow={allow}", talk.at);
     let call = desk.call(label, "GET", &path, None)?;
     let seen = fine(&call)?;
+    // 照合の値は、実行ごとに変わることがある。
+    seen["check"].as_str().iter().for_each(|one| t.learn(one));
     Ok((call, seen))
 }
 
