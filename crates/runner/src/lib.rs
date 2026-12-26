@@ -12,6 +12,7 @@ pub mod acz_products;
 pub mod acz_push;
 pub mod acz_push_found;
 pub mod acz_push_killed;
+pub mod acz_switch;
 pub mod adoption;
 pub mod busy;
 pub mod calls;
