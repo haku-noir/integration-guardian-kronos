@@ -128,8 +128,8 @@ impl Place {
             fs::write(place.dir.join("relay").join(name), value.to_string()).map_err(failed)
         };
         write("relay.json", relay)?;
-        // KBPは、`PATH` より先に、設定に書いた場所を見る。混んだPCで、WMHやGitを待ちきれずに断ることが
-        // ないように、待つ上限も長くする。
+        // KBPは、`PATH` より先に、設定に書いた場所を見る。混んだPCで、WMHを待ちきれずに断ることも、
+        // 検索の前の読み直しが間に合わないこともないように、待つ上限も長くする。Gitの文書を開く上限（10秒）は、変えられない。
         let wmh = place.relay("wmh");
         let config = format!(
             "wmh = {}\npeer_wait_seconds = 30\nreread_wait_seconds = 30\n",
