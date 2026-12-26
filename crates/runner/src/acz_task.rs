@@ -149,7 +149,7 @@ fn flow(t: &Trial) -> Step<()> {
     let talk = |label: &str, talk: &Talk, text: &str| -> Step<()> {
         fine(&desk.send(label, talk, &t.id(), text)?).map(drop)
     };
-    talk("Bを始める", &b, "架空の始め")?;
+    desk.say("Bを始める", &b, "架空の始め", || Ok(true))?;
     desk.ended("Bの始めの応答が終わる", &b)?;
 
     let who = actor(&desk, "Bの担当", &b)?;
@@ -174,7 +174,8 @@ fn flow(t: &Trial) -> Step<()> {
     t.plant("work/会話/msg", &message(&sent)?)?;
     ran_with(&desk, "Bが返す", &b, "架空の結果")?;
     desk.ended("Bの依頼の応答が終わる", &b)?;
-    talk("Bに様子を聞く", &b, "架空の様子")?;
+    // Taskが2回渡っていないかは、この入力が届いた後で数える。
+    desk.say("Bに様子を聞く", &b, "架空の様子", || Ok(true))?;
     desk.ended("Bの後の応答が終わる", &b)?;
     judge(t, &desk, &stage, &task, [("A", &a), ("B", &b)])
 }

@@ -52,7 +52,7 @@ fn seen(t: &Trial, label: &str, talks: &[(&str, &Talk, usize)]) -> Step<(Call, V
 
 /// `position` より後の知らせ。`[会話の名前, 種類, 初めのTurn, 操作した人, 値を決めた操作か]` を、
 /// 名前の順に。同じ行は、1つにする。
-fn moved(
+pub(crate) fn moved(
     t: &Trial,
     label: &str,
     position: &str,

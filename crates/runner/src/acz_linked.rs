@@ -8,29 +8,43 @@ use serde_json::{Value, json};
 use crate::actor::list;
 use crate::adoption::DRAFT;
 use crate::desk::{Desk, Talk};
+use crate::fake;
+use crate::letters::{launch, turn};
 use crate::plan::Varies;
 use crate::scenario::Draft;
 use crate::scenarios::Stage;
 use crate::trial::{Call, Step, Trial};
 
-/// ACZが材料を読むときの呼び出し。`wmh resolve` は、`kbp match` の中で、KBPがWMHを呼ぶ分。
-const TIMED: [(&str, &str); 4] = [
-    ("kbp", "match"),
-    ("wmh", "brief"),
-    ("wmh", "task check"),
-    ("wmh", "resolve"),
+/// ACZが2秒で打ち切る呼び出し。材料を読むもの（`--for ai:…`）と、毎回の応答の前に元を開き直すもの
+/// （`--for index`）。`--for` のある `wmh resolve` は、KBPがWMHを呼ぶ分も含む。
+const TIMED: [(&str, &str, &str); 11] = [
+    ("kbp", "match", "ai:"),
+    ("wmh", "brief", "ai:"),
+    ("wmh", "task check", "ai:"),
+    ("wmh", "resolve", "ai:"),
+    ("wmh", "resolve", "index"),
+    ("wmh", "links", "index"),
+    ("wmh", "show", "index"),
+    ("kbp", "links", "index"),
+    ("kbp", "resolve", "index"),
+    // 返事を待つ会話がある間、決まった間を空けて読む。
+    ("wmh", "changes", "index"),
+    ("kbp", "changes", "index"),
 ];
 
-/// ACZが打ち切り得る呼び出しを、回数が変わるものとして書く。
+/// ACZが打ち切り得る呼び出しを、回数が変わるものとして書く。エージェントが呼ぶ分は、含めない。
 pub fn timed(draft: Draft) -> Draft {
-    TIMED.into_iter().fold(draft, |draft, (product, op)| {
-        let reason = "ACZが、材料を読むのを2秒で打ち切る";
-        draft.varies(Varies {
-            product,
-            op,
-            reason,
+    TIMED
+        .into_iter()
+        .fold(draft, |draft, (product, op, reader)| {
+            let reason = "ACZが、材料を読むのと、元を開き直すのを2秒で打ち切る";
+            draft.varies(Varies {
+                product,
+                op,
+                reader,
+                reason,
+            })
         })
-    })
 }
 
 /// KBPの待ちを初めの値にしてから、ACZを起動し、WMHとKBPをつなぐ。返すのは、つなぐ口の返事
@@ -55,6 +69,38 @@ pub fn actor(desk: &Desk, label: &str, talk: &Talk) -> Step<String> {
     let reply = call.reply()?;
     let actor = reply["actor"]["ref"].as_str().map(str::to_owned);
     actor.ok_or_else(|| format!("担当がない: {reply}"))
+}
+
+/// 送り直しの分も応じられるように、応答を足した台本。[`launch`] が足す分では、混んだときに足りない。
+pub fn roomy(n: usize, turns: &[Vec<Value>]) -> Vec<Value> {
+    let spare = std::iter::repeat_n(turn(&[]), 40);
+    let turns: Vec<Vec<Value>> = turns.iter().cloned().chain(spare).collect();
+    launch(n, &turns)
+}
+
+/// Codexに届いた入力のうち、`words` があるものの、いちばん後のもの。
+pub fn latest(t: &Trial, talk: &Talk, words: &str) -> Step<Option<String>> {
+    let inputs = fake::by_provider(t.place, &talk.folder)?;
+    let texts = list(&inputs["codex"]).filter_map(Value::as_str);
+    Ok(texts
+        .filter(|text| text.contains(words))
+        .last()
+        .map(str::to_owned))
+}
+
+/// 文を送り、応答が終わるか、確認待ちで止まるまで待つ。返すのは、Codexに届いた入力。混んでACZが
+/// WMHを読むのを打ち切った入力は、見ずに送り直す。`both` なら、KBPを打ち切った入力も見ない。
+pub fn told(t: &Trial, desk: &Desk, talk: &Talk, text: &str, both: bool) -> Step<Option<String>> {
+    let read = || latest(t, talk, text);
+    desk.say(text, talk, text, || {
+        let late = |input: &str| {
+            let late =
+                |product| input.contains(&format!("{product} の返事が、決めた時間に届かない"));
+            late("wmh") || (both && late("kbp"))
+        };
+        Ok(read()?.is_some_and(|input| !late(&input)))
+    })?;
+    read()
 }
 
 /// 知識を1つ、エージェントが案を出して、利用者が採用する。返すのは、版のない参照。

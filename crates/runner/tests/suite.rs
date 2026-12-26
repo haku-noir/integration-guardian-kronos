@@ -343,6 +343,7 @@ fn subtle_faults_do_not_pass() {
                     scenario.plan.varies.push(Varies {
                         product: "wmh",
                         op: "version",
+                        reader: "",
                         reason: "定期の問い合わせ",
                     });
                 }

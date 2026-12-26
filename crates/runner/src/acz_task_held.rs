@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use crate::actor::list;
 use crate::acz_held::{check_switch, deny, message, ran_with, reply, send, settle, switch, values};
-use crate::acz_linked::{actor, knowledge, link, mixed, timed};
+use crate::acz_linked::{actor, knowledge, link, mixed, roomy, timed};
 use crate::desk::{Desk, Talk, fine};
 use crate::fake;
 use crate::letters::{acz, launch, turn};
@@ -128,7 +128,7 @@ fn script(t: &Trial) -> Vec<Value> {
         launch(2, &[turn(&[]), answer("msg-d")]),
         launch(3, &[turn(&[request])]),
         launch(4, &[turn(&read)]),
-        launch(5, &[turn(&[])]),
+        roomy(5, &[]),
     ]
     .concat()
 }
@@ -193,7 +193,6 @@ fn flow(t: &Trial) -> Step<()> {
     judge_reader(t, &desk, &c)?;
 
     let e = beside("E", "codex")?;
-    talk("Eに頼む", &e, CONSULT)?;
     let arrived = || {
         let inputs = fake::by_provider(t.place, &e.folder)?;
         let told = list(&inputs["codex"]).filter_map(Value::as_str);
@@ -202,7 +201,7 @@ fn flow(t: &Trial) -> Step<()> {
             .any(|text| text.contains("目印子"));
         Ok(got && !t.answered("kbp", "match", CONSULT)?.is_empty())
     };
-    desk.resend("Eに知識が届く", &e, CONSULT, arrived)?;
+    desk.say("Eに知識が届く", &e, CONSULT, arrived)?;
     judge_codex(t, &desk, &e, [&hidden, &opened])
 }
 

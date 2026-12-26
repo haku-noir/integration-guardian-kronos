@@ -66,6 +66,9 @@ pub struct Allowed {
 pub struct Varies {
     pub product: &'static str,
     pub op: &'static str,
+    /// 引数の `--for` の値の始まり。同じ操作をエージェントも呼ぶときに、製品の呼び出しだけに絞る。
+    /// エージェントは `--for` を付けない。空なら問わない。
+    pub reader: &'static str,
     pub reason: &'static str,
 }
 

@@ -158,6 +158,33 @@ impl<'t> Trial<'t> {
         Ok(json!(found))
     }
 
+    /// 製品が自分から呼んだ `product` の `op` に、中継役の故障の行が当たったことがあるか。
+    pub fn faulted(&self, product: &str, op: &str) -> Step<bool> {
+        let rows = self.rows()?;
+        Ok(rows.iter().any(|row| {
+            row["product"] == product && row["args"][0] == op && row["fault"].is_string()
+        }))
+    }
+
+    /// 製品が自分から呼んだ `product` の `op` のうち、引数が `word` で始まるものがある呼び出しの数。
+    /// 返すのは、呼んだ数と、成功の返事まで届いた数。
+    pub fn opened(&self, product: &str, op: &str, word: &str) -> Step<(usize, usize)> {
+        let rows = self.rows()?;
+        let named = |row: &&Value| {
+            let mut args = row["args"].as_array().into_iter().flatten();
+            row["product"] == product
+                && row["args"][0] == op
+                && args.any(|arg| arg.as_str().is_some_and(|arg| arg.starts_with(word)))
+        };
+        let answered = |start: &&Value| {
+            let end = |row: &Value| row["event"] == "end" && row["call"] == start["call"];
+            rows.iter().any(|row| end(row) && row["exit"] == 0)
+        };
+        let asked: Vec<&Value> = rows.iter().filter(named).collect();
+        let replied = asked.iter().filter(|start| answered(start)).count();
+        Ok((asked.len(), replied))
+    }
+
     /// 製品が自分から呼んだ `product` の `op` のうち、標準入力に `words` があって成功した呼び出しの、
     /// 返事の `data`。打ち切られて終わりの記録がないものは、入らない。
     pub fn answered(&self, product: &str, op: &str, words: &str) -> Step<Vec<Value>> {

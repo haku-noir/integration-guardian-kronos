@@ -128,9 +128,11 @@ impl Place {
             fs::write(place.dir.join("relay").join(name), value.to_string()).map_err(failed)
         };
         write("relay.json", relay)?;
-        // 混んだPCで、WMHを待ちきれずに断ることも、検索の前の読み直しが間に合わないこともないように、
-        // 待つ上限を長くする。Gitの文書を開く上限（10秒）は、変えられない。
-        place.kbp_config("peer_wait_seconds = 30\nreread_wait_seconds = 30\n")?;
+        // 混んだPCで、WMHとGitを待ちきれずに断ることも、検索の前の読み直しが間に合わないこともないように、
+        // 待つ上限を長くする。
+        place.kbp_config(
+            "peer_wait_seconds = 30\nreread_wait_seconds = 30\ngit_wait_seconds = 60\n",
+        )?;
         if !faults.is_empty() {
             let script = json!({ "faults": faults });
             write(SCRIPT, script.clone())?;

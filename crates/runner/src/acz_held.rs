@@ -26,11 +26,15 @@ pub fn value(t: &Trial, desk: &Desk, label: &str, talk: &Talk, ai: Value) -> Ste
     Ok(op)
 }
 
+/// 送ってよいかの確認待ちで止まっているか。
+pub fn confirming(now: &Value) -> bool {
+    list(&now["holds"]).any(|hold| hold["reason"] == "confirm_send")
+}
+
 /// 送ってよいかの確認待ちで止まるか、待ちがなくなるまで待つ。返すのは、止めた理由。止まっていなければ
 /// `null`。
 pub fn settle(desk: &Desk, label: &str, talk: &Talk) -> Step<(Call, Value)> {
-    let held = |now: &Value| list(&now["holds"]).any(|hold| hold["reason"] == "confirm_send");
-    let call = desk.until(label, &talk.at, |now| held(now) || idle(now))?;
+    let call = desk.until(label, &talk.at, |now| confirming(now) || idle(now))?;
     let reason = call.reply()?["holds"][0]["reason"].clone();
     Ok((call, reason))
 }
