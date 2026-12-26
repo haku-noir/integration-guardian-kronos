@@ -101,7 +101,8 @@ impl Left {
         let ends: BTreeMap<u64, &Value> = self.with_event("end").collect();
         let starts: BTreeMap<u64, &Value> = self.with_event("start").collect();
         for (call, start) in &starts {
-            if !ends.contains_key(call) && !did.killed.contains(call) {
+            let cut = !did.labels.contains_key(call) && varying(plan, start, &Value::Null);
+            if !ends.contains_key(call) && !did.killed.contains(call) && !cut {
                 let what = format!("{} {}", text(&start["product"]), text(&start["args"][0]));
                 problems.push(format!(
                     "呼び出し{call}（{what}）が、終わりまで記録されていない"
@@ -231,6 +232,7 @@ impl Left {
             {
                 row[key] = decoded_at(key, &end[key]);
             }
+            unnumber(&mut row, call);
             // 控えのファイルの名前には、作った時刻の分と、同じ分の中の番号が入る。
             // 台本の行を使うと、呼ぶ側に渡した返事も、`sent` に残る。
             for reply in ["/stdout", "/sent/stdout"] {
@@ -250,11 +252,7 @@ impl Left {
                 calls.push(row);
                 continue;
             }
-            let op = end["check"]["op"]
-                .as_str()
-                .unwrap_or(text(&start["args"][0]));
-            let varies = |v: &Varies| start["product"] == v.product && v.op == op;
-            if !plan.varies.iter().any(varies) {
+            if !varying(plan, start, end) {
                 others.push(row);
             }
         }
@@ -283,6 +281,40 @@ impl Left {
         };
         Some(before.trace(plan, did, &mut leveler))
     }
+}
+
+/// 中継役が替えた入力を置くファイルの名前から、呼び出しの通し番号を外す。製品が自分から出す
+/// 呼び出しの回数が変わると、番号も変わる。
+fn unnumber(row: &mut Value, call: u64) {
+    let Some(args) = row
+        .pointer_mut("/called/args")
+        .and_then(Value::as_array_mut)
+    else {
+        return;
+    };
+    let numbered = format!("-{call}.json");
+    for arg in args {
+        let path = arg.as_str().filter(|path| path.contains("inputs"));
+        if let Some(head) = path.and_then(|path| path.strip_suffix(&numbered)) {
+            *arg = json!(format!("{head}.json"));
+        }
+    }
+}
+
+/// 回数が変わってよいと書いた呼び出しか。打ち切られて終わりの記録がないものは、引数の初めの語で、
+/// 操作を見分ける。
+fn varying(plan: &Plan, start: &Value, end: &Value) -> bool {
+    let matches = |v: &Varies| {
+        let begins = || {
+            let mut words = v.op.split(' ').enumerate();
+            words.all(|(index, word)| start["args"][index] == word)
+        };
+        let same = end["check"]["op"]
+            .as_str()
+            .map_or_else(begins, |op| v.op == op);
+        start["product"] == v.product && same
+    };
+    plan.varies.iter().any(matches)
 }
 
 /// 記録の欄のうち、JSONが文字列で入っている所だけを読み解く。題や本文は、文のまま比べる。
@@ -516,6 +548,54 @@ mod tests {
             reason: "定期の問い合わせ",
         });
         assert_eq!(trace(&plan)["others"], json!([]));
+    }
+
+    /// 打ち切られて終わりの記録がないのは、回数が変わると書いた、製品からの呼び出しだけが許される。
+    #[test]
+    fn only_the_calls_written_as_varying_may_be_cut() {
+        let cut = |args: [&str; 2], at: usize| {
+            let mut plan = plan();
+            plan.varies.push(Varies {
+                product: "kbp",
+                op: "task check",
+                reason: "打ち切る",
+            });
+            let (mut left, did) = left();
+            left.rows[at]["args"] = json!(args);
+            left.rows
+                .retain(|row| row["event"] == "start" || row["call"] != at + 1);
+            let (_, problems) = left.examine(&plan, true, &did);
+            let open = problems
+                .iter()
+                .any(|p| p.contains("終わりまで記録されていない"));
+            (
+                open,
+                left.trace(&plan, &did, &mut Leveler::new(""))["others"].clone(),
+            )
+        };
+        assert_eq!(cut(["task", "check"], 1), (false, json!([])));
+        assert!(cut(["task", "take"], 1).0);
+        // 進行役の呼び出しは、打ち切られない。
+        assert!(cut(["task", "check"], 0).0);
+    }
+
+    /// 替えた入力のファイルは、呼び出しの通し番号が違っても、同じとみなす。
+    #[test]
+    fn the_call_number_of_a_rewritten_input_is_not_compared() {
+        let trace = |path: &str| {
+            let (mut left, did) = left();
+            left.rows[3]["called"] = json!({"args": ["--input", path]});
+            left.trace(&plan(), &did, &mut Leveler::new(""))
+        };
+        assert_eq!(
+            trace(r"records\inputs\f-1.json"),
+            trace(r"records\inputs\f.json")
+        );
+        assert_ne!(
+            trace(r"records\inputs\f-2.json"),
+            trace(r"records\inputs\f-1.json")
+        );
+        assert_ne!(trace("turn/f-1.json"), trace("turn/f.json"));
     }
 
     /// 控えの場所は、返事の決まった項目だけをそろえる。文の中に出たものは、そのまま比べる。

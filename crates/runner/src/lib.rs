@@ -5,12 +5,19 @@ pub mod acz;
 pub mod acz_crowd;
 pub mod acz_exit;
 pub mod acz_freeze;
+pub mod acz_held;
 pub mod acz_letters;
 pub mod acz_letters_killed;
+pub mod acz_linked;
 pub mod acz_products;
 pub mod acz_push;
 pub mod acz_push_found;
 pub mod acz_push_killed;
+pub mod acz_switch;
+pub mod acz_task;
+pub mod acz_task_held;
+pub mod acz_tighten;
+pub mod acz_withheld;
 pub mod adoption;
 pub mod busy;
 pub mod calls;
@@ -70,6 +77,7 @@ pub mod untouched;
 pub mod verdict;
 pub mod versions;
 pub mod visibility;
+pub mod withheld_count;
 pub mod wmh;
 
 /// 3製品。

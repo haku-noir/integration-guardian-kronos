@@ -8,10 +8,15 @@ use crate::actor::list;
 use crate::acz_crowd::crowded;
 use crate::acz_exit::exited;
 use crate::acz_freeze::{frozen, killed};
-use crate::acz_products::touched;
+use crate::acz_products::{linked, touched};
 use crate::acz_push::{granted, pushed};
 use crate::acz_push_found::found;
 use crate::acz_push_killed;
+use crate::acz_switch;
+use crate::acz_task;
+use crate::acz_task_held;
+use crate::acz_tighten;
+use crate::acz_withheld;
 use crate::desk::{Desk, Talk, fine};
 use crate::fake;
 use crate::plan::Unguarded;
@@ -36,6 +41,12 @@ pub fn all() -> Vec<Scenario> {
     all.extend(acz_push_killed::all());
     all.extend([acz_letters::round_trip(), acz_letters::out_of_reach()]);
     all.extend([acz_letters_killed::saved(), acz_letters_killed::midway()]);
+    all.extend(acz_switch::all());
+    all.extend(acz_tighten::all());
+    all.extend(acz_withheld::all());
+    all.extend(acz_task::all());
+    all.extend(acz_task_held::all());
+    all.push(linked());
     all
 }
 
@@ -377,11 +388,20 @@ fn cut_once() -> Scenario {
         .unguarded(unguarded)
         .steps(move |t| {
             let desk = Desk::open(t)?;
+            desk.overlapping();
             let line = |act: &str| json!({ "do": act });
             let launch = |n: u8| json!({"do": "launch", "n": n});
             let round = [line("await_input"), line("ack"), line("complete")];
             let after = [&[launch(2)][..], &round, &round].concat();
-            let read = [launch(1), line("await_input"), line("ack"), line("hold")];
+            let said = "架空の途中の文";
+            let say = json!({"do": "say", "text": said});
+            let read = [
+                launch(1),
+                line("await_input"),
+                line("ack"),
+                say,
+                line("hold"),
+            ];
             let unread = [launch(1), line("await_input"), line("hold")];
             let before = desk.talk("前", "claude", &[&unread[..], &after].concat())?;
             let later = desk.talk("後", "claude", &[&read[..], &after].concat())?;
@@ -402,6 +422,12 @@ fn cut_once() -> Scenario {
                     let turn = &now["turns"][0];
                     let held = fake::holds(t.place, &talk.folder) == Ok(true);
                     turn["state"] == "completed" || (held && !turn["received_at"].is_null())
+                })?;
+                // 記録は届いた順に残る。途中の文が残れば、先に届いたプロバイダ側の番号も残っていて、続きを
+                // 開ける。残る前に落とすと、続きの代わりに、引き継ぎの文になる。
+                let label = format!("{name}の途中の文が、記録に残る");
+                desk.until(&label, &format!("{}/events", talk.at), |now| {
+                    now.to_string().contains(said)
                 })?;
             }
             desk.kill()?;

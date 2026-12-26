@@ -35,6 +35,7 @@ use crate::trial::{Step, Trial};
 use crate::untouched;
 use crate::versions;
 use crate::visibility;
+use crate::withheld_count;
 
 pub fn all() -> Vec<Scenario> {
     use Sent::{
@@ -84,6 +85,7 @@ pub fn all() -> Vec<Scenario> {
     all.extend(index_kbp::all());
     all.extend(open_kbp::all());
     all.extend(git_basis::all());
+    all.extend(withheld_count::all());
     all.extend(refusal::all());
     all.extend(filtered::all());
     all.extend(search_sealed::all());
