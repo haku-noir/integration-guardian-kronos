@@ -61,7 +61,8 @@ pub struct Allowed {
     pub reason: &'static str,
 }
 
-/// 製品が自分から行い、回数が毎回変わってよい呼び出し。
+/// 製品が自分から行い、回数が毎回変わってよい呼び出し。製品が待ちきれずに打ち切り、終わりの記録が
+/// なくてもよい。
 pub struct Varies {
     pub product: &'static str,
     pub op: &'static str,

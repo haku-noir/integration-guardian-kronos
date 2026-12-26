@@ -128,14 +128,9 @@ impl Place {
             fs::write(place.dir.join("relay").join(name), value.to_string()).map_err(failed)
         };
         write("relay.json", relay)?;
-        // KBPは、`PATH` より先に、設定に書いた場所を見る。混んだPCで、WMHを待ちきれずに断ることも、
-        // 検索の前の読み直しが間に合わないこともないように、待つ上限も長くする。Gitの文書を開く上限（10秒）は、変えられない。
-        let wmh = place.relay("wmh");
-        let config = format!(
-            "wmh = {}\npeer_wait_seconds = 30\nreread_wait_seconds = 30\n",
-            json!(wmh.to_string_lossy())
-        );
-        fs::write(place.dir.join("config/kbp.toml"), config).map_err(failed)?;
+        // 混んだPCで、WMHを待ちきれずに断ることも、検索の前の読み直しが間に合わないこともないように、
+        // 待つ上限を長くする。Gitの文書を開く上限（10秒）は、変えられない。
+        place.kbp_config("peer_wait_seconds = 30\nreread_wait_seconds = 30\n")?;
         if !faults.is_empty() {
             let script = json!({ "faults": faults });
             write(SCRIPT, script.clone())?;
@@ -165,6 +160,19 @@ impl Place {
             )),
             Err(e) => Err(format!("偽の送り先を作れない（git）: {e}")),
         }
+    }
+
+    /// KBPは、`PATH` より先に、設定に書いた場所を見るので、中継役を書く。`waits` は、待つ上限の行。
+    fn kbp_config(&self, waits: &str) -> Result<(), String> {
+        let wmh = json!(self.relay("wmh").to_string_lossy());
+        let text = format!("wmh = {wmh}\n{waits}");
+        fs::write(self.dir.join("config/kbp.toml"), text)
+            .map_err(|e| format!("KBPの設定を書けない: {e}"))
+    }
+
+    /// KBPの待ちを、初めの値に戻す。ACZは、KBPを2秒で打ち切るので、長く待たせない。
+    pub fn usual_waits(&self) -> Result<(), String> {
+        self.kbp_config("")
     }
 
     pub fn relay(&self, product: &str) -> PathBuf {
