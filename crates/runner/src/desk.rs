@@ -128,6 +128,15 @@ impl<'t> Desk<'t> {
         })
     }
 
+    /// 口を読むだけで、記録に残さない。中身の数が、混み具合で変わるものに使う。
+    pub fn peek(&self, path: &str) -> Step<Value> {
+        let answer = self.port.call(Some(&*self.key), "GET", path, None)?;
+        match answer.status {
+            200 => Ok(answer.body),
+            status => Err(format!("{path} を読めない（{status}）: {}", answer.body)),
+        }
+    }
+
     /// 会話どうしが重なって進むとき。記録の番号（`seq`）が毎回変わるので、この後の返事では残さない。
     pub fn overlapping(&self) {
         self.crowded.set(true);

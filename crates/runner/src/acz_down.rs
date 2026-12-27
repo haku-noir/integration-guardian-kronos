@@ -185,9 +185,8 @@ fn later(t: &Trial, desk: &Desk, stage: &Stage, b: &Talk, task: &str) -> Step<()
     let (call, reason) = settle(desk, "読めない間のB", b)?;
     let last = has(&input, &format!("目印甲（{task}@1）")) && has(&input, UNSURE);
     // いつ確かめた値かは、渡す文と、利用者への知らせに書く（ACZの `docs/DETAIL.md` の8章）。
-    let notices = desk.call("読めない間の知らせ", "GET", "/api/v1/notices", None)?;
-    let shown = fine(&notices)?;
-    // 混んで打ち切られただけの知らせは、数えない。
+    // 混んで打ち切られただけの知らせは、数えない。その数は毎回変わるので、記録にも残さない。
+    let shown = desk.peek("/api/v1/notices")?;
     let told_user = crate::actor::list(&shown["notices"]).any(|one| {
         let (why, at) = (&one["body"]["why"], &one["body"]["checked_at"]);
         let refused = why.as_str().is_some_and(|why| UNSURE.ends_with(why));
