@@ -13,6 +13,7 @@ pub mod acz_letters;
 pub mod acz_letters_killed;
 pub mod acz_linked;
 pub mod acz_origin;
+pub mod acz_place;
 pub mod acz_products;
 pub mod acz_push;
 pub mod acz_push_found;

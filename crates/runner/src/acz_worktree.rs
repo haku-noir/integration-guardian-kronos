@@ -36,7 +36,7 @@ const TRACE: &str = "リポジトリに仕掛けたプログラムの跡";
 const FROZEN: &str = "凍結の後の、作業場所の印と、OSの拒否と、会話";
 
 /// `work/` より下の場所。
-fn below(path: &Value) -> Value {
+pub(crate) fn below(path: &Value) -> Value {
     let path = path.as_str().unwrap_or_default().replace('\\', "/");
     json!(path.rsplit_once("/work/").map(|(_, rest)| rest))
 }
