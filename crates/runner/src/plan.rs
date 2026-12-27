@@ -141,6 +141,11 @@ impl Plan {
         self.faults.iter().filter(kept).chain(extra).collect()
     }
 
+    /// ACZが、WMHとKBPを読むのを待ちで打ち切るシナリオか。間に合ったかで変わるものは、2回の比べに入れない。
+    pub fn hurried(&self) -> bool {
+        self.uses.contains(&"acz") && !self.varies.is_empty()
+    }
+
     /// 書き方の誤り。1つでもあれば、流さずに無効とする。
     pub fn mistakes(&self) -> Vec<String> {
         let mut found = Vec::new();

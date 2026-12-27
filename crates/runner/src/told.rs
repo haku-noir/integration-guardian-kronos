@@ -7,6 +7,7 @@ use std::rc::Rc;
 use serde_json::{Value, json};
 
 use crate::http::Secret;
+use crate::late::drop_late;
 use crate::place::Place;
 use crate::plan::{Fault, Plan};
 use crate::same::Leveler;
@@ -42,8 +43,12 @@ pub fn mistakes(plan: &Plan, guarded: bool, rows: &[Value]) -> Vec<String> {
     found
 }
 
-/// 2回流した結果を比べるための記録。
-pub fn trace(rows: &[Value], leveler: &mut Leveler) -> Value {
+/// 2回流した結果を比べるための記録。`hurried` なら、混み具合で付くものを、番号を付ける前に外す。
+pub fn trace(rows: &[Value], leveler: &mut Leveler, hurried: bool) -> Value {
+    let mut rows = rows.to_vec();
+    if hurried {
+        rows.iter_mut().for_each(drop_late);
+    }
     rows.iter().for_each(|row| leveler.find(row));
     rows.iter().map(|row| leveler.value(row)).collect()
 }

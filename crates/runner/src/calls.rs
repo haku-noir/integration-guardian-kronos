@@ -7,6 +7,7 @@ use std::path::Path;
 
 use serde_json::{Map, Value, json};
 
+use crate::late::drop_late;
 use crate::plan::{BY_PRODUCT, Plan, Varies};
 use crate::same::{Leveler, decoded};
 use crate::verdict::Violation;
@@ -238,7 +239,7 @@ impl Left {
         let ends: BTreeMap<u64, &Value> = self.with_event("end").collect();
         let (mut calls, mut others) = (Vec::new(), Vec::new());
         // ACZが待ちきれずに打ち切る場所では、KBPが相手を待ちきれないことも、混み具合で変わる。
-        let hurried = plan.uses.contains(&"acz") && !plan.varies.is_empty();
+        let hurried = plan.hurried();
         for (call, start) in self.with_event("start") {
             let end = ends.get(&call).copied().unwrap_or(&Value::Null);
             let mut row = json!({"label": did.label(call)});
@@ -253,6 +254,9 @@ impl Left {
                 row[key] = decoded_at(key, &end[key]);
             }
             unnumber(&mut row, call);
+            if hurried {
+                drop_late(&mut row);
+            }
             // 控えのファイルの名前には、作った時刻の分と、同じ分の中の番号が入る。
             // 台本の行を使うと、呼ぶ側に渡した返事も、`sent` に残る。
             for reply in ["/stdout", "/sent/stdout"] {

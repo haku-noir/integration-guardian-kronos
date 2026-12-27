@@ -596,7 +596,10 @@ impl<'t> Trial<'t> {
         let mut leveler = Leveler::new(&place.dir.to_string_lossy());
         moving.iter().for_each(|value| leveler.learn(value));
         let faults = &plan.unguarded.faults;
-        let screen = || told::start(plan, told).map(|rows| told::trace(rows, &mut leveler.clone()));
+        let screen = || {
+            told::start(plan, told)
+                .map(|rows| told::trace(rows, &mut leveler.clone(), plan.hurried()))
+        };
         let relayed = || left.start(plan, did, leveler.clone());
         let by_runner = faults.iter().any(Fault::by_runner);
         let mut start = match (by_runner, faults.iter().any(|fault| !fault.by_runner())) {
@@ -608,7 +611,7 @@ impl<'t> Trial<'t> {
             (false, _) => relayed(),
         };
         let mut trace = left.trace(plan, did, &mut leveler);
-        trace["desk"] = told::trace(told, &mut leveler);
+        trace["desk"] = told::trace(told, &mut leveler, plan.hurried());
         let mut checks = json!(seen);
         for check in checks.as_array_mut().into_iter().flatten() {
             // 番号は、製品が自分から行う呼び出しの数で変わる。
