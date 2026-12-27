@@ -38,6 +38,7 @@ pub mod gate;
 pub mod git_basis;
 pub mod hidden;
 pub mod http;
+pub mod index_denied;
 pub mod index_kbp;
 pub mod index_linked;
 pub mod index_links;

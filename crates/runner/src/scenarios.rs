@@ -13,6 +13,7 @@ use crate::examples;
 use crate::filtered;
 use crate::git_basis;
 use crate::hidden;
+use crate::index_denied;
 use crate::index_kbp;
 use crate::index_linked;
 use crate::index_links;
@@ -84,6 +85,7 @@ pub fn all() -> Vec<Scenario> {
     all.extend(visibility::all());
     all.extend(hidden::all());
     all.extend(index_wmh::all());
+    all.extend(index_denied::all());
     all.extend(index_kbp::all());
     all.extend(index_linked::all());
     all.extend(index_links::all());
