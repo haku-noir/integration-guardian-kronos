@@ -50,6 +50,15 @@ pub struct Talk {
 }
 
 impl Talk {
+    /// 同じ作業フォルダの、番号で知った別の会話。エージェントが起動した会話など。
+    pub fn other(&self, id: &str) -> Talk {
+        Talk {
+            folder: self.folder.clone(),
+            at: format!("/api/v1/threads/{id}"),
+            workspace: self.workspace.clone(),
+        }
+    }
+
     /// 会話の番号。
     pub fn id(&self) -> &str {
         self.at.rsplit('/').next().unwrap_or_default()

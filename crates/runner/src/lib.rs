@@ -17,6 +17,7 @@ pub mod acz_push_found;
 pub mod acz_push_killed;
 pub mod acz_restore;
 pub mod acz_resume;
+pub mod acz_succeed;
 pub mod acz_switch;
 pub mod acz_task;
 pub mod acz_task_held;
