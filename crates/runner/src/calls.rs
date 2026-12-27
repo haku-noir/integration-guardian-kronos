@@ -219,6 +219,8 @@ impl Left {
     pub fn trace(&self, plan: &Plan, did: &Did, leveler: &mut Leveler) -> Value {
         let ends: BTreeMap<u64, &Value> = self.with_event("end").collect();
         let (mut calls, mut others) = (Vec::new(), Vec::new());
+        // ACZが待ちきれずに打ち切る場所では、KBPが相手を待ちきれないことも、混み具合で変わる。
+        let hurried = plan.uses.contains(&"acz") && !plan.varies.is_empty();
         for (call, start) in self.with_event("start") {
             let end = ends.get(&call).copied().unwrap_or(&Value::Null);
             let mut row = json!({"label": did.label(call)});
@@ -241,6 +243,10 @@ impl Left {
                     if let Some(place) = place.filter(|place| place.is_string()) {
                         *place = json!("<控えの場所>");
                     }
+                }
+                let warnings = row.pointer_mut(&format!("{reply}/warnings"));
+                if let Some(warnings) = warnings.and_then(Value::as_array_mut).filter(|_| hurried) {
+                    warnings.retain(|warning| warning["code"] != "stale_source");
                 }
                 // 動いているACZは、つないだ製品の様子などを自分でも書くので、行の数が毎回変わり得る。
                 let backup = row.pointer_mut(&format!("{reply}/data/backup"));
@@ -564,6 +570,32 @@ mod tests {
         // `--for` の値で絞ると、`--for` のないエージェントの呼び出しは、比べたまま。
         plan.varies[0].reader = "index";
         assert_eq!(trace(&plan)["others"], first["others"]);
+    }
+
+    /// 相手を待ちきれなかった知らせは、ACZが打ち切る場所だけで、比べない。ほかの知らせは残す。
+    #[test]
+    fn late_answers_are_not_compared_only_where_acz_hurries() {
+        let codes = |plan: &Plan| {
+            let (mut left, did) = left();
+            let warnings = json!([{"code": "stale_source"}, {"code": "no_words"}]);
+            for row in left.rows.iter_mut().filter(|row| row["event"] == "end") {
+                row["stdout"] = json!(json!({ "warnings": warnings }).to_string());
+            }
+            let found = left.trace(plan, &did, &mut Leveler::new(""));
+            let warnings = &found["others"][0]["stdout"]["warnings"];
+            let codes = warnings.as_array().unwrap().iter();
+            codes.map(|one| one["code"].clone()).collect::<Vec<_>>()
+        };
+        let mut plan = plan();
+        plan.varies.push(Varies {
+            product: "wmh",
+            op: "changes",
+            reader: "index",
+            reason: "定期の問い合わせ",
+        });
+        assert_eq!(codes(&plan), ["stale_source", "no_words"]);
+        plan.uses.push("acz");
+        assert_eq!(codes(&plan), ["no_words"]);
     }
 
     /// 打ち切られて終わりの記録がないのは、回数が変わると書いた、製品からの呼び出しだけが許される。

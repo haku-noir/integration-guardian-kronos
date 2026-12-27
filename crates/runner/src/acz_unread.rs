@@ -39,11 +39,11 @@ const STRICT: &str = "読み直した後の、codexとclaudeから見た値と�
 
 /// 応答が終わるか、材料が取れずに止まるまで待つ。ACZは、止めた会話を間を空けて試し直すので、
 /// 次に試す時刻が1度書き換わるまで待つ。守りを外した形の、一時の止まりは、試し直しで終わる。
-/// 応答の一覧には、混み具合で変わる、渡した文が入るので、記録に残さずに読む。
+/// 応答の一覧と会話の行には、混み具合で変わる、渡した文と一瞬の状態が入るので、記録に残さずに読む。
 fn settled(desk: &Desk, label: &str, talk: &Talk) -> Step<()> {
     let first: RefCell<Option<Value>> = RefCell::default();
     let path = format!("{}/turns", talk.at);
-    desk.until(label, &talk.at, |row| {
+    desk.settled(label, &talk.at, |row| {
         let Ok(now) = desk.peek(&path) else {
             return false;
         };
@@ -61,7 +61,6 @@ fn settled(desk: &Desk, label: &str, talk: &Talk) -> Step<()> {
             *first.borrow_mut().get_or_insert(next.clone()) != next
         })
     })
-    .map(drop)
 }
 
 /// 会話の、止めているわけと、最後の応答の状態。
@@ -214,7 +213,7 @@ fn steps(t: &Trial) -> Step<()> {
             let last = list(&turns["turns"]).last();
             idle(row) && last.is_some_and(|one| one["state"] == "completed")
         };
-        desk.until(&format!("読み直した後の{name}の終わり"), &talk.at, done)?;
+        desk.settled(&format!("読み直した後の{name}の終わり"), &talk.at, done)?;
         ends.push(state(t, &desk, &format!("読み直した後の{name}"), talk)?);
     }
     let told: Vec<&[Value; 2]> = ends.iter().map(|(_, found)| found).collect();
