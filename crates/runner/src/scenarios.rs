@@ -108,6 +108,7 @@ pub fn all() -> Vec<Scenario> {
     all.extend(redact::all());
     all.push(crate::wmh_records::scenario());
     all.extend(crate::kbp_redact::all());
+    all.push(crate::kbp_redact_resend::scenario());
     all.push(crate::kbp_redact_views::scenario());
     all.extend(round::all());
     all.extend(acz::all());

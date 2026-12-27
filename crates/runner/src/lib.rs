@@ -62,6 +62,7 @@ pub mod indexing;
 pub mod init;
 pub mod kbp_reading;
 pub mod kbp_redact;
+pub mod kbp_redact_resend;
 pub mod kbp_redact_views;
 pub mod late;
 pub mod letters;

@@ -21,7 +21,7 @@ use crate::trial::{Call, Step};
 
 /// KBPで消す文字列と、WMHの原本だけで消す文字列。
 pub(crate) const S: &str = "翠玉梟ノ符ハ鈍色";
-const W: &str = "紺青狐ノ印ハ若草";
+pub(crate) const W: &str = "紺青狐ノ印ハ若草";
 
 /// 消す前に用意するもの。知識甲は消す文字列を、乙は原本だけで消す文字列を、抜粋に持つ。
 pub(crate) struct Written {
