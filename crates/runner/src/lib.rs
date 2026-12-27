@@ -61,6 +61,7 @@ pub mod index_wmh;
 pub mod indexing;
 pub mod init;
 pub mod kbp_reading;
+pub mod kbp_redact;
 pub mod late;
 pub mod letters;
 pub mod marks;
