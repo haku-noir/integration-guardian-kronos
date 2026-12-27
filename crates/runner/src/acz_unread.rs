@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 
 use crate::actor::list;
 use crate::acz_held::read;
-use crate::acz_linked::{self, actor, knowledge, link};
+use crate::acz_linked::{self, knowledge, link};
 use crate::acz_restore::outcome;
 use crate::desk::{Desk, Talk, fine};
 use crate::fake;
@@ -43,8 +43,13 @@ fn settled(desk: &Desk, label: &str, talk: &Talk) -> Step<()> {
     let first: RefCell<Option<Value>> = RefCell::default();
     let path = format!("{}/turns", talk.at);
     desk.until(label, &path, |now| {
-        if list(&now["turns"]).last().map(|one| &one["state"]) == Some(&json!("completed")) {
+        let last = list(&now["turns"]).last();
+        if last.is_some_and(|one| one["state"] == "completed") {
             return true;
+        }
+        // 試し直しの準備中は、記録が回で変わる。
+        if last.is_some_and(|one| one["preparing"] == true) {
+            return false;
         }
         let Ok(row) = desk.peek(&talk.at) else {
             return false;
@@ -88,8 +93,6 @@ fn steps(t: &Trial) -> Step<()> {
     let script: Vec<Value> = launch(1, &[read_both]).into_iter().chain(spare).collect();
     let a = desk.talk("会話", "claude", &script)?;
     let b = desk.beside("Bの会話を作る", &a, "claude", None)?;
-    actor(&desk, "Aの担当", &a)?;
-    actor(&desk, "Bの担当", &b)?;
     t.plant("work/会話/doc", &doc)?;
     t.plant("work/会話/known", &known)?;
     for (label, talk) in [("Aの一", &a), ("Bの一", &b)] {
@@ -122,11 +125,15 @@ fn steps(t: &Trial) -> Step<()> {
         let text = format!("{HELD}{name}");
         fine(&desk.send(&format!("{name}へ送る"), talk, &t.id(), &text)?).map(drop)
     };
+    let release = |talk: &Talk, name: &str| -> Step<()> {
+        let path = format!("{}/release", talk.at);
+        let body = json!({"reason": "recovery"});
+        desk.change(&format!("{name}の確認待ちを外す"), &path, &t.id(), body)
+            .map(drop)
+    };
     for (talk, name) in [(&a, "A"), (&b, "B")] {
         send(talk, name)?;
-        let release = format!("{}/release", talk.at);
-        let body = json!({"reason": "recovery"});
-        desk.change(&format!("{name}の確認待ちを外す"), &release, &t.id(), body)?;
+        release(talk, name)?;
         settled(&desk, &format!("{name}が止まる"), talk)?;
     }
     let (_, on_a) = state(t, &desk, "WMHを使えない間のA", &a)?;
@@ -175,8 +182,14 @@ fn steps(t: &Trial) -> Step<()> {
     );
 
     // KBPだけを断る。先に断ってから、WMHを戻す。
+    // ACZが呼んでいる最中に印を替えると、古い印で断られる呼び出しが出るので、止めて替える。
+    desk.kill()?;
     t.mark(KBP, Some("--json"))?;
     t.mark(WMH, None)?;
+    desk.restart("KBPだけを断って始め直す")?;
+    // 強制終了の後は、どの会話も起動後の確認待ちになる。
+    release(&a, "二度目のA")?;
+    release(&b, "二度目のB")?;
     let c = desk.beside("戻した後の会話を作る", &a, "claude", None)?;
     send(&c, "C")?;
     settled(&desk, "Cが止まる", &c)?;
@@ -186,7 +199,12 @@ fn steps(t: &Trial) -> Step<()> {
     let told = json!([on_c, outcome(&codex)?, outcome(&claude)?]);
     t.check(ONLY_KBP, &call, told, json!([stopped, refused, refused]));
 
+    desk.kill()?;
     t.mark(KBP, None)?;
+    desk.restart("どちらも戻して始め直す")?;
+    for (talk, name) in [(&a, "三度目のA"), (&b, "三度目のB"), (&c, "C")] {
+        release(talk, name)?;
+    }
     let mut ends = Vec::new();
     for (talk, name) in [(&a, "A"), (&b, "B"), (&c, "C")] {
         desk.ended(&format!("読み直した後の{name}の終わり"), talk)?;
