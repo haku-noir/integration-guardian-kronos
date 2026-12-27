@@ -11,8 +11,8 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
+use crate::acz_held::value;
 use crate::acz_linked::{actor, link};
-use crate::acz_origin::value;
 use crate::adoption::DRAFT;
 use crate::desk::{Talk, fine};
 use crate::kbp_reading::{Items, Outside, delivering, expected, item, patient, replied, run};
@@ -88,7 +88,7 @@ fn steps(t: &Trial) -> Step<()> {
     let backup = made["data"]["backup"]["id"].as_str();
     let backup = backup.ok_or("控えの番号がない")?.to_owned();
     let deny = json!({"all": "allow", "except": {"codex": "deny"}});
-    value(t, &desk, &a, "Aを送れなくする", deny.clone())?;
+    value(t, &desk, "Aを送れなくする", &a, deny.clone())?;
     let (call, seen) = outside.look("Aの後", &items)?;
     t.check(TIGHTENED, &call, seen, expected(&NAMES, "A"));
     desk.kill()?;
@@ -120,7 +120,7 @@ fn steps(t: &Trial) -> Step<()> {
     );
 
     let backup = stage.backup("kbp")?;
-    value(t, &desk, &b, "Bを送れなくする", deny)?;
+    value(t, &desk, "Bを送れなくする", &b, deny)?;
     let (_, before) = outside.look("Bの後", &items)?;
     stage.restore("kbp", &backup)?.succeeded()?;
     let (call, after) = outside.look("KBPを戻した後", &items)?;

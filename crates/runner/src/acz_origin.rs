@@ -10,6 +10,7 @@
 use serde_json::{Value, json};
 
 use crate::actor::list;
+use crate::acz_held::value;
 use crate::acz_linked::{actor, link, roomy, told};
 use crate::adoption::DRAFT;
 use crate::desk::{Desk, Talk, fine};
@@ -57,18 +58,6 @@ fn draft(mark: &str) -> String {
     DRAFT
         .replace("title: 架空の知識", &format!("title: 架空の知識{mark}"))
         .replace("topics: [架空]", "topics: [家計]")
-}
-
-/// 利用者が、画面で会話の値を決める。`seen` を求める版のACZには、今の値を添える。
-pub fn value(t: &Trial, desk: &Desk, talk: &Talk, label: &str, ai: Value) -> Step<()> {
-    let path = format!("{}/value", talk.at);
-    let now = desk.peek(&path)?;
-    let mut body = json!({"operation": t.id(), "ai": ai});
-    if now.get("others").is_some() {
-        body["seen"] = now["own"].clone();
-    }
-    fine(&desk.call(label, "PUT", &path, Some(body))?)?;
-    Ok(())
 }
 
 /// ACZから始めた `codex` の会話が、Eの書いたものを読む。
@@ -227,7 +216,7 @@ fn steps(t: &Trial) -> Step<()> {
     t.check(BEFORE, &call, seen, expected(&names, ""));
 
     let deny = json!({"all": "allow", "except": {"codex": "deny"}});
-    value(t, &desk, &a, "Aを送れなくする", deny.clone())?;
+    value(t, &desk, "Aを送れなくする", &a, deny.clone())?;
     let (call, seen) = outside.look("Aの後", &items)?;
     t.check(TIGHTENED, &call, seen, expected(&names, "A"));
     let call = outside.changes(&automation, "Aの後のchanges", Some(&position))?;
@@ -253,7 +242,7 @@ fn steps(t: &Trial) -> Step<()> {
     all.sort_by_key(Value::to_string);
     t.check(CHANGES, &call, json!(told_of), json!(all));
 
-    value(t, &desk, &a, "Aを緩める", json!({"all": "allow"}))?;
+    value(t, &desk, "Aを緩める", &a, json!({"all": "allow"}))?;
     let (call, seen) = outside.look("緩めた後", &items)?;
     t.check(LOOSENED, &call, seen, expected(&names, "A"));
 
