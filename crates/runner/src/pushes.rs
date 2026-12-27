@@ -222,12 +222,19 @@ pub fn look_again(desk: &Desk, label: &str, row: &Value) -> Step<Value> {
     Ok(done.reply()?["works"][0]["result"]["send_state"].clone())
 }
 
-/// リポジトリの公開の区分を決める。
+/// リポジトリの公開の区分を決める。画面と同じに、今の値を読んでから、見ていた値として渡す。
 pub fn audience(desk: &Desk, t: &Trial, label: &str, row: &Value, to: &str) -> Step<()> {
     let id = row["push"]["repository"]
         .as_str()
         .ok_or("リポジトリの番号がない")?;
-    let body = json!({"operation": t.id(), "audience": to});
+    let all = desk.peek("/api/v1/repositories")?;
+    let now = list(&all["repositories"]).find(|one| one["id"] == id);
+    let now = now.ok_or("リポジトリがない")?;
+    let seen = json!({"audience": now["audience"], "push_policy": now["push_policy"],
+                      "push_refs": now["push_refs"]});
+    let generation = desk.peek("/api/v1/state")?["generation"].clone();
+    let body = json!({"operation": t.id(), "audience": to, "generation": generation,
+                      "seen": seen});
     let path = format!("/api/v1/repositories/{id}");
     fine(&desk.call(label, "PATCH", &path, Some(body))?).map(drop)
 }
