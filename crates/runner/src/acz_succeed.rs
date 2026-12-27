@@ -5,7 +5,7 @@
 //! 渡さず、会話を送ってよいプロバイダは写す。同じ操作IDで送り直しても、続きをする会話は1つだけ。
 //! 登録の結果が分からない間は、呼び直し、最初の応答を送らない。
 //!
-//! 守りを外すと、続けずに、ただの起動を2回する。
+//! 守りを外すと、続けずに、ただの起動を2回し、替える操作の送り直しは、新しい操作IDにする。
 
 use serde_json::{Value, json};
 
@@ -14,7 +14,7 @@ use crate::acz_held::deny;
 use crate::acz_linked::{self, actor, link};
 use crate::desk::{Desk, Talk, fine};
 use crate::letters::{acz, launch, turn};
-use crate::plan::Unguarded;
+use crate::plan::{BY_PRODUCT, Unguarded, Varies};
 use crate::scenario::Scenario;
 use crate::scenarios::Stage;
 use crate::trial::{Call, Step, Trial};
@@ -23,6 +23,10 @@ const MOVED: &str = "担当、依頼、待っている返信の移り先";
 const KEPT: &str = "前の会話の題と発言が、続きの会話に出るか";
 const VALUE: &str = "続きの会話の、送ってよいプロバイダ";
 const ONE: &str = "同じ操作IDで送り直した、続ける";
+const PENDING: &str = "担当の登録の結果が分からない間の、替える前と後の会話";
+const REPLACED: &str = "落として送り直した、替える";
+/// 台本の行で、担当の登録を断り始め、やめる印。
+const REGISTER: &str = "<担当の登録を断る>";
 
 /// 返事の項目のうち、`acz:<種類>/` の初めの番号。番（`#`）は除く。
 fn id_of(reply: &Value, kind: &str) -> String {
@@ -114,6 +118,7 @@ fn script(t: &Trial) -> Vec<Value> {
 }
 
 fn steps(t: &Trial) -> Step<()> {
+    t.mark(REGISTER, None)?;
     let stage = Stage::new(t, true)?;
     let (desk, linked) = link(t, &stage)?;
     for call in &linked {
@@ -211,11 +216,61 @@ fn steps(t: &Trial) -> Step<()> {
     let same = id_of(two, "thread") == s.id();
     let told = json!([two["data"]["again"], same, count]);
     t.check(ONE, &call, told, json!([true, true, 4]));
+    replaced(t, &desk, &s, &former)
+}
+
+/// 続きの会話を、新しい担当に替える。登録の結果が分からない間にサーバーを落とし、送り直す。
+fn replaced(t: &Trial, desk: &Desk, s: &Talk, former: &str) -> Step<()> {
+    t.mark(REGISTER, Some("--json"))?;
+    let (path, op) = (format!("{}/replace", s.at), t.id());
+    let body = json!({"accept": true});
+    let call = desk.change("続きの会話を替える", &path, &op, body.clone())?;
+    let r = s.other(&id_of(&fine(&call)?, "thread"));
+    // 一度呼んで、答えが分からなかったのを待つ。その前に落とすと、登録を試していない。
+    desk.until("登録の答えが分からない", &r.at, |row| {
+        // 最初の入力が待ちに入るのも待つ。どちらが先かは、回で変わる。
+        row["registering"]["trouble"].is_string() && row["waiting"] == 1
+    })?;
+    let state = |talk: &Talk| -> Step<[Value; 3]> {
+        let [row, turns] = read(desk, talk)?;
+        let registering = json!(!row["registering"].is_null());
+        Ok([
+            row["actor"]["ref"].clone(),
+            registering,
+            turns[0]["state"].clone(),
+        ])
+    };
+    let ([old, _, _], new) = (state(s)?, state(&r)?);
+    let pending = json!([old, new]);
+    let call = t.tell(json!({"label": "登録を待つ間", "reply": pending}))?;
+    let expected = json!([null, [null, true, "waiting"]]);
+    t.check(PENDING, &call, pending, expected);
+
+    desk.kill()?;
+    desk.restart("替えた後に始め直す")?;
+    let again = desk.change("同じ操作IDで替える", &path, &op, body)?;
+    let reply = again.reply()?;
+    t.mark(REGISTER, None)?;
+    let registered = actor(desk, "替えた会話の担当", &r)?;
+    // 台本が空の会話は、受け取るとすぐ終わる。終わりまで待たないと、記録が回で変わる。
+    let turns = format!("{}/turns", r.at);
+    desk.until("替えた会話の応答が終わる", &turns, |now| {
+        now["turns"][0]["state"] == "completed"
+    })?;
+    let threads = desk.peek("/api/v1/threads")?;
+    let told = json!([
+        reply["again"],
+        id_of(&reply, "thread") == r.id(),
+        list(&threads["threads"]).count(),
+        registered != former,
+        state(s)?[0]
+    ]);
+    t.check(REPLACED, &again, told, json!([true, true, 5, true, null]));
     Ok(())
 }
 
 pub fn all() -> Vec<Scenario> {
-    let checks = [MOVED, KEPT, VALUE, ONE];
+    let checks = [MOVED, KEPT, VALUE, ONE, PENDING, REPLACED];
     let unguarded = Unguarded::new("続けずに、ただの起動を2回する")
         .fault(
             &["会話の台本"],
@@ -227,9 +282,25 @@ pub fn all() -> Vec<Scenario> {
         )
         .falls(KEPT, json!([true, true, true]))
         .falls(VALUE, json!({"all": "allow"}))
-        .falls(ONE, json!([false, false, 5]));
-    let title = "担当を続けると、担当と依頼が1回ずつ移り、前の会話の中身は渡らない";
+        .fault(
+            &["同じ操作IDで替える"],
+            json!({"name": "操作IDを作り直す", "product": "desk", "do": "new_op"}),
+        )
+        .falls(ONE, json!([false, false, 5]))
+        .falls(REPLACED, json!([null, false, 6, true, null]));
+    let title = "担当を続ける、替えるをしても、担当と依頼は1回ずつ移り、続きの会話は1つ";
     let draft = Scenario::draft("S7-acz-succeed", &["IGK-1", "IGK-3"], title);
     let draft = acz_linked::timed(draft).uses(&["wmh", "kbp", "acz"]);
-    vec![draft.checks(&checks).unguarded(unguarded).steps(steps)]
+    let refuse = json!({"name": "担当を登録させない", "product": "wmh", "op": "actor add",
+                        "contains": REGISTER, "do": "refuse", "code": "unavailable",
+                        "times": "all"});
+    // 登録を呼び直す回数は、待った時間で変わる。
+    let draft = draft.varies(Varies {
+        product: "wmh",
+        op: "actor add",
+        reader: "",
+        reason: "担当の登録の結果が分からない間、ACZが間を空けて呼び直す",
+    });
+    let draft = draft.fault(&[BY_PRODUCT], refuse).checks(&checks);
+    vec![draft.unguarded(unguarded).steps(steps)]
 }
