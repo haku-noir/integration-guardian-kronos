@@ -11,7 +11,7 @@ use crate::sends::{proposing, sourcing};
 use crate::staging::{Row, World};
 use crate::trial::Step;
 
-/// 資料と、WMHの送れない文書。WMHの値を、KBPは知らない。
+/// 資料と、WMHの送れない文書。KBPは、取り込み元と一緒にWMHの文書も読むので、その値を知っている。
 #[rustfmt::skip]
 pub(crate) const SOURCES: &[Row] = &[
     ("source add", 'P', r#"{"class": "paper", "title": "MKssT", "summary": "MKssS", "place": "MKssP", "caution": "MKssC", "terms": "MKssM", "ai": {"all": "allow", "except": {"codex": "deny"}}}"#, "資料封"),
@@ -124,7 +124,8 @@ pub(crate) fn allowed(mut draft: Draft, rows: &[Row]) -> Draft {
     draft
 }
 
-const HIDDEN: Table = &[];
+/// 送れないと分かっている発端は、伏せて、名前を示す（約束の4章）。
+const HIDDEN: Table = &[("E発端W", "source")];
 
 const LOST: Table = &[];
 
