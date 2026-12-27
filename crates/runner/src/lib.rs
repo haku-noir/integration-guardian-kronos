@@ -101,6 +101,7 @@ pub mod versions;
 pub mod visibility;
 pub mod withheld_count;
 pub mod wmh;
+pub mod wmh_records;
 
 /// 3製品。
 pub const PRODUCTS: [&str; 3] = ["wmh", "kbp", "acz"];
