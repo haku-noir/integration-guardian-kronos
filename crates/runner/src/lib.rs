@@ -52,6 +52,7 @@ pub mod index_links;
 pub mod index_wmh;
 pub mod indexing;
 pub mod init;
+pub mod kbp_reading;
 pub mod letters;
 pub mod marks;
 pub mod materials;
