@@ -21,6 +21,7 @@ use crate::acz_task;
 use crate::acz_task_held;
 use crate::acz_tighten;
 use crate::acz_unlinked;
+use crate::acz_unread;
 use crate::acz_withheld;
 use crate::acz_worktree;
 use crate::desk::{Desk, Talk, fine};
@@ -54,6 +55,7 @@ pub fn all() -> Vec<Scenario> {
     all.extend(acz_resume::all());
     all.extend(acz_withheld::all());
     all.extend(acz_worktree::all());
+    all.extend(acz_unread::all());
     all.extend(acz_task::all());
     all.extend(acz_task_held::all());
     all.extend(acz_down::all());

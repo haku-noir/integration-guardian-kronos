@@ -28,7 +28,7 @@ const NUMBER: &str = "戻した後のTurnの番号が、戻す前より大きい
 const AGAIN: &str = "同じ操作IDで送り直した戻し";
 
 /// 成功なら `ok`、断られたら、その記号。
-fn outcome(call: &Call) -> Step<Value> {
+pub fn outcome(call: &Call) -> Step<Value> {
     let reply = call.reply()?;
     Ok(match reply["ok"] == true {
         true => json!("ok"),
