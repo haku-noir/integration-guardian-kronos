@@ -266,6 +266,14 @@ impl<'t> Desk<'t> {
         self.change(label, &path, op, json!({ "text": text }))
     }
 
+    /// 利用者が、会話の値を決める。画面と同じに、今の値を読んでから、見ていた値として渡す。
+    pub fn value(&self, label: &str, talk: &Talk, op: &str, ai: &Value) -> Step<Call> {
+        let path = format!("{}/value", talk.at);
+        let seen = self.peek(&path)?["own"].clone();
+        let body = json!({"operation": op, "ai": ai, "seen": seen});
+        self.call(label, "PUT", &path, Some(body))
+    }
+
     /// 台本を置いた作業場所を登録し、会話を作る。
     pub fn talk(&self, folder: &str, provider: &str, script: &[Value]) -> Step<Talk> {
         let label = format!("{folder}の台本");

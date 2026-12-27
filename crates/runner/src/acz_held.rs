@@ -20,9 +20,7 @@ pub fn deny() -> Value {
 /// 利用者が、会話の値を決める。返すのは、操作ID。
 pub fn value(t: &Trial, desk: &Desk, label: &str, talk: &Talk, ai: Value) -> Step<String> {
     let op = t.id();
-    let body = json!({"operation": op, "ai": ai});
-    let path = format!("{}/value", talk.at);
-    fine(&desk.call(label, "PUT", &path, Some(body))?)?;
+    fine(&desk.value(label, talk, &op, &ai)?)?;
     Ok(op)
 }
 

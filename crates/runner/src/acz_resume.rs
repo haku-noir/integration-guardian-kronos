@@ -107,9 +107,7 @@ fn steps(t: &Trial) -> Step<()> {
     }
     did(desk.send("wの二つめ", of("w")?, &t.id(), "架空の待つ頼み")?)?;
     let closed = json!({"all": "allow", "except": {"claude": "deny"}});
-    let body = json!({"operation": t.id(), "ai": closed});
-    let path = format!("{}/value", of("w")?.at);
-    did(desk.call("wを閉じる", "PUT", &path, Some(body))?)?;
+    did(desk.value("wを閉じる", of("w")?, &t.id(), &closed)?)?;
     let body = json!({"text": "架空の差し込み", "now": true});
     let path = format!("{}/inputs", of("i")?.at);
     did(desk.change("iに差し込む", &path, &t.id(), body)?)?;

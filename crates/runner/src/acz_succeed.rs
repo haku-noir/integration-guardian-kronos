@@ -161,9 +161,7 @@ fn steps(t: &Trial) -> Step<()> {
     let title = json!({"operation": t.id(), "title": "架空の題 目印丁", "rev": row["rev"],
                        "generation": state["generation"]});
     fine(&desk.call("Aに題を付ける", "PATCH", &a.at, Some(title))?)?;
-    let value = json!({"operation": t.id(), "ai": deny()});
-    let path = format!("{}/value", a.at);
-    fine(&desk.call("Aの値を決める", "PUT", &path, Some(value))?)?;
+    fine(&desk.value("Aの値を決める", &a, &t.id(), &deny())?)?;
     t.plant("work/会話/a", a.id())?;
 
     let next = |done: &Value| {
