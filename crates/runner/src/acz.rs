@@ -18,6 +18,7 @@ use crate::acz_switch;
 use crate::acz_task;
 use crate::acz_task_held;
 use crate::acz_tighten;
+use crate::acz_unlinked;
 use crate::acz_withheld;
 use crate::desk::{Desk, Talk, fine};
 use crate::fake;
@@ -45,6 +46,7 @@ pub fn all() -> Vec<Scenario> {
     all.extend([acz_letters_killed::saved(), acz_letters_killed::midway()]);
     all.extend(acz_switch::all());
     all.extend(acz_tighten::all());
+    all.extend(acz_unlinked::all());
     all.extend(acz_withheld::all());
     all.extend(acz_task::all());
     all.extend(acz_task_held::all());

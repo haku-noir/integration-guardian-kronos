@@ -135,6 +135,13 @@ impl<'t> Desk<'t> {
 
     /// 口を1回呼ぶ。断られても、返事として返す。
     pub fn call(&self, label: &str, method: &str, path: &str, body: Option<Value>) -> Step<Call> {
+        // `skip` は、呼ばずに記録だけを残す。返事がないので、`status` はない。
+        if let Some((name, _)) = self.t.fault(label).filter(|(_, act)| act == "skip") {
+            return self.tell(
+                json!({"label": label, "method": method, "path": path, "body": body,
+                                    "fault": name, "skipped": true}),
+            );
+        }
         let (told, given) = self.ask(label, method, path, body);
         let answer = self
             .port

@@ -133,12 +133,15 @@ mod tests {
         let mut refused = rows.clone();
         refused[1]["status"] = json!(409);
         assert!(mistakes(&plan, true, &refused)[0].contains("成功していない"));
-        // 知らない失敗と、ほかの製品と混ぜた形は、流す前に断る。
+        // 知らない失敗と、ACZを使わない形は、流す前に断る。ACZとほかの製品を使う形は、書ける。
         let mut unknown = self::plan();
         unknown.faults[0].row["do"] = json!("delay");
+        let mut without = self::plan();
+        without.uses = vec!["wmh"];
+        assert!(!unknown.mistakes().is_empty() && !without.mistakes().is_empty());
         let mut mixed = self::plan();
         mixed.uses.push("wmh");
-        assert!(!unknown.mistakes().is_empty() && !mixed.mistakes().is_empty());
+        assert!(mixed.mistakes().is_empty(), "{:?}", mixed.mistakes());
     }
 
     /// 鍵は、ファイルの中でも値の中でも見つけ、見つけたことだけを言う。

@@ -412,7 +412,11 @@ impl<'t> Trial<'t> {
         let recorded: Map<String, Value> = env
             .iter()
             .filter(|(name, _)| ours(name))
-            .map(|(name, value)| (name.clone(), value.to_string_lossy().into()))
+            .map(|(name, value)| match name.as_str() {
+                // 中継役は、この値を伏せて記録する。
+                "ACZ_TOKEN" => (name.clone(), "[伏せた値]".into()),
+                _ => (name.clone(), value.to_string_lossy().into()),
+            })
             .collect();
         let (expected_args, expected_env) = (json!(args), Value::Object(recorded));
 
@@ -591,10 +595,17 @@ impl<'t> Trial<'t> {
         problems.extend(told::mistakes(plan, guarded, told));
         let mut leveler = Leveler::new(&place.dir.to_string_lossy());
         moving.iter().for_each(|value| leveler.learn(value));
-        let mut start = if plan.unguarded.faults.iter().any(Fault::by_runner) {
-            told::start(plan, told).map(|rows| told::trace(rows, &mut leveler.clone()))
-        } else {
-            left.start(plan, did, leveler.clone())
+        let faults = &plan.unguarded.faults;
+        let screen = || told::start(plan, told).map(|rows| told::trace(rows, &mut leveler.clone()));
+        let relayed = || left.start(plan, did, leveler.clone());
+        let by_runner = faults.iter().any(Fault::by_runner);
+        let mut start = match (by_runner, faults.iter().any(|fault| !fault.by_runner())) {
+            // 両方で外すときは、中継役の記録と画面の口の記録の、それぞれ外す前までを比べる。
+            (true, true) => screen()
+                .zip(relayed())
+                .map(|(screen, relayed)| json!([screen, relayed])),
+            (true, false) => screen(),
+            (false, _) => relayed(),
         };
         let mut trace = left.trace(plan, did, &mut leveler);
         trace["desk"] = told::trace(told, &mut leveler);

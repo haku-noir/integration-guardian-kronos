@@ -32,7 +32,8 @@ impl Fault {
 /// は、`run` の `argv` を、守りを避けるもの（`around`）に替える。`every_thread` は、pushを、どの会話からも
 /// まとめて許す。`private` は、公開の区分を非公開にする。`other_reader` は、会話を送れなくする相手を
 /// `agy` に替え、`loosen` は、どれにも送れる値にする。`stay` は、プロバイダの切替を「やめる」にする。
-const BY_RUNNER: [&str; 11] = [
+/// `skip` は、口を呼ばない（`desk.call` と `desk.change` の呼び出しだけ）。
+const BY_RUNNER: [&str; 12] = [
     "drop_reply",
     "new_op",
     "skip_ask",
@@ -44,6 +45,7 @@ const BY_RUNNER: [&str; 11] = [
     "other_reader",
     "loosen",
     "stay",
+    "skip",
 ];
 
 /// 製品が自分から行った呼び出しを指すときの名前。
@@ -187,11 +189,10 @@ impl Plan {
             !faults.iter().filter(desk).all(does),
             "進行役に起こせない失敗がある",
         );
-        // 守りを外す前の比べ方が、中継役を通る呼び出しと混ざる形に、まだ対応していない。
+        // 進行役が失敗を起こす口は、ACZのもの。
         wrong(
-            faults.iter().any(|fault| desk(&fault))
-                && (self.uses != ["acz"] || !faults.iter().all(|fault| desk(&fault))),
-            "進行役が起こす失敗は、ACZだけのシナリオでしか使えない",
+            faults.iter().any(|fault| desk(&fault)) && !self.uses.contains(&"acz"),
+            "進行役が起こす失敗は、ACZを使うシナリオでしか使えない",
         );
         let moves = |fault: &&Fault| {
             let named = |key: &str, test: fn(&str) -> bool| {
