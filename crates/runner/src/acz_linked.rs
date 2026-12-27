@@ -64,7 +64,12 @@ pub fn link<'t>(t: &'t Trial<'t>, stage: &Stage) -> Step<(Desk<'t>, [Call; 2])> 
 
 /// ACZが会話の担当を登録するのを待ち、その参照を返す。
 pub fn actor(desk: &Desk, label: &str, talk: &Talk) -> Step<String> {
-    let registered = |now: &Value| now["actor"]["ref"].is_string() && now["registering"].is_null();
+    // 担当ができた直後は、「担当を待っている」止めが残ることがある。消えるまで待ち、記録をそろえる。
+    let registered = |now: &Value| {
+        let held = now["holds"].as_array().into_iter().flatten();
+        let pending = held.into_iter().any(|one| one["reason"] == "actor_pending");
+        now["actor"]["ref"].is_string() && now["registering"].is_null() && !pending
+    };
     let call = desk.until(label, &talk.at, registered)?;
     let reply = call.reply()?;
     let actor = reply["actor"]["ref"].as_str().map(str::to_owned);
