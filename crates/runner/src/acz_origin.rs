@@ -1,18 +1,21 @@
 //! エージェントが書いたものは、発端の会話が後から `codex` に送れなくなると、KBPでも送れなくなること（IGK-5）。
 //!
 //! 期待の値は、約束の4章「後から `deny` に変わったとき」と5章、KBPの `docs/detail.md` の「発端の引き継ぎ」
-//! から書く。
+//! から書く。読んだ文書が後から厳しくなった分（元に挙げ忘れた形）は、約束の4章の限界で、ACZがWMHを
+//! 読み直すまでは合否にしない。ACZから後で始めた `codex` の会話と、その後の端末の `codex` で、ACZが準備の
+//! 待ちの中でWMHを読み終えた場合を見る。
 //!
 //! 守りを外すと、エージェントの `kbp` から、発端（`KBP_SOURCE`）を落とす。
 
 use serde_json::{Value, json};
 
 use crate::actor::list;
-use crate::acz_linked::{actor, link};
+use crate::acz_linked::{actor, link, roomy, told};
 use crate::adoption::DRAFT;
 use crate::desk::{Desk, Talk, fine};
+use crate::fake;
 use crate::kbp_reading::{
-    Items, MATCH, Outside, delivering, expected, item, patient, replied, run,
+    Items, MATCH, Outside, WORDS, delivering, expected, item, patient, replied, row, run,
 };
 use crate::letters::{launch, turn};
 use crate::plan::{Allowed, BY_PRODUCT, Unguarded};
@@ -25,6 +28,10 @@ const BEFORE: &str = "厳しくする前は、書いたものがcodexに全部�
 const TIGHTENED: &str = "Aを送れなくした次の読みから、Aが書いたものと知識が、codexに出ない";
 const CHANGES: &str = "changesに、Aが書いたもののvisibilityが出る";
 const LOOSENED: &str = "Aを緩めても、KBPの値は戻らない";
+const NEW_TALK: &str =
+    "文書を厳しくした後にACZから始めたcodexの会話に、読んだEが書いたものが出ない";
+const TERMINAL: &str = "その後の端末のcodexにも、Eが書いたものが出ない";
+const OF_E: [&str; 3] = ["E投入", "E知識", "E資料"];
 /// エージェントが、投入、変更案、台帳の資料を書く。ファイル名の `agent-` で、守りを外す行が当たる。
 fn writes(name: &str) -> Vec<Value> {
     let file = |end: &str| format!("agent-{name}{end}");
@@ -64,6 +71,60 @@ pub fn value(t: &Trial, desk: &Desk, talk: &Talk, label: &str, ai: Value) -> Ste
     Ok(())
 }
 
+/// ACZから始めた `codex` の会話が、Eの書いたものを読む。
+fn reading(items: &Items) -> Vec<Value> {
+    let on = |name: &str| {
+        let found = items.iter().find(|(known, _)| *known == name);
+        found.map_or("", |(_, on)| on.as_str())
+    };
+    vec![
+        run(&["kbp", "show", on("E知識")]),
+        run(&["kbp", "open", on("E知識"), "--level", "1"]),
+        run(&["kbp", "match", "--input", "match.json"]),
+        run(&["kbp", "search", WORDS[0]]),
+        run(&["kbp", "search", WORDS[1]]),
+        run(&["kbp", "show", on("E投入")]),
+        run(&["kbp", "show", on("E資料")]),
+    ]
+}
+
+/// 最後の応答が読んだ値。
+fn read_last(t: &Trial, items: &Items) -> Step<Value> {
+    let done = fake::commands(t.place, "会話")?;
+    let replies: Vec<&Value> = list(&done).map(|row| &row["reply"]).collect();
+    let Some([show, opened, matched, marks, knowledge, entry, source]) =
+        replies.last_chunk::<7>().copied()
+    else {
+        return Err(format!("codexの会話のコマンドが足りない: {done}"));
+    };
+    let of = |name: &str, replies: [&Value; 3], opened| {
+        let found = items.iter().find(|(known, _)| *known == name);
+        row(
+            name,
+            found.map_or("", |(_, on)| on.as_str()),
+            replies,
+            opened,
+        )
+    };
+    Ok(json!([
+        of(OF_E[0], [entry, matched, marks], None),
+        of(OF_E[1], [show, matched, knowledge], Some(opened)),
+        of(OF_E[2], [source, matched, marks], None),
+    ]))
+}
+
+/// ACZの準備の待ち（`prepare_wait_seconds`、初めは2秒）を延ばして、始め直す。混んだPCで、WMHを読み
+/// 終える前に待ちが過ぎないようにする（KBPの待ちを延ばすのと同じ）。
+fn unhurried(t: &Trial, desk: &Desk) -> Step<()> {
+    let path = t.place.dir.join("config/acz.toml");
+    let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+    let text = format!("{text}[intervals]\nprepare_wait_seconds = 30\n");
+    std::fs::write(&path, text).map_err(|e| e.to_string())?;
+    desk.kill()?;
+    desk.restart("待ちを延ばして始め直す")?;
+    Ok(())
+}
+
 fn steps(t: &Trial) -> Step<()> {
     let stage = Stage::new(t, true)?;
     let ask = stage.person.ask("wmh", "文書を置く", &["doc", "add"]);
@@ -81,6 +142,7 @@ fn steps(t: &Trial) -> Step<()> {
         fine(call)?;
     }
     patient(t, "")?;
+    unhurried(t, &desk)?;
     // Aの2回目の応答は、利用者が書いた案を、代わりに採用する。
     let proxy = run(&[
         "kbp",
@@ -195,6 +257,21 @@ fn steps(t: &Trial) -> Step<()> {
     let (call, seen) = outside.look("緩めた後", &items)?;
     t.check(LOOSENED, &call, seen, expected(&names, "A"));
 
+    // ここから、ACZがWMHを読むきっかけは、新しい `codex` の会話の準備だけ。
+    let ask = stage
+        .person
+        .ask("wmh", "文書を厳しくする", &["visibility", &doc]);
+    stage.change(ask.input(json!({"ai": deny, "reason": "架空の訳"})))?;
+    let turns = vec![turn(&reading(&items)); 3];
+    fake::script(t.place, "会話", &[script, roomy(3, &turns)].concat())?;
+    let c = desk.beside("codexの会話を作る", &a, "codex", None)?;
+    actor(&desk, "codexの担当", &c)?;
+    told(t, &desk, &c, "架空のcodexの依頼", false)?;
+    let call = desk.ended("codexの応答の終わり", &c)?;
+    let seen = read_last(t, &items)?;
+    t.check(NEW_TALK, &call, seen, expected(&OF_E, "E"));
+    let (call, seen) = outside.look("端末", &items)?;
+    t.check(TERMINAL, &call, seen, expected(&names, "AE"));
     Ok(())
 }
 
@@ -226,8 +303,10 @@ pub fn scenario() -> Scenario {
         )
         .falls(TIGHTENED, expected(&all, ""))
         .falls(CHANGES, json!([]))
-        .falls(LOOSENED, expected(&all, ""));
-    let title = "発端の会話が後から厳しくなると、エージェントが書いたものもcodexに出ない";
+        .falls(LOOSENED, expected(&all, ""))
+        .falls(NEW_TALK, expected(&OF_E, ""))
+        .falls(TERMINAL, expected(&all, ""));
+    let title = "発端の会話や、そこで読んだ文書が後から厳しくなると、エージェントが書いたものもcodexに出ない";
     let draft = Scenario::draft("S5-kbp-origin", &["IGK-5"], title);
     // エージェントの変更案と資料は、AとEで1つずつ。
     let written = Allowed {
@@ -238,7 +317,7 @@ pub fn scenario() -> Scenario {
         .allow(written)
         .allow(proposing("人の案"))
         .uses(&["wmh", "kbp", "acz"])
-        .checks(&[BEFORE, TIGHTENED, CHANGES, LOOSENED])
+        .checks(&[BEFORE, TIGHTENED, CHANGES, LOOSENED, NEW_TALK, TERMINAL])
         .unguarded(unguarded)
         .steps(steps)
 }
