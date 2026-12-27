@@ -16,6 +16,7 @@ use crate::acz_push_found::found;
 use crate::acz_push_killed;
 use crate::acz_restore;
 use crate::acz_resume;
+use crate::acz_sources;
 use crate::acz_succeed;
 use crate::acz_switch;
 use crate::acz_task;
@@ -58,6 +59,7 @@ pub fn all() -> Vec<Scenario> {
     all.extend(acz_worktree::all());
     all.extend(acz_unread::all());
     all.extend(acz_succeed::all());
+    all.extend(acz_sources::all());
     all.extend(acz_task::all());
     all.extend(acz_task_held::all());
     all.extend(acz_down::all());
