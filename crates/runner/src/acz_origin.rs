@@ -104,7 +104,7 @@ fn read_last(t: &Trial, items: &Items) -> Step<Value> {
 
 /// ACZの準備の待ち（`prepare_wait_seconds`、初めは2秒）を延ばして、始め直す。混んだPCで、WMHを読み
 /// 終える前に待ちが過ぎないようにする（KBPの待ちを延ばすのと同じ）。
-fn unhurried(t: &Trial, desk: &Desk) -> Step<()> {
+pub(crate) fn unhurried(t: &Trial, desk: &Desk) -> Step<()> {
     let path = t.place.dir.join("config/acz.toml");
     let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
     let text = format!("{text}[intervals]\nprepare_wait_seconds = 30\n");

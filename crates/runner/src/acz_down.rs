@@ -227,7 +227,7 @@ fn later(t: &Trial, desk: &Desk, stage: &Stage, b: &Talk, task: &str) -> Step<()
 }
 
 /// 文に、日時があるか。
-fn has_time(text: &str) -> bool {
+pub(crate) fn has_time(text: &str) -> bool {
     let shape = b"0000-00-00T00:00";
     let same = |(c, s): (&u8, &u8)| match s {
         b'0' => c.is_ascii_digit(),

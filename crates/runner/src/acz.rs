@@ -19,6 +19,7 @@ use crate::acz_products::{linked, touched};
 use crate::acz_push::{granted, pushed};
 use crate::acz_push_found::found;
 use crate::acz_push_killed;
+use crate::acz_reread_late;
 use crate::acz_restore;
 use crate::acz_resume;
 use crate::acz_same_turn;
@@ -78,6 +79,7 @@ pub fn all() -> Vec<Scenario> {
     all.extend(acz_task_held::all());
     all.extend(acz_down::all());
     all.extend(acz_late::all());
+    all.push(acz_reread_late::scenario());
     all.push(linked());
     all
 }

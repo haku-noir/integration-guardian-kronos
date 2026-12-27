@@ -20,6 +20,7 @@ pub mod acz_products;
 pub mod acz_push;
 pub mod acz_push_found;
 pub mod acz_push_killed;
+pub mod acz_reread_late;
 pub mod acz_restore;
 pub mod acz_resume;
 pub mod acz_same_turn;
