@@ -498,11 +498,11 @@ example("changes.visibility", "公開範囲が変わった対象を1件ずつ返
         {"ref": r("R2"), "type": "visibility", "source": W["R2"]["source"], "actor": r("U"), "op": ulid("h8", 98), "at": at(98)},
         {"ref": r("A1", 2), "type": "visibility", "source": W["A1"]["source"], "actor": r("U"), "op": ulid("h8", 98), "at": at(98)},
         {"ref": r("N1", 1), "type": "redacted", "source": W["N1"]["source"], "actor": r("U"), "op": ulid("h9", 99), "at": at(99)}]}, actor="X", env=INDEX, more=UNTOLD)
-example("changes.denied-for-index", "どのプロバイダにも送れなくなった問いに、答えが出た。待っている製品が知れるように、参照だけを返す。結び付きの変更は、件数だけになる", ["--after", GEN + ":416"], {
+example("changes.denied-for-index", "どのプロバイダにも送れなくなった問いに、答えが届き、確定した。待っている製品が知れるように、参照だけを返す。結び付きの変更は、件数だけになる", ["--after", GEN + ":416"], {
     "position": GEN + ":420", "items": [
-        {"ref": r("Q3"), "type": "visibility", "source": W["Q3"]["source"], "actor": r("U"), "op": ulid("h12", 101), "at": at(101)},
-        {"ref": r("Q3"), "type": "answer", "source": W["Q3"]["source"], "actor": r("U"), "op": ulid("h13", 102), "at": at(102)},
-        {"ref": r("Q3"), "type": "state", "source": W["Q3"]["source"], "actor": r("U"), "op": ulid("h13", 102), "at": at(102)}]}, actor="X", env=INDEX,
+        {"ref": cur("Q4"), "type": "visibility", "source": W["Q4"]["source"], "actor": r("U"), "op": ulid("h12", 101), "at": at(101)},
+        {"ref": cur("Q4"), "type": "answer", "source": W["Q4"]["source"], "actor": r("U"), "op": ulid("h13", 102), "at": at(102)},
+        {"ref": cur("Q4"), "type": "state", "source": W["Q4"]["source"], "actor": r("U"), "op": ulid("h14", 103), "at": at(103)}]}, actor="X", env=INDEX,
         more={"limited": 0, "withheld": 1, "next": None})
 example("changes.wait-timeout", "待っても変化がなかったとき", ["--after", GEN + ":412", "--wait", "30"], {"position": GEN + ":412", "items": []},
         actor="U", env={"WMH_FOR": "human"})
