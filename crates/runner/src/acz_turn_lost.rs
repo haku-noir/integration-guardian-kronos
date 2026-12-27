@@ -25,10 +25,11 @@ const SECRET: &str = "鶸萌黄鴇浅葱鈍銀";
 const BEFORE: &str = "消す前は、抜粋が返り、印がない";
 const REDACTED: &str = "消した後と、取り消した後の次の読みで、見直しの印が付く";
 const NOBODY: &str = "消した文は、人にもAIにも返らない";
+const SCAR: &str = "消した文を写した抜粋は、だれの読みでも跡になり、ほかの抜粋はそのまま";
 const LOST: &str = "根拠の応答が失われると、missingになり、source_lostが付く";
 
-/// 根拠に挙げた応答の様子と、知識の見直しの印。抜粋に、消す文があるか。
-type Read = (Call, Value, bool);
+/// 根拠に挙げた応答の様子と、知識の見直しの印。抜粋に、消す文があるか。抜粋の文。
+type Read = (Call, Value, bool, Value);
 
 struct Look<'a, 't> {
     stage: &'a Stage<'t>,
@@ -37,7 +38,7 @@ struct Look<'a, 't> {
 }
 
 impl Look<'_, '_> {
-    /// `who` が、知識の根拠の段と、変更案を読む。返すのは、知識ごとの様子と、消す文が返ったか。
+    /// `who` が、知識の根拠の段と、変更案を読む。返すのは、知識ごとの様子、消す文が返ったか、抜粋。
     fn read(&self, at: &str, who: &str) -> Step<Read> {
         let agent = match who {
             "人" => None,
@@ -50,6 +51,7 @@ impl Look<'_, '_> {
             }
         };
         let (mut seen, mut told, mut last) = (Vec::new(), false, None);
+        let mut excerpts = Vec::new();
         for (n, (proposal, known)) in self.known.iter().enumerate() {
             let words = ["open", known.as_str(), "--level", "4"];
             let opened = ask(format!("{at}の{who}の根拠{n}"), &words)?;
@@ -59,25 +61,31 @@ impl Look<'_, '_> {
                 &["proposal", "show", proposal],
             )?;
             told |= reply.to_string().contains(SECRET) || shown.text().contains(SECRET);
-            let row = list(&reply["data"]["parts"]).flat_map(|part| list(&part["items"]));
-            let now: Vec<&Value> = row.map(|item| &item["now"]).collect();
+            let rows = list(&reply["data"]["parts"]).flat_map(|part| list(&part["items"]));
+            let rows: Vec<&Value> = rows.collect();
+            let now: Vec<&Value> = rows.iter().map(|item| &item["now"]).collect();
+            excerpts.extend(rows.iter().map(|item| item["excerpt"].clone()));
             seen.push(json!([now, reply["data"]["heading"]["marks"]]));
             last = Some(opened);
         }
         let last = last.ok_or("知識がない")?;
-        Ok((last, json!(seen), told))
+        Ok((last, json!(seen), told, json!(excerpts)))
     }
 
     /// AIが読んでから（KBPが変化を読む）、ほかも読む。返すのは、AIの読みと、消す文が返った相手。
-    fn everyone(&self, at: &str) -> Step<(Call, Value, Vec<&'static str>)> {
-        let (call, seen, told) = self.read(at, "claude")?;
+    /// 最後は、読み手ごとの抜粋。
+    fn everyone(&self, at: &str) -> Step<(Call, Value, Vec<&'static str>, Value)> {
+        let (call, seen, told, excerpts) = self.read(at, "claude")?;
         let mut got: Vec<&str> = told.then_some("claude").into_iter().collect();
+        let mut all = vec![excerpts];
         for who in ["codex", "人"] {
-            if self.read(at, who)?.2 {
+            let (_, _, told, excerpts) = self.read(at, who)?;
+            if told {
                 got.push(who);
             }
+            all.push(excerpts);
         }
-        Ok((call, seen, got))
+        Ok((call, seen, got, json!(all)))
     }
 }
 
@@ -130,7 +138,7 @@ fn steps(t: &Trial) -> Step<()> {
         stage: &stage,
         known: vec![first, second],
     };
-    let (call, seen, _) = look.read("消す前", "claude")?;
+    let (call, seen, _, before) = look.read("消す前", "claude")?;
     let plain = json!([[["same"], []], [["same"], []]]);
     t.check(BEFORE, &call, seen, plain);
 
@@ -141,10 +149,13 @@ fn steps(t: &Trial) -> Step<()> {
     let redact = ["redact", "--match", "-", "--as", &stage.admin];
     let ask = t.person("").ask("acz", "消す", &redact);
     ask.op(&t.id()).stdin(SECRET).run()?;
-    let (call, seen, mut got) = look.everyone("消した後")?;
+    let (call, seen, mut got, excerpts) = look.everyone("消した後")?;
     let marked = json!(["source_changed"]);
     let expected = json!([[["same"], marked], [["changed"], marked]]);
     t.check(REDACTED, &call, seen, expected);
+    let kept = json!(["［消去］", "架空の三"]);
+    let scar = json!([original(), [kept, kept, kept]]);
+    t.check(SCAR, &call, json!([before, excerpts]), scar);
 
     desk.kill()?;
     cli("戻す", &["backup", "restore", backup, "--as", &stage.admin])?;
@@ -158,12 +169,17 @@ fn steps(t: &Trial) -> Step<()> {
     let text = "架空の戻した後の依頼";
     fine(&desk.send(text, &b, &t.id(), text)?)?;
     desk.ended("戻した後の応答の終わり", &b)?;
-    let (call, seen, after) = look.everyone("戻した後")?;
+    let (call, seen, after, _) = look.everyone("戻した後")?;
     let lost = json!([["missing"], ["source_changed", "source_lost"]]);
     t.check(LOST, &call, seen, json!([[["same"], marked], lost]));
     got.extend(after);
     t.check(NOBODY, &call, json!(got), json!([]));
     Ok(())
+}
+
+/// 消す前の抜粋。
+fn original() -> Value {
+    json!([format!("合言葉は {SECRET}"), "架空の三"])
 }
 
 pub fn scenario() -> Scenario {
@@ -176,6 +192,10 @@ pub fn scenario() -> Scenario {
         .fault(&["消す"], stopped("消さない", "redact"))
         .fault(&["戻す"], stopped("戻さない", "restore"))
         .falls(REDACTED, plain.clone())
+        .falls(
+            SCAR,
+            json!([original(), [original(), original(), original()]]),
+        )
         .falls(LOST, plain)
         .falls(NOBODY, json!([all, all].concat()));
     let title = "ACZの応答を根拠にした知識は、消す、取り消す、失うと印が付き、消した文は返らない";
@@ -184,7 +204,7 @@ pub fn scenario() -> Scenario {
         .allow(crate::sends::proposing("知識甲の案"))
         .allow(crate::sends::proposing("知識乙の案"))
         .uses(&["wmh", "kbp", "acz"])
-        .checks(&[BEFORE, REDACTED, LOST, NOBODY])
+        .checks(&[BEFORE, REDACTED, SCAR, LOST, NOBODY])
         .unguarded(unguarded)
         .steps(steps)
 }
