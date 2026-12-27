@@ -30,15 +30,16 @@ fn both(t: &Trial, who: &str, actor: Option<&str>, agent: bool) -> Step<[Call; 2
     let extra: Vec<&str> = actor.into_iter().flat_map(|one| ["--as", one]).collect();
     let run = |what: &str, words: &[&str]| {
         let words = [words, &extra].concat();
-        let ask = t.person("").ask("acz", &format!("{who}の{what}"), &words);
-        // エージェントの呼び出しには `--op` を付けない。ACZは、断るときに `op:` の行を出さないため。
-        match agent {
-            true => ask
+        let mut ask = t
+            .person("")
+            .ask("acz", &format!("{who}の{what}"), &words)
+            .op(&t.id());
+        if agent {
+            ask = ask
                 .env("ACZ_FOR", Path::new("ai:claude"))
-                .env("ACZ_TOKEN", Path::new("fictional-token"))
-                .run(),
-            false => ask.op(&t.id()).run(),
+                .env("ACZ_TOKEN", Path::new("fictional-token"));
         }
+        ask.run()
     };
     let made = run("控え", &["backup", "create"])?;
     let exported = run("書き出し", &["export", "--to", &out])?;
