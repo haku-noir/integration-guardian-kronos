@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use crate::actor::list;
 use crate::acz_held::deny;
-use crate::acz_linked::{self, actor, link};
+use crate::acz_linked::{self, link};
 use crate::desk::{Desk, Talk, fine};
 use crate::letters::{acz, launch, turn};
 use crate::plan::{BY_PRODUCT, Unguarded, Varies};
@@ -100,21 +100,23 @@ fn script(t: &Trial) -> Vec<Value> {
         json!({"do": "ack"}),
         json!({"do": "hold"}),
     ];
-    [
+    // 混むと起動し直すことがあるので、空の台本は多めに置く。
+    let spare = (5..=9).flat_map(|n| launch(n, &[]));
+    let mut lines = [
         launch(
             1,
             &[
                 turn(&[start("架空の依頼 目印甲")]),
-                turn(&[wait("a"), first, second]),
+                turn(&[wait("a"), first, wait("b"), second]),
             ],
         ),
         launch(2, &[turn(&[say, ask, wait("never")])]),
         launch(3, &[turn(&[wait("go"), answer])]),
         launch(4, &[stays]),
-        launch(5, &[]),
-        launch(6, &[]),
     ]
-    .concat()
+    .concat();
+    lines.extend(spare);
+    lines
 }
 
 fn steps(t: &Trial) -> Step<()> {
@@ -129,8 +131,6 @@ fn steps(t: &Trial) -> Step<()> {
     desk.profile("架空の中継", grants)?;
     let p = desk.talk("会話", "claude", &script(t))?;
     let c = desk.beside("Cの会話を作る", &p, "claude", None)?;
-    actor(&desk, "Pの担当", &p)?;
-    actor(&desk, "Cの担当", &c)?;
     t.plant("work/会話/to-c", c.id())?;
     fine(&desk.send("Pに頼む", &p, &t.id(), "架空のPへの頼み")?)?;
     // Aの依頼は、Pの起動の後に動く。
@@ -145,7 +145,8 @@ fn steps(t: &Trial) -> Step<()> {
     };
     let (first, asked) = (of("架空の依頼 目印甲"), of("架空のCへの依頼"));
     let a = p.other(&id_of(&first, "thread"));
-    let former = actor(&desk, "Aの担当", &a)?;
+    // 担当を待つ記録は、試し直しの回数で版が変わるので、残さずに読む。
+    let former = desk.peek(&a.at)?["actor"]["ref"].clone();
     let stop = format!("{}/stop", a.at);
     fine(&desk.change("Aを止める", &stop, &t.id(), json!({}))?)?;
     t.plant("work/会話/msgc", &id_of(&asked, "message"))?;
@@ -169,15 +170,20 @@ fn steps(t: &Trial) -> Step<()> {
         let rows = list(done).filter(|row| row["argv"].to_string().contains("架空の次の依頼"));
         rows.map(|row| row["reply"].clone()).collect::<Vec<_>>()
     };
+    let started = desk.ran("続ける", &p, |done| !next(done).is_empty())?;
+    let s = p.other(&id_of(&next(&started.reply()?)[0], "thread"));
+    received(&desk, "続きの会話が受け取る", &s)?;
+    // 2回目は、続きの会話のCLIが開いた後に呼ぶ。開く順が回で変わると、当たる台本が変わる。
+    t.plant("work/会話/b", "")?;
     let done = desk
-        .ran("続ける2回", &p, |done| next(done).len() >= 2)?
+        .ran("同じ操作IDで続ける", &p, |done| {
+            next(done).len() >= 2
+        })?
         .reply()?;
     let replies = next(&done);
     let [one, two] = &replies[..] else {
         return Err(format!("続ける呼び出しが2つでない: {done}"));
     };
-    let s = p.other(&id_of(one, "thread"));
-    received(&desk, "続きの会話が受け取る", &s)?;
     let [old, before] = read(&desk, &a)?;
     let [new, after] = read(&desk, &s)?;
     let note = list(&after).flat_map(|turn| list(&turn["added"]));
@@ -220,7 +226,7 @@ fn steps(t: &Trial) -> Step<()> {
 }
 
 /// 続きの会話を、新しい担当に替える。登録の結果が分からない間にサーバーを落とし、送り直す。
-fn replaced(t: &Trial, desk: &Desk, s: &Talk, former: &str) -> Step<()> {
+fn replaced(t: &Trial, desk: &Desk, s: &Talk, former: &Value) -> Step<()> {
     t.mark(REGISTER, Some("--json"))?;
     let (path, op) = (format!("{}/replace", s.at), t.id());
     let body = json!({"accept": true});
@@ -251,18 +257,18 @@ fn replaced(t: &Trial, desk: &Desk, s: &Talk, former: &str) -> Step<()> {
     let again = desk.change("同じ操作IDで替える", &path, &op, body)?;
     let reply = again.reply()?;
     t.mark(REGISTER, None)?;
-    let registered = actor(desk, "替えた会話の担当", &r)?;
     // 台本が空の会話は、受け取るとすぐ終わる。終わりまで待たないと、記録が回で変わる。
     let turns = format!("{}/turns", r.at);
     desk.until("替えた会話の応答が終わる", &turns, |now| {
         now["turns"][0]["state"] == "completed"
     })?;
+    let new_actor = desk.peek(&r.at)?["actor"]["ref"].clone();
     let threads = desk.peek("/api/v1/threads")?;
     let told = json!([
         reply["again"],
         id_of(&reply, "thread") == r.id(),
         list(&threads["threads"]).count(),
-        registered != former,
+        new_actor.is_string() && new_actor != *former,
         state(s)?[0]
     ]);
     t.check(REPLACED, &again, told, json!([true, true, 5, true, null]));
