@@ -24,6 +24,7 @@ use crate::acz_switch;
 use crate::acz_task;
 use crate::acz_task_held;
 use crate::acz_tighten;
+use crate::acz_turn_lost;
 use crate::acz_unlinked;
 use crate::acz_unread;
 use crate::acz_withheld;
@@ -64,6 +65,7 @@ pub fn all() -> Vec<Scenario> {
     all.extend(acz_sources::all());
     all.push(acz_origin::scenario());
     all.push(acz_same_turn::scenario());
+    all.push(acz_turn_lost::scenario());
     all.extend(acz_task::all());
     all.extend(acz_task_held::all());
     all.extend(acz_down::all());

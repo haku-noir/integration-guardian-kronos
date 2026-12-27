@@ -19,19 +19,27 @@ pub const WORDS: [&str; 2] = ["目印", "架空の知識"];
 /// 書いたものの呼び名と、版のない参照。呼び名の終わりが、種類。
 pub type Items = Vec<(&'static str, String)>;
 
-/// [`timed`] に、ACZが利用者の判断を会話へ届けるために読む呼び出しを足す。
+/// [`timed`] に、ACZが利用者の判断を会話へ届けるために読む呼び出しと、製品がACZの変化と値を読みに行く
+/// 呼び出しを足す。どちらも、回数が混み具合で変わる。
 pub fn delivering(draft: Draft) -> Draft {
+    let told = "ACZが判断を届けるために読む。読む時で、返事が変わる";
+    let asked = "製品がACZへ問い合わせる回数は、混み具合と、ACZが戻した後に断る間で変わる";
     // ACZは、索引の読み方で確かめ、届け先の読み方で文を作る。
-    ["index", "ai:"]
-        .into_iter()
-        .fold(timed(draft), |draft, reader| {
-            draft.varies(Varies {
-                product: "kbp",
-                op: "proposal show",
-                reader,
-                reason: "ACZが判断を届けるために読む。読む時で、返事が変わる",
-            })
+    [
+        ("kbp", "proposal show", "index", told),
+        ("kbp", "proposal show", "ai:", told),
+        ("acz", "changes", "index", asked),
+        ("acz", "resolve", "index", asked),
+    ]
+    .into_iter()
+    .fold(timed(draft), |draft, (product, op, reader, reason)| {
+        draft.varies(Varies {
+            product,
+            op,
+            reader,
+            reason,
         })
+    })
 }
 
 /// 混んだPCで `kbp` が相手を待ちきれず、古い値で答えて知らせを付けることがないように、待ちを長くする。
