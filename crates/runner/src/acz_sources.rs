@@ -53,6 +53,8 @@ fn steps(t: &Trial) -> Step<()> {
     let confirmed = |now: &Value| list(&now["unconfirmed"]).next().is_none();
     let call = desk.until("切替の確かめ", &path, confirmed)?;
     let found = call.reply()?;
+    // 照合の値は、実行ごとに変わることがある。
+    found["check"].as_str().iter().for_each(|one| t.learn(one));
     t.check(BLOCKED, &call, found["blocked"].clone(), json!([1]));
     let told: Vec<bool> = [&doc, &known]
         .iter()

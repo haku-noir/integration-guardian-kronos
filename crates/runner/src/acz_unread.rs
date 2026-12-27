@@ -227,7 +227,10 @@ fn steps(t: &Trial) -> Step<()> {
     let blocked = |talk: &Talk, name: &str| -> Step<Value> {
         let path = format!("{}/switch?provider=codex", talk.at);
         let call = desk.call(&format!("{name}の切替の確かめ"), "GET", &path, None)?;
-        Ok(fine(&call)?["blocked"].clone())
+        let seen = fine(&call)?;
+        // 照合の値は、実行ごとに変わることがある。
+        seen["check"].as_str().iter().for_each(|one| t.learn(one));
+        Ok(seen["blocked"].clone())
     };
     let told = json!([
         items[0]["status"],
