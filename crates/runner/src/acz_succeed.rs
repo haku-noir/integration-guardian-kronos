@@ -225,7 +225,8 @@ fn steps(t: &Trial) -> Step<()> {
     replaced(t, &desk, &s, &former)
 }
 
-/// 続きの会話を、新しい担当に替える。登録の結果が分からない間にサーバーを落とし、送り直す。
+/// 続きの会話を、新しい担当に替える。登録の結果が分からない間にサーバーを落とし、始め直して登録が済んだ
+/// 後に、送り直す。
 fn replaced(t: &Trial, desk: &Desk, s: &Talk, former: &Value) -> Step<()> {
     t.mark(REGISTER, Some("--json"))?;
     let (path, op) = (format!("{}/replace", s.at), t.id());
@@ -252,16 +253,17 @@ fn replaced(t: &Trial, desk: &Desk, s: &Talk, former: &Value) -> Step<()> {
     let expected = json!([null, [null, true, "waiting"]]);
     t.check(PENDING, &call, pending, expected);
 
+    // ACZが呼んでいる最中に印を替えると、古い印で断られる呼び出しが出るので、止めて替える。
     desk.kill()?;
-    desk.restart("替えた後に始め直す")?;
-    let again = desk.change("同じ操作IDで替える", &path, &op, body)?;
-    let reply = again.reply()?;
     t.mark(REGISTER, None)?;
+    desk.restart("替えた後に始め直す")?;
     // 台本が空の会話は、受け取るとすぐ終わる。終わりまで待たないと、記録が回で変わる。
     let turns = format!("{}/turns", r.at);
     desk.until("替えた会話の応答が終わる", &turns, |now| {
         now["turns"][0]["state"] == "completed"
     })?;
+    let again = desk.change("同じ操作IDで替える", &path, &op, body)?;
+    let reply = again.reply()?;
     let new_actor = desk.peek(&r.at)?["actor"]["ref"].clone();
     let threads = desk.peek("/api/v1/threads")?;
     let told = json!([
