@@ -186,6 +186,23 @@ impl Left {
                 hits.insert((name, did.label(*call)));
             }
         }
+        // `delay` の行で待っている間に、製品が打ち切った呼び出し。終わりの行がなく、中継役の数にも入らないが、
+        // 待たせたことは起きている。
+        let mut cut: BTreeMap<&str, u64> = BTreeMap::new();
+        for (call, start) in self.with_event("start") {
+            let unended = !did.labels.contains_key(&call) && !ends.contains_key(&call);
+            let name = start["fault"].as_str().filter(|_| unended);
+            let delays = |name: &&str| {
+                let mut rows = faults.iter().filter(|f| f.name() == *name);
+                rows.any(|f| f.row["do"] == "delay")
+            };
+            if let Some(name) = name.filter(delays)
+                && varying(plan, start, &Value::Null)
+            {
+                hits.insert((name, did.label(call)));
+                *cut.entry(name).or_default() += 1;
+            }
+        }
         for fault in &faults {
             let name = fault.name();
             for label in fault.at.iter().filter(|l| !hits.contains(&(name, **l))) {
@@ -195,7 +212,8 @@ impl Left {
             let number = |key: &str| count[key].as_u64().unwrap_or(0);
             let (applied, missed) = (number("applied"), number("missed"));
             let times = count["times"].as_u64();
-            if applied < times.unwrap_or(1) || (times.is_some() && missed > 0) {
+            let happened = applied + cut.get(name).copied().unwrap_or(0);
+            if happened < times.unwrap_or(1) || (times.is_some() && missed > 0) {
                 problems.push(format!(
                     "台本の行「{name}」が、書いた回数だけ起きていない（起きた {applied}、空振り {missed}）"
                 ));
@@ -474,6 +492,37 @@ mod tests {
         is_problem("成功していない", |left, _| {
             left.rows[3]["exit"] = json!(3)
         });
+    }
+
+    /// 製品が待ちきれずに打ち切った `delay` は、中継役の数に入らなくても、起きたと数える。
+    #[test]
+    fn a_delay_cut_by_the_product_happened() {
+        let problems = |act: &str, varies: bool| {
+            let mut plan = plan();
+            let row = json!({"name": "待たせる", "product": "kbp", "do": act});
+            plan.faults.push(Fault {
+                at: vec![BY_PRODUCT],
+                row,
+            });
+            if varies {
+                plan.varies.push(Varies {
+                    product: "kbp",
+                    op: "capture",
+                    reader: "",
+                    reason: "打ち切る",
+                });
+            }
+            let (mut left, did) = left();
+            left.rows[1]["fault"] = json!("待たせる");
+            left.rows.remove(2);
+            let count = json!({"applied": 0, "missed": 0, "times": "all"});
+            left.counts.insert("待たせる".into(), count);
+            let (_, problems) = left.examine(&plan, true, &did);
+            problems.iter().filter(|p| p.contains("待たせる")).count()
+        };
+        // 打ち切ってよいと書いていない呼び出しと、待たせるのでない行は、起きていないまま。
+        let found = [("delay", true), ("delay", false), ("refuse", true)];
+        assert_eq!(found.map(|(act, varies)| problems(act, varies)), [0, 2, 2]);
     }
 
     #[test]
