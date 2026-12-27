@@ -205,6 +205,32 @@ pub fn marks(place: &Place, folder: &str) -> Step<Value> {
     Ok(json!({"received": received, "read": read}))
 }
 
+/// Codexの許可の問い合わせに、ACZが返したもの。起動の順で、返した順。
+pub fn decisions(place: &Place, folder: &str) -> Step<Value> {
+    let launches = launches(place, folder)?;
+    let results = launches.iter().flatten().filter_map(|row| {
+        let result = &row["line"]["result"];
+        result["decision"].is_string().then(|| result.clone())
+    });
+    Ok(results.collect())
+}
+
+/// `words` のうち、エージェントに届いたもの（起動の引数、標準入力の行、動かしたコマンドの出力）にあるもの。
+pub fn mentioned<'w>(place: &Place, folder: &str, words: &[&'w str]) -> Step<Vec<&'w str>> {
+    let launches = launches(place, folder)?;
+    let received = launches
+        .iter()
+        .flatten()
+        .filter_map(|row| match row["kind"].as_str() {
+            Some("stdin" | "start") => Some(row.to_string()),
+            Some("command") => Some(row["stdout"].to_string()),
+            _ => None,
+        });
+    let received: Vec<String> = received.collect();
+    let found = |word: &&str| received.iter().any(|text| text.contains(*word));
+    Ok(words.iter().copied().filter(found).collect())
+}
+
 /// 依頼や返信を囲む、終わりの印の番号。書いた側が知り得ないように、毎回変わる。
 pub fn end_marks(value: &Value) -> Vec<String> {
     let text = value.to_string();
@@ -346,6 +372,11 @@ mod tests {
         let found = marks(&place, "a").unwrap();
         assert_eq!(found["received"]["agy"], json!(["乙", "甲"]));
         assert_eq!(found["read"]["agy"], json!(["丙"]));
+        let words = ["目印甲", "目印丙", "目印丁", "ない語"];
+        assert_eq!(mentioned(&place, "a", &words).unwrap(), words[..2]);
+        let answer = json!({"id": "request-1", "result": {"decision": "decline"}});
+        write("launch-008/000005.json", stdin(answer));
+        assert_eq!(decisions(&place, "a"), Ok(json!([{"decision": "decline"}])));
         fs::remove_dir_all(dir).unwrap();
     }
 }

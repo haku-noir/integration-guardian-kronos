@@ -13,6 +13,7 @@ use crate::acz_kbp_restore;
 use crate::acz_late;
 use crate::acz_origin;
 use crate::acz_place;
+use crate::acz_place_codex;
 use crate::acz_products::{linked, touched};
 use crate::acz_push::{granted, pushed};
 use crate::acz_push_found::found;
@@ -67,6 +68,7 @@ pub fn all() -> Vec<Scenario> {
     all.extend(acz_sources::all());
     all.push(acz_origin::scenario());
     all.push(acz_place::scenario());
+    all.push(acz_place_codex::scenario());
     all.push(acz_same_turn::scenario());
     all.push(acz_turn_lost::scenario());
     all.push(acz_kbp_restore::scenario());
