@@ -7,6 +7,7 @@ pub mod acz_down;
 pub mod acz_exit;
 pub mod acz_freeze;
 pub mod acz_held;
+pub mod acz_kbp_restore;
 pub mod acz_late;
 pub mod acz_letters;
 pub mod acz_letters_killed;

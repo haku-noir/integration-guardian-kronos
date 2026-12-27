@@ -53,7 +53,7 @@ fn draft(mark: &str) -> String {
 }
 
 /// 利用者が、画面で会話の値を決める。`seen` を求める版のACZには、今の値を添える。
-fn value(t: &Trial, desk: &Desk, talk: &Talk, label: &str, ai: Value) -> Step<()> {
+pub fn value(t: &Trial, desk: &Desk, talk: &Talk, label: &str, ai: Value) -> Step<()> {
     let path = format!("{}/value", talk.at);
     let now = desk.peek(&path)?;
     let mut body = json!({"operation": t.id(), "ai": ai});

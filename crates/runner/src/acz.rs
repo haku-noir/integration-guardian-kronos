@@ -9,6 +9,7 @@ use crate::acz_crowd::crowded;
 use crate::acz_down;
 use crate::acz_exit::exited;
 use crate::acz_freeze::{frozen, killed};
+use crate::acz_kbp_restore;
 use crate::acz_late;
 use crate::acz_origin;
 use crate::acz_products::{linked, touched};
@@ -66,6 +67,7 @@ pub fn all() -> Vec<Scenario> {
     all.push(acz_origin::scenario());
     all.push(acz_same_turn::scenario());
     all.push(acz_turn_lost::scenario());
+    all.push(acz_kbp_restore::scenario());
     all.extend(acz_task::all());
     all.extend(acz_task_held::all());
     all.extend(acz_down::all());
