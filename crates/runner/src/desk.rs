@@ -259,6 +259,10 @@ impl<'t> Desk<'t> {
                 "finish" => fake::finish(&mut script),
                 "say_nothing" => fake::say_nothing(&mut script),
                 "go_around" => fake::go_around(&mut script),
+                "held" => {
+                    script = crate::acz_resume::held();
+                    true
+                }
                 _ => false,
             };
             if done {

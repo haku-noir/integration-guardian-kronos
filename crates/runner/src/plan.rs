@@ -32,8 +32,9 @@ impl Fault {
 /// は、`run` の `argv` を、守りを避けるもの（`around`）に替える。`every_thread` は、pushを、どの会話からも
 /// まとめて許す。`private` は、公開の区分を非公開にする。`other_reader` は、会話を送れなくする相手を
 /// `agy` に替え、`loosen` は、どれにも送れる値にする。`stay` は、プロバイダの切替を「やめる」にする。
-/// `skip` は、口を呼ばない（`desk.call` と `desk.change` の呼び出しだけ）。
-const BY_RUNNER: [&str; 12] = [
+/// `skip` は、口を呼ばない（`desk.call` と `desk.change` の呼び出しだけ）。`held` は、偽のプロバイダの
+/// 台本を、応答の途中で止まるものに替える。
+const BY_RUNNER: [&str; 13] = [
     "drop_reply",
     "new_op",
     "skip_ask",
@@ -46,6 +47,7 @@ const BY_RUNNER: [&str; 12] = [
     "loosen",
     "stay",
     "skip",
+    "held",
 ];
 
 /// 製品が自分から行った呼び出しを指すときの名前。
