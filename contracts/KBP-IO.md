@@ -31,6 +31,7 @@
 | `proposal show <変更案>` | — | 変更の前と後、根拠、機械検査の結果、似た知識、判断の記録（`decisions`） |
 | `changes` | `--after` `--type` `--limit` `--wait`。`--after` を省くと、今の位置だけを返す | `position`、`items` |
 | `backup list`、`backup verify <控え>` | — | `backups`、`good` と `problems` |
+| `actor list` | — | 担当ごとに `ref`（名前だけなら `name:<名前>`）、`actor_kind`、`linked_to`（結んだWMHの担当）、`automation`（WMHを読むときに使う担当か） |
 | `source check` | 入力：`files`（名前、照合値、大きさ） | `matches`。最小版の後で作る |
 
 - `bytes` は、WMHと同じ数え方。文章はUTF-8での大きさ、項目は空白を入れないJSONの大きさ。
@@ -152,6 +153,8 @@
 | 操作 | 必ず要るもの | 省けるもの |
 |---|---|---|
 | `init` | `admin`（WMHの管理者）と `automation`（WMHを読む自動処理の担当）。KBPだけで使うなら `admin_name` | `--data` |
+| `actor add` | `name` と `kind`（`person` `agent` `automation`）か、`actor`（WMHの担当） | — |
+| `actor link` | `name` `actor` | `automation`（WMHを読む自動処理の担当。最初の1回で渡す）。返事は、名前の方と、結んだ相手の2件 |
 | `capture` | `body` | `refs` `basis` `ai` `external`。`--secret-checked` |
 | `visibility <参照>...` | `ai` か `external` | `reason` |
 | `proposal accept <変更案@版>` | `--expect` | `note`。代理では `--decided-by` と `--source` |

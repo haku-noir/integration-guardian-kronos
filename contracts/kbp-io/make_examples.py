@@ -38,12 +38,12 @@ def refs_with_value(x, out):
 def ex(name, op, about, args, data=None, error=None, who=None, reader="ai:claude", session=None, given=None, limited=0, withheld=0, nxt=None,
        warnings=(), failed=False):
     """who: 担当の短い名前。人は --as、ほかは環境変数で渡す。session: 呼ぶ前のファイルの行。None はファイルなし。"""
-    change = op in ("capture", "visibility", "review", "redact", "init", "export", "backup create", "backup restore") or op.startswith("proposal ") and op != "proposal show"
+    change = op in ("capture", "visibility", "review", "redact", "init", "export", "backup create", "backup restore", "actor add", "actor link") or op.startswith("proposal ") and op != "proposal show"
     opid = ulid("op-" + name, NOW) if change else None
     env, argv = {"KBP_FOR": reader}, ["kbp"] + op.split() + list(args)
     if who:
         actor = who if ":" in who else wmh(who)
-        if who == "U":
+        if who == "U" or reader == "human":
             argv += ["--as", actor]
         else:
             env["KBP_ACTOR"] = actor
@@ -686,6 +686,16 @@ root = ["--data", "D:/cosmos"]
 ex("init.ok", "init", "領域を作る。WMHを先に用意したときは、その管理者を最初の人にし、WMHを読むときに使う自動処理の担当も渡す。cosmos.toml には、同じ場所が書いてある", root, {"data_root": "D:/cosmos", "settings": "same", "admin": wmh("U")}, reader="human",
    given={"admin": wmh("U"), "automation": wmh("X")})
 ex("init.alone", "init", "KBPだけを使う。名前だけの担当を作り、cosmos.toml がないので作る", root, {"data_root": "D:/cosmos", "settings": "created", "admin": "name:利用者"}, reader="human", given={"admin_name": "利用者"})
+alone, auto = "name:利用者", "name:ACZの自動処理"
+ex("actor-add.automation", "actor add", "KBPだけを使う領域で、利用者が、索引のために読む自動処理の担当を足す", [], {"items": [{"ref": auto, "state": "active", "version": None, "rev": None, "made": True}]}, who=alone, reader="human",
+   given={"name": "ACZの自動処理", "kind": "automation"})
+ex("actor-add.taken", "actor add", "同じ名前の担当がもういる", [], error=err("blocked", "同じ担当がもういる", rule="KBP-40"), who=alone, reader="human", given={"name": "ACZの自動処理", "kind": "automation"})
+ex("actor-add.agent", "actor add", "エージェントが担当を足そうとした", [], error=err("needs_person", "人が本人として行うときだけできる"), who=alone, given={"name": "別の担当", "kind": "agent"})
+ex("actor-list.alone", "actor list", "KBPだけを使う領域の担当。automation は、WMHを読むときに使う担当か", [], {"items": [{"ref": alone, "actor_kind": "person", "linked_to": None, "automation": False},
+   {"ref": auto, "actor_kind": "automation", "linked_to": None, "automation": False}]}, who=alone, reader="human")
+ex("actor-link.first", "actor link", "後からWMHにつなぐ。最初は、利用者が自分の名前を自分のWMHの担当に結び、WMHを読む自動処理の担当も渡す", [], {"items": [{"ref": alone, "state": "active", "version": None, "rev": None, "made": False},
+   {"ref": wmh("U"), "state": "active", "version": None, "rev": None, "made": True}]}, who=alone,
+   reader="human", given={"name": "利用者", "actor": wmh("U"), "automation": wmh("X")})
 ex("init.other-place", "init", "cosmos.toml に、別の場所が書いてある", root, error=err("blocked", "データの根元は、設定ファイルで E:/cosmos に決まっている。3製品で同じ場所を使うため、別の場所には作れない", next=["init"]), reader="human",
    given={"admin_name": "利用者"})
 ex("init.admin-unknown", "init", "渡された管理者が、WMHにいない", root, error=err("not_found", "その担当はいない"), reader="human", given={"admin": nobody, "automation": wmh("X")})
