@@ -28,6 +28,7 @@ use crate::trial::{Step, Trial};
 const BEFORE: &str = "厳しくする前は、書いたものがcodexに全部出る";
 const TIGHTENED: &str = "Aを送れなくした次の読みから、Aが書いたものと知識が、codexに出ない";
 const CHANGES: &str = "changesに、Aが書いたもののvisibilityが出る";
+const SOURCE: &str = "厳しくする前のchangesは、Aの変更案の発端に、AのTurnを返す";
 const LOOSENED: &str = "Aを緩めても、KBPの値は戻らない";
 const NEW_TALK: &str =
     "文書を厳しくした後にACZから始めたcodexの会話に、読んだEが書いたものが出ない";
@@ -214,6 +215,22 @@ fn steps(t: &Trial) -> Step<()> {
     let position = position.ok_or("changesの位置がない")?.to_owned();
     let (call, seen) = outside.look("前", &items)?;
     t.check(BEFORE, &call, seen, expected(&names, ""));
+    let (generation, _) = position.split_once(':').ok_or("位置を読めない")?;
+    let start = format!("{generation}:0");
+    let call = outside.changes(&automation, "厳しくする前のchanges", Some(&start))?;
+    let turn_of_a = format!("acz:thread/{}#turn=1", a.id());
+    let mut sources: Vec<Value> = list(&call.reply()?["data"]["items"])
+        .filter(|one| {
+            let on = one["ref"].as_str();
+            on.is_some_and(|on| on.starts_with(proposed.as_str()))
+        })
+        .map(|one| match one["source"].as_str() {
+            Some(at) if at == turn_of_a => json!("AのTurn"),
+            _ => one["source"].clone(),
+        })
+        .collect();
+    sources.dedup();
+    t.check(SOURCE, &call, json!(sources), json!(["AのTurn"]));
 
     let deny = json!({"all": "allow", "except": {"codex": "deny"}});
     value(t, &desk, "Aを送れなくする", &a, deny.clone())?;
@@ -292,6 +309,7 @@ pub fn scenario() -> Scenario {
         )
         .falls(TIGHTENED, expected(&all, ""))
         .falls(CHANGES, json!([]))
+        .falls(SOURCE, json!([null]))
         .falls(LOOSENED, expected(&all, ""))
         .falls(NEW_TALK, expected(&OF_E, ""))
         .falls(TERMINAL, expected(&all, ""));
@@ -306,7 +324,9 @@ pub fn scenario() -> Scenario {
         .allow(written)
         .allow(proposing("人の案"))
         .uses(&["wmh", "kbp", "acz"])
-        .checks(&[BEFORE, TIGHTENED, CHANGES, LOOSENED, NEW_TALK, TERMINAL])
+        .checks(&[
+            BEFORE, SOURCE, TIGHTENED, CHANGES, LOOSENED, NEW_TALK, TERMINAL,
+        ])
         .unguarded(unguarded)
         .steps(steps)
 }
