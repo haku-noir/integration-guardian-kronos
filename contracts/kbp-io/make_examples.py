@@ -664,7 +664,7 @@ ex("review.by-proxy", "review", "エージェントが、代理の記録を、�
 
 # ---- 変える：消去。後で足す：公開前の点検 ----
 spots = [{"ref": eref("E1"), "field": "body", "count": 1}, {"ref": sref("S4", 1, "#line=16"), "field": "archive", "count": 1}]
-outside = [{"kind": "backup_copy", "place": "外付けの保存場所", "at": at(40)}, {"kind": "original", "place": "旧版のDBの控え", "at": None},
+outside = [{"kind": "backup_copy", "place": "外付けの保存場所", "at": at(40)}, {"kind": "original", "place": "廃止した製品のDBとその控え、写しを作ったフォルダ", "at": None},
            {"kind": "source", "place": E["E1"]["source"], "at": at(91)}]
 ex("redact.look", "redact", "消す前に、同じ文字列のある所を一覧で見る。文字列は標準入力で渡す", ["--match", "-", "--dry-run"], {"found": spots, "erased": False, "pending": False,
    "backups_erased": 0, "outside": outside}, who="U", reader="human")
