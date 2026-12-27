@@ -4,6 +4,7 @@ pub mod actor;
 pub mod acz;
 pub mod acz_crowd;
 pub mod acz_down;
+pub mod acz_erased;
 pub mod acz_exit;
 pub mod acz_freeze;
 pub mod acz_held;
