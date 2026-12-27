@@ -10,6 +10,7 @@ use crate::acz_down;
 use crate::acz_exit::exited;
 use crate::acz_freeze::{frozen, killed};
 use crate::acz_late;
+use crate::acz_origin;
 use crate::acz_products::{linked, touched};
 use crate::acz_push::{granted, pushed};
 use crate::acz_push_found::found;
@@ -60,6 +61,7 @@ pub fn all() -> Vec<Scenario> {
     all.extend(acz_unread::all());
     all.extend(acz_succeed::all());
     all.extend(acz_sources::all());
+    all.push(acz_origin::scenario());
     all.extend(acz_task::all());
     all.extend(acz_task_held::all());
     all.extend(acz_down::all());

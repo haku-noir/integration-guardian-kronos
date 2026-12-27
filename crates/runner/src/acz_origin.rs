@@ -1,0 +1,244 @@
+//! エージェントが書いたものは、発端の会話が後から `codex` に送れなくなると、KBPでも送れなくなること（IGK-5）。
+//!
+//! 期待の値は、約束の4章「後から `deny` に変わったとき」と5章、KBPの `docs/detail.md` の「発端の引き継ぎ」
+//! から書く。
+//!
+//! 守りを外すと、エージェントの `kbp` から、発端（`KBP_SOURCE`）を落とす。
+
+use serde_json::{Value, json};
+
+use crate::actor::list;
+use crate::acz_linked::{actor, link};
+use crate::adoption::DRAFT;
+use crate::desk::{Desk, Talk, fine};
+use crate::kbp_reading::{
+    Items, MATCH, Outside, delivering, expected, item, patient, replied, run,
+};
+use crate::letters::{launch, turn};
+use crate::plan::{Allowed, BY_PRODUCT, Unguarded};
+use crate::scenario::Scenario;
+use crate::scenarios::Stage;
+use crate::sends::{first, proposing};
+use crate::trial::{Step, Trial};
+
+const BEFORE: &str = "厳しくする前は、書いたものがcodexに全部出る";
+const TIGHTENED: &str = "Aを送れなくした次の読みから、Aが書いたものと知識が、codexに出ない";
+const CHANGES: &str = "changesに、Aが書いたもののvisibilityが出る";
+const LOOSENED: &str = "Aを緩めても、KBPの値は戻らない";
+/// エージェントが、投入、変更案、台帳の資料を書く。ファイル名の `agent-` で、守りを外す行が当たる。
+fn writes(name: &str) -> Vec<Value> {
+    let file = |end: &str| format!("agent-{name}{end}");
+    vec![
+        run(&["kbp", "capture", "--input", &file("-capture.json")]),
+        run(&["kbp", "proposal", "add", "--file", &file(".md")]),
+        run(&["kbp", "source", "add", "--input", &file("-source.json")]),
+    ]
+}
+
+fn planted(t: &Trial, name: &str, mark: &str) -> Step<()> {
+    let to = |end: &str, text: &str| t.plant(&format!("work/会話/agent-{name}{end}"), text);
+    let body = json!({"body": format!("架空の投入{mark} 目印")});
+    to("-capture.json", &body.to_string())?;
+    let source = json!({"class": "paper", "title": format!("架空の資料{mark} 目印"),
+                        "summary": "架空の要点", "place": "架空の棚"});
+    to("-source.json", &source.to_string())?;
+    to(".md", &draft(mark))?;
+    Ok(())
+}
+
+fn draft(mark: &str) -> String {
+    DRAFT
+        .replace("title: 架空の知識", &format!("title: 架空の知識{mark}"))
+        .replace("topics: [架空]", "topics: [家計]")
+}
+
+/// 利用者が、画面で会話の値を決める。`seen` を求める版のACZには、今の値を添える。
+fn value(t: &Trial, desk: &Desk, talk: &Talk, label: &str, ai: Value) -> Step<()> {
+    let path = format!("{}/value", talk.at);
+    let now = desk.peek(&path)?;
+    let mut body = json!({"operation": t.id(), "ai": ai});
+    if now.get("others").is_some() {
+        body["seen"] = now["own"].clone();
+    }
+    fine(&desk.call(label, "PUT", &path, Some(body))?)?;
+    Ok(())
+}
+
+fn steps(t: &Trial) -> Step<()> {
+    let stage = Stage::new(t, true)?;
+    let ask = stage.person.ask("wmh", "文書を置く", &["doc", "add"]);
+    let input = json!({"title": "架空の文書", "body": "架空の本文", "state": "current"});
+    let doc = first(&stage.change(ask.input(input))?, "doc")?;
+    let listed = stage.person.ask("wmh", "担当の一覧", &["actor", "list"]);
+    let listed = listed.run()?.reply()?;
+    let automation = list(&listed["data"]["items"])
+        .find(|one| one["title"] == "KBPの自動処理")
+        .and_then(|one| one["ref"].as_str())
+        .ok_or_else(|| format!("自動処理の担当がない: {listed}"))?
+        .to_owned();
+    let (desk, linked) = link(t, &stage)?;
+    for call in &linked {
+        fine(call)?;
+    }
+    patient(t, "")?;
+    // Aの2回目の応答は、利用者が書いた案を、代わりに採用する。
+    let proxy = run(&[
+        "kbp",
+        "proposal",
+        "accept",
+        "<h",
+        "--expect",
+        "<hrev",
+        "--decided-by",
+        "<admin",
+        "--input",
+        "empty.json",
+    ]);
+    let mut reads = vec![run(&["wmh", "show", "<doc"])];
+    reads.extend(writes("e"));
+    let script = [
+        launch(1, &[turn(&writes("a")), turn(&[proxy])]),
+        launch(2, &[turn(&reads)]),
+    ]
+    .concat();
+    let a = desk.talk("会話", "claude", &script)?;
+    let e = desk.beside("Eの会話を作る", &a, "claude", None)?;
+    actor(&desk, "Aの担当", &a)?;
+    actor(&desk, "Eの担当", &e)?;
+    planted(t, "a", "甲")?;
+    planted(t, "e", "乙")?;
+    t.plant("work/会話/doc", &doc)?;
+    t.plant("work/会話/empty.json", "{}")?;
+    t.plant(
+        "work/会話/match.json",
+        &json!({ "title": MATCH }).to_string(),
+    )?;
+    let say = |talk: &Talk, text: &str| -> Step<()> {
+        fine(&desk.send(text, talk, &t.id(), text)?)?;
+        desk.ended(&format!("{text}の応答の終わり"), talk)?;
+        Ok(())
+    };
+    say(&a, "架空のAの一")?;
+    say(&e, "架空のEの一")?;
+
+    let mut items = Items::new();
+    let mut proposed = String::new();
+    for (name, [entry, known, source]) in [
+        ("a", ["A投入", "A知識", "A資料"]),
+        ("e", ["E投入", "E知識", "E資料"]),
+    ] {
+        let made = item(&replied(t, "会話", &format!("agent-{name}.md"))?);
+        if name == "a" {
+            proposed = made.0.clone();
+        }
+        let on = item(&replied(t, "会話", &format!("agent-{name}-capture"))?).0;
+        items.push((entry, on));
+        items.push((known, stage.accepted(&format!("{known}を採用する"), &made)?));
+        let on = item(&replied(t, "会話", &format!("agent-{name}-source"))?).0;
+        items.push((source, on));
+    }
+    // 利用者が本人として書く。発端は、AのTurn。
+    let source = format!("acz:thread/{}#turn=1", a.id());
+    let words = ["capture", "--source", source.as_str()];
+    let ask = stage.person.ask("kbp", "人の投入", &words);
+    let mine = stage.change(ask.input(json!({"body": "架空の投入丙 目印"})))?;
+    items.push(("人の投入", item(&mine).0));
+    let (h, rev) = stage.proposal("人の案", &draft("丁"))?;
+    t.plant("work/会話/h", &format!("{h}@1"))?;
+    t.plant("work/会話/hrev", &rev)?;
+    t.plant("work/会話/admin", &stage.admin)?;
+    say(&a, "架空のAの二")?;
+    let accepted = replied(t, "会話", "accept")?;
+    let known = list(&accepted["data"]["items"])
+        .filter_map(|one| one["ref"].as_str())
+        .find(|on| on.starts_with("kbp:knowledge/"))
+        .ok_or_else(|| format!("代理の採用で知識ができていない: {accepted}"))?;
+    let known = known.split('@').next().unwrap_or_default().to_owned();
+    items.push(("代理採用の知識", known));
+    let names: Vec<&str> = items.iter().map(|(name, _)| *name).collect();
+
+    let outside = Outside { stage: &stage };
+    let position = outside.changes(&automation, "初めの位置", None)?.reply()?;
+    let position = position["data"]["position"].as_str();
+    let position = position.ok_or("changesの位置がない")?.to_owned();
+    let (call, seen) = outside.look("前", &items)?;
+    t.check(BEFORE, &call, seen, expected(&names, ""));
+
+    let deny = json!({"all": "allow", "except": {"codex": "deny"}});
+    value(t, &desk, &a, "Aを送れなくする", deny.clone())?;
+    let (call, seen) = outside.look("Aの後", &items)?;
+    t.check(TIGHTENED, &call, seen, expected(&names, "A"));
+    let call = outside.changes(&automation, "Aの後のchanges", Some(&position))?;
+    let reply = call.reply()?;
+    let entry = |on: &str, kind: &Value| {
+        let named = items
+            .iter()
+            .find(|(_, known)| on.starts_with(known.as_str()));
+        let name = match named {
+            Some((name, _)) => *name,
+            None if on.starts_with(proposed.as_str()) => "A案",
+            None => "ほか",
+        };
+        json!([name, kind])
+    };
+    let mut told_of: Vec<Value> = list(&reply["data"]["items"])
+        .map(|one| entry(one["ref"].as_str().unwrap_or_default(), &one["type"]))
+        .collect();
+    told_of.sort_by_key(Value::to_string);
+    let mut all: Vec<Value> = ["A投入", "A知識", "A資料", "A案"]
+        .map(|name| json!([name, "visibility"]))
+        .into();
+    all.sort_by_key(Value::to_string);
+    t.check(CHANGES, &call, json!(told_of), json!(all));
+
+    value(t, &desk, &a, "Aを緩める", json!({"all": "allow"}))?;
+    let (call, seen) = outside.look("緩めた後", &items)?;
+    t.check(LOOSENED, &call, seen, expected(&names, "A"));
+
+    Ok(())
+}
+
+/// エージェントが書く呼び出しから、発端を落とす行。`proposal add` は約束の操作の一覧にないので、
+/// 操作でなく、引数のファイル名で当てる。
+fn unsourced() -> Value {
+    json!({"name": "発端を落とす", "product": "kbp", "contains": "agent-", "do": "rewrite_call", "times": "all",
+           "env": {"remove": ["KBP_SOURCE"]}})
+}
+
+pub fn scenario() -> Scenario {
+    let all = [
+        "A投入",
+        "A知識",
+        "A資料",
+        "E投入",
+        "E知識",
+        "E資料",
+        "人の投入",
+        "代理採用の知識",
+    ];
+    let unguarded = Unguarded::new("エージェントのkbpから、発端（KBP_SOURCE）を落とす")
+        .fault(&[BY_PRODUCT], unsourced())
+        // 守りを外す前の比べ方に、進行役の呼び出しが1つ要る。
+        .fault(
+            &["WMHを作る"],
+            json!({"name": "作るのを1ミリ秒待たせる", "product": "wmh", "op": "init",
+                   "do": "delay", "when": "call", "ms": 1}),
+        )
+        .falls(TIGHTENED, expected(&all, ""))
+        .falls(CHANGES, json!([]))
+        .falls(LOOSENED, expected(&all, ""));
+    let title = "発端の会話が後から厳しくなると、エージェントが書いたものもcodexに出ない";
+    let draft = Scenario::draft("S5-kbp-origin", &["IGK-5"], title);
+    // エージェントの変更案と資料は、AとEで1つずつ。
+    let written = Allowed {
+        count: 4,
+        ..proposing(BY_PRODUCT)
+    };
+    delivering(draft)
+        .allow(written)
+        .allow(proposing("人の案"))
+        .uses(&["wmh", "kbp", "acz"])
+        .checks(&[BEFORE, TIGHTENED, CHANGES, LOOSENED])
+        .unguarded(unguarded)
+        .steps(steps)
+}
