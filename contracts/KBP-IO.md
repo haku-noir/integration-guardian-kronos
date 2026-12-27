@@ -76,6 +76,7 @@
 | 4 | 知識は `evidence`。`now` は、今の版でも同じか（`same` `changed` `missing` `unknown`）。文書と資料は `cited_by`。それを根拠にしている有効な知識を、`ref` `title` `role` `to`（指している所） `other_version`（違う版を指すか） `ai` で返す |
 | 5 | `section` `before` `after` `whole` |
 
+- **残る限界**：根拠にした会話のTurnが巻き戻されても（`undone`）、それだけでは、見直しの印は付かない。ACZの `changes` が返すのは、公開範囲、消した、Threadの削除だけのため（約束の5章）。同じ会話の別の変化でそのTurnを読み直すと、`now` が `changed` になり、`source_changed` が付く。巻き戻しは会話をやり直す操作で、書いた知識が誤りとは限らない。秘密は、公開範囲か消去で伝える。
 - 中身のない部分は、省くことがある。
 - 節を見出しで選ぶと、`text` は、見出しの行と前後の空行を除いた文になる。`whole` は、書かれたままの全部。`bytes` と、目次、`next`、`search` の `hit` の大きさは、どれも、その参照を開いたときに返る文の大きさ。
 - パスのないGitの参照（コミットの全体）を根拠にしたものは、`excerpt` が `null`、`depth` が `checked` 以外になる。該当箇所がなく、原文と照らせないため。
