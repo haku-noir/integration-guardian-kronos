@@ -71,7 +71,8 @@ pub struct Place {
 
 impl Place {
     /// `uses` は、動かす製品。中継役は、使わない製品の分も置く。置かないと、利用者が入れた本物が
-    /// `PATH` から見つかってしまう。
+    /// `PATH` から見つかってしまう。ACZだけは、使わなければ置かず、`PATH` からも外す。KBPは、`acz` が
+    /// 見つかれば呼び、見つからなければ、ACZを入れていないPCとして動くため。
     pub fn create(
         settings: &Settings,
         name: &str,
@@ -116,7 +117,8 @@ impl Place {
             link(&given.exe, &exe).map_err(failed)?;
             real.insert(product, exe);
         }
-        for product in PRODUCTS {
+        let placed = |product: &&&str| **product != "acz" || uses.contains(product);
+        for product in PRODUCTS.iter().filter(placed) {
             link(&settings.relay, &place.relay(product)).map_err(failed)?;
         }
         let relay = json!({
@@ -230,9 +232,10 @@ impl Place {
             .map(|(name, value)| (name.to_owned(), value))
             .collect();
         let path = parent("PATH").unwrap_or_default();
-        let path = [self.dir.join("relay")]
-            .into_iter()
-            .chain(env::split_paths(&path));
+        let with_acz = self.relay("acz").exists();
+        let acz = format!("acz{}", env::consts::EXE_SUFFIX);
+        let kept = env::split_paths(&path).filter(|own| with_acz || !own.join(&acz).exists());
+        let path = [self.dir.join("relay")].into_iter().chain(kept);
         let path = env::join_paths(path).map_err(|e| format!("PATH を作れない: {e}"))?;
         env.insert("PATH".into(), path);
         env.insert("GIT_CONFIG_NOSYSTEM".into(), "1".into());
@@ -484,6 +487,27 @@ mod tests {
         let dir = env::temp_dir().join(name);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    /// 中継役の `acz` を置いていない場所では、利用者が入れた `acz` も見つからない。
+    #[test]
+    fn an_acz_of_the_user_is_hidden_where_it_is_not_used() {
+        let place = Place { dir: folder("acz") };
+        let (with, without) = (folder("acz-with"), folder("acz-without"));
+        fs::write(with.join(format!("acz{}", env::consts::EXE_SUFFIX)), "").unwrap();
+        let both = env::join_paths([&with, &without]).unwrap();
+        let paths = || {
+            let env = place.env_from(|name| (name == "PATH").then(|| both.clone()));
+            env::split_paths(&env.unwrap()["PATH"]).collect::<Vec<_>>()
+        };
+        let relay = place.dir.join("relay");
+        assert_eq!(paths(), [relay.clone(), without.clone()]);
+        fs::create_dir_all(&relay).unwrap();
+        fs::write(place.relay("acz"), "").unwrap();
+        assert_eq!(paths(), [relay, with, without]);
+        for name in ["acz", "acz-with", "acz-without"] {
+            fs::remove_dir_all(folder(name)).unwrap();
+        }
     }
 
     /// 利用者の値は、製品の場所も、鍵も、1つも渡らない。
