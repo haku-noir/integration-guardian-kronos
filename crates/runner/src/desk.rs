@@ -522,6 +522,10 @@ fn unnumbered(reply: &mut Value) {
         Value::Array(items) => items.iter_mut().for_each(unnumbered),
         Value::Object(map) => {
             map.retain(|key, _| key != "seq");
+            // 応答の途中のTurnのモデルは、プロバイダの知らせが届くまで `null`。
+            if map.contains_key("utterances") && map.get("state") == Some(&json!("sent")) {
+                map.remove("model");
+            }
             map.values_mut().for_each(unnumbered);
         }
         _ => {}
@@ -621,6 +625,13 @@ mod tests {
 
     #[test]
     fn only_the_numbers_shared_by_all_talks_are_dropped() {
+        let sent = |state: &str| json!({"state": state, "model": "m", "utterances": []});
+        let mut turns = json!([sent("sent"), sent("completed")]);
+        unnumbered(&mut turns);
+        assert_eq!(
+            (turns[0].get("model"), &turns[1]["model"]),
+            (None, &json!("m"))
+        );
         let mut reply = json!({"rev": 7, "events": [{"seq": 3, "turn": 1, "text": "rev"}]});
         unnumbered(&mut reply);
         assert_eq!(

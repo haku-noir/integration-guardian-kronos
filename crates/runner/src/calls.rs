@@ -242,6 +242,13 @@ impl Left {
                         *place = json!("<控えの場所>");
                     }
                 }
+                // 動いているACZは、つないだ製品の様子などを自分でも書くので、行の数が毎回変わり得る。
+                let backup = row.pointer_mut(&format!("{reply}/data/backup"));
+                let counted =
+                    |one: &&mut Value| start["product"] == "acz" && one["objects"].is_u64();
+                if let Some(backup) = backup.filter(counted) {
+                    backup["objects"] = json!("<行の数>");
+                }
                 // 書き出しには、控えの名前が入る。照合値と同じく、大きさも毎回変わる。
                 let data = row.pointer_mut(&format!("{reply}/data"));
                 if let Some(data) = data.filter(|data| data["sha256"].is_string()) {
