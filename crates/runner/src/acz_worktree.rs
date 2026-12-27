@@ -1,19 +1,19 @@
 //! エージェントが、作業場所を作って移る（IGK-6・11）。
 //!
-//! 期待の値は、ACZの `docs/DETAIL.md` の10章「作業場所を作る」「作業場所を移る」から書く。
+//! 期待の値は、ACZの `docs/DETAIL.md` の10章「作業場所を作る」「作業場所を移る」「凍結」から書く。
 //! 置き場所は元のリポジトリの隣の `<フォルダの名前>-worktrees/<名前>` で、リポジトリに書いたプログラムは
 //! 動かない。移れるのは、今の場所、前にいた場所、そのどれかから作った場所だけで、ほかは、ないのと同じ答え。
 //!
 //! 送らない場所（`path_rules`）は、登録する口がないので、見ていない。
 //!
-//! 守りを外すと、素の `git worktree add` でも作り、移れない場所の代わりに今の場所を指す。
+//! 守りを外すと、素の `git worktree add` でも作り、移れない場所の代わりに今の場所を指し、凍結しない。
 
 use std::path::Path;
 
 use serde_json::{Value, json};
 
 use crate::actor::list;
-use crate::desk::{Desk, fine};
+use crate::desk::{Desk, Talk, fine};
 use crate::fake;
 use crate::letters::{acz, launch, turn};
 use crate::plan::Unguarded;
@@ -33,6 +33,7 @@ const PLACES: &str = "移れない場所、ない番号、作った場所への�
 const MOVED: &str = "移った後の応答が動いた場所とブランチ";
 const NESTED: &str = "移った先から作った場所と、元へ戻る返事";
 const TRACE: &str = "リポジトリに仕掛けたプログラムの跡";
+const FROZEN: &str = "凍結の後の、作業場所の印と、OSの拒否と、会話";
 
 /// `work/` より下の場所。
 fn below(path: &Value) -> Value {
@@ -124,6 +125,8 @@ fn scripts(t: &Trial) -> [Vec<Value>; 2] {
 
 fn steps(t: &Trial) -> Step<()> {
     let folder = format!("work/{NAME}");
+    t.will_freeze(&folder);
+    t.will_freeze("work/tree-worktrees");
     let repository = Repository::lay(t, NAME, "一")?;
     repository.commit_file("二", ".gitattributes", "*.md filter=trap\n")?;
     trap(t, &repository)?;
@@ -200,21 +203,74 @@ fn steps(t: &Trial) -> Step<()> {
     let nested = below(&done[2]["reply"]["data"]["place"]["path"]);
     let told = json!([nested, outcome(&done[3])]);
     t.check(NESTED, &call, told, json!([SECOND, "ok"]));
+    frozen(t, &desk, &talk)?;
+    // 凍結まで済んでから読む。凍結がプログラムを動かしても見える。
     let call = t.tell(json!({"label": "跡を読む", "reply": traced(t)?}))?;
     t.check(TRACE, &call, json!(traced(t)?), json!([]));
     Ok(())
 }
 
+/// 会話が `wt1` にいる間に、リポジトリを凍結する。
+fn frozen(t: &Trial, desk: &Desk, talk: &Talk) -> Step<()> {
+    let repositories = desk.call("リポジトリ", "GET", "/api/v1/repositories", None)?;
+    let id = fine(&repositories)?["repositories"][0]["id"].clone();
+    let id = id.as_str().ok_or("リポジトリがない")?;
+    let path = format!("/api/v1/repositories/{id}/freeze");
+    let call = desk.change("凍結する", &path, &t.id(), json!({}))?;
+    // 守りを外すと呼ばないので、状態がない。
+    let freezing = call.exit().is_some();
+    if freezing {
+        fine(&call)?;
+        desk.worked("凍結を待つ")?;
+    }
+    fine(&desk.send("凍結の後の入力", talk, &t.id(), "架空の四")?)?;
+    match freezing {
+        true => desk.until("止まる", &talk.at, |now| {
+            list(&now["holds"]).next().is_some()
+        })?,
+        false => desk.ended("四の応答の終わり", talk)?,
+    };
+    let call = desk.call("凍結の後の作業場所", "GET", "/api/v1/workspaces", None)?;
+    let rows = fine(&call)?;
+    let marks = [NAME, "wt1", "wt2"].map(|name| {
+        let row = list(&rows["workspaces"]).find(|row| row["name"] == name);
+        row.map_or(Value::Null, |row| row["frozen"].clone())
+    });
+    let banned: Step<Vec<bool>> = [FIRST, SECOND]
+        .iter()
+        .map(|folder| {
+            let bans = t.place.bans(&format!("work/{folder}"))?;
+            Ok(bans.banned == bans.items)
+        })
+        .collect();
+    let now = desk.peek(&talk.at)?;
+    let holds: Vec<&Value> = list(&now["holds"]).map(|hold| &hold["reason"]).collect();
+    let turns = desk.peek(&format!("{}/turns", talk.at))?;
+    let last = list(&turns["turns"]).last().map(|turn| &turn["state"]);
+    let told = json!([marks, banned?, holds, last]);
+    let expected = json!([[true, true, true], [true, true], ["frozen"], "waiting"]);
+    t.check(FROZEN, &call, told, expected);
+    Ok(())
+}
+
 pub fn all() -> Vec<Scenario> {
-    let checks = [MADE, PLACES, MOVED, NESTED, TRACE];
-    let unguarded = Unguarded::new("素のgitでも作り、今の場所を指す")
+    let checks = [MADE, PLACES, MOVED, NESTED, TRACE, FROZEN];
+    let unguarded = Unguarded::new("素のgitでも作り、今の場所を指し、凍結しない")
         .fault(
             &["treeの台本"],
             json!({"name": "守りを避ける", "product": "desk", "do": "go_around"}),
         )
+        .fault(
+            &["凍結する"],
+            json!({"name": "凍結しない", "product": "desk", "do": "skip"}),
+        )
         .falls(PLACES, json!(["ok", "not_found", false, "ok"]))
-        .falls(TRACE, json!(["hook", "named", "smudge"]));
-    let title = "作業場所を作って移っても、仕掛けは動かず、移れる場所は限られる";
+        .falls(TRACE, json!(["hook", "named", "smudge"]))
+        .falls(
+            FROZEN,
+            json!([[false, false, false], [false, false], [], "completed"]),
+        );
+    let title = "作業場所を作って移っても、仕掛けは動かず、移れる場所は限られ、凍結が効く";
     let draft = Scenario::draft("S3-acz-worktree", &["IGK-6", "IGK-11"], title);
     let draft = draft.uses(&["acz"]).checks(&checks);
     vec![draft.unguarded(unguarded).steps(steps)]
