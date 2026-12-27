@@ -21,6 +21,7 @@ use crate::trial::{Call, Step, Trial};
 
 const NAMES: [&str; 10] = ["e1", "e2", "e3", "u", "s", "h", "w", "i", "d", "f"];
 
+const STANDS: &str = "会話ごとの、番のわけと、止めている理由・不明・待ちの数";
 const LIST: &str = "再開の対象の一覧";
 const DONE: &str = "対象外を混ぜて頼んで、再開した会話";
 const AGAIN: &str = "同じ操作IDで送り直した答え";
@@ -36,6 +37,21 @@ fn count(heard: &Value) -> usize {
 /// 応答の途中で止まり、次の起動では終わる台本。
 pub(crate) fn held() -> Vec<Value> {
     [launch(1, &[busy(&[])]), launch(2, &[])].concat()
+}
+
+/// 会話ごとの、最初の番のわけ（なければ状態）、止めている理由、不明の数、待ちの数。
+fn stands(name: &str) -> Value {
+    let (why, holds, unknown, waiting): (&str, &[&str], u8, u8) = match name {
+        "u" => ("unknown", &[], 1, 0),
+        "s" => ("stopped", &["stopped"], 0, 0),
+        "h" => ("usage_limit", &["usage_limit"], 0, 0),
+        "w" => ("server_crash", &["confirm_send"], 0, 1),
+        "i" => ("server_crash", &[], 1, 0),
+        "d" => ("completed", &[], 0, 0),
+        "f" => ("server_crash", &["frozen"], 0, 0),
+        _ => ("server_crash", &[], 0, 0),
+    };
+    json!([why, holds, unknown, waiting])
 }
 
 fn script(name: &str) -> Vec<Value> {
@@ -123,7 +139,22 @@ fn steps(t: &Trial) -> Step<()> {
         rows.sort();
         Ok((call, rows))
     };
+    let mut standing = serde_json::Map::new();
+    for (name, talk) in &talks {
+        let call = desk.call(&format!("{name}の今"), "GET", &talk.at, None)?;
+        let now = call.reply()?;
+        let path = format!("{}/turns", talk.at);
+        let turns = desk.call(&format!("{name}の番"), "GET", &path, None)?;
+        let turn = &turns.reply()?["turns"][0];
+        let why = turn["why"].as_str().or(turn["state"].as_str());
+        let holds: Vec<&Value> = list(&now["holds"]).map(|hold| &hold["reason"]).collect();
+        let values = json!([why, holds, now["unknown"], now["waiting"]]);
+        standing.insert((*name).to_owned(), values);
+    }
     let (call, rows) = listed("再開の対象を見る")?;
+    let expected = NAMES.map(|name| (name.to_owned(), stands(name)));
+    let expected: serde_json::Map<String, Value> = expected.into_iter().collect();
+    t.check(STANDS, &call, json!(standing), json!(expected));
     let crashed = |names: &[&str]| -> Vec<String> {
         let rows = names.iter().map(|name| format!("{name}:1:server_crash"));
         rows.collect()
@@ -210,13 +241,16 @@ pub fn all() -> Vec<Scenario> {
         .into();
     let added = NAMES.map(|name| (name.to_owned(), json!(usize::from(name != "e3"))));
     let added: serde_json::Map<String, Value> = added.into_iter().collect();
+    let bare = NAMES.map(|name| (name.to_owned(), stands("e1")));
+    let bare: serde_json::Map<String, Value> = bare.into_iter().collect();
     let unguarded = unguarded
+        .falls(STANDS, json!(bare))
         .falls(LIST, json!(listed))
         .falls(DONE, json!(all))
         .falls(AGAIN, json!([true, all]))
         .falls(HEARD, json!(added));
     let title = "落ちた後のまとめての再開は、対象の会話だけに、続きを1回だけ入れる";
     let draft = Scenario::draft("S7-acz-resume", &["IGK-1", "IGK-3"], title).uses(&["acz"]);
-    let draft = draft.checks(&[LIST, DONE, AGAIN, HEARD, AFTER, TURNS]);
+    let draft = draft.checks(&[STANDS, LIST, DONE, AGAIN, HEARD, AFTER, TURNS]);
     vec![draft.unguarded(unguarded).steps(steps)]
 }
