@@ -15,7 +15,7 @@ use crate::actor::list;
 use crate::acz_held::read;
 use crate::acz_linked::{self, knowledge, link};
 use crate::acz_restore::outcome;
-use crate::desk::{Desk, Talk, fine};
+use crate::desk::{Desk, Talk, fine, idle};
 use crate::fake;
 use crate::letters::{launch, turn};
 use crate::plan::{BY_PRODUCT, Unguarded, Varies};
@@ -39,10 +39,14 @@ const STRICT: &str = "読み直した後の、codexとclaudeから見た値と�
 
 /// 応答が終わるか、材料が取れずに止まるまで待つ。ACZは、止めた会話を間を空けて試し直すので、
 /// 次に試す時刻が1度書き換わるまで待つ。守りを外した形の、一時の止まりは、試し直しで終わる。
+/// 応答の一覧には、混み具合で変わる、渡した文が入るので、記録に残さずに読む。
 fn settled(desk: &Desk, label: &str, talk: &Talk) -> Step<()> {
     let first: RefCell<Option<Value>> = RefCell::default();
     let path = format!("{}/turns", talk.at);
-    desk.until(label, &path, |now| {
+    desk.until(label, &talk.at, |row| {
+        let Ok(now) = desk.peek(&path) else {
+            return false;
+        };
         let last = list(&now["turns"]).last();
         if last.is_some_and(|one| one["state"] == "completed") {
             return true;
@@ -51,9 +55,6 @@ fn settled(desk: &Desk, label: &str, talk: &Talk) -> Step<()> {
         if last.is_some_and(|one| one["preparing"] == true) {
             return false;
         }
-        let Ok(row) = desk.peek(&talk.at) else {
-            return false;
-        };
         let held = list(&row["holds"]).find(|hold| hold["reason"] == "materials");
         held.is_some_and(|hold| {
             let next = hold["until"].clone();
@@ -207,13 +208,13 @@ fn steps(t: &Trial) -> Step<()> {
     }
     let mut ends = Vec::new();
     for (talk, name) in [(&a, "A"), (&b, "B"), (&c, "C")] {
-        desk.ended(&format!("読み直した後の{name}の終わり"), talk)?;
-        let done = |now: &Value| {
-            let last = list(&now["turns"]).last().map(|one| &one["state"]);
-            last == Some(&json!("completed"))
-        };
         let path = format!("{}/turns", talk.at);
-        desk.until(&format!("{name}が届く"), &path, done)?;
+        let done = |row: &Value| {
+            let turns = desk.peek(&path).unwrap_or_default();
+            let last = list(&turns["turns"]).last();
+            idle(row) && last.is_some_and(|one| one["state"] == "completed")
+        };
+        desk.until(&format!("読み直した後の{name}の終わり"), &talk.at, done)?;
         ends.push(state(t, &desk, &format!("読み直した後の{name}"), talk)?);
     }
     let told: Vec<&[Value; 2]> = ends.iter().map(|(_, found)| found).collect();
