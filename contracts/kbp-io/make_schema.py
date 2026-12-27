@@ -115,7 +115,7 @@ defs.update({
     "data_inbox": obj({"items": arr({"anyOf": [ref("inbox_proposal"), ref("inbox_proxy")]})}),
     "inbox_proxy": obj({"kind": {"const": "proxy_review"}, "ref": kref("proposal"), "rev": N, "title": TITLE, "summary": null(SUMMARY), "record": ref("ulid"),
                         "judgment": enum("proposal accept", "proposal return", "proposal reject"), "by_author": B, "from": ref("actor_ref"), "since": ref("time"),
-                        "source": ref("any_ref"), "target": null(kref("knowledge")), "bytes": N}),
+                        "source": null(ref("any_ref")), "op": ref("ulid"), "target": null(kref("knowledge")), "bytes": N}, {"hidden": arr(S)}),
     "inbox_proposal": obj({"kind": {"const": "proposal"}, "ref": kref("proposal"), "rev": N, "title": TITLE, "summary": null(SUMMARY),
                                          "action": enum("new", "revise", "link", "retire", "scope", "words"),
                                          "why": enum("loosen", "high_impact", "conflict", "hidden_high_impact"), "why_text": S, "before": null(S), "after": null(S),
@@ -147,7 +147,8 @@ defs.update({
     # ---- 変更の操作の data ----
     "data_changed": obj({"items": arr(ref("changed"), minItems=1)}),
     "data_redact": obj({"found": arr(obj({"ref": ref("any_ref"), "field": S, "count": N})), "erased": B, "pending": B, "backups_erased": N,
-                        "outside": arr(obj({"kind": enum("backup_copy", "export", "broken", "original", "source"), "place": S, "at": null(ref("time"))}))}),
+                        "outside": arr(obj({"kind": enum("backup_copy", "export", "broken", "original", "source"), "place": S, "at": null(ref("time"))}))},
+                       {"remaining": arr(S, minItems=1)}),
 })
 inputs = {
     "match": obj({}, {"title": S, "purpose": S, "scope": S, "text": S, "works": arr(enum(*WORKS)), "topics": arr(S), "env": arr(S), "project": ref("any_ref")}),

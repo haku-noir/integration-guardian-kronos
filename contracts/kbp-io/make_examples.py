@@ -180,7 +180,7 @@ def inbox_item(key):
 def proxy_item(key):
     p, d = P[key], P[key]["decisions"][-1]
     x = {"kind": "proxy_review", "ref": pref(key), "rev": p["rev"], "title": p["title"], "summary": p["summary"], "record": d["record"], "judgment": "proposal accept",
-         "by_author": d["by_author"], "from": wmh(d["recorded"]), "since": at(d["minute"]), "source": d["source"], "target": kref(p["target"], d["made"])}
+         "by_author": d["by_author"], "from": wmh(d["recorded"]), "since": at(d["minute"]), "source": d["source"], "op": event_op(pref(key), d["minute"]), "target": kref(p["target"], d["made"])}
     return dict(x, bytes=size(x))
 
 
@@ -663,13 +663,15 @@ ex("review.by-proxy", "review", "エージェントが、代理の記録を、�
    session=START, given={"items": [{"record": rec7, "action": "confirm"}]})
 
 # ---- 変える：消去。後で足す：公開前の点検 ----
-spots = [{"ref": eref("E1"), "field": "body", "count": 1}, {"ref": sref("S4", 1, "#line=44"), "field": "archive", "count": 1}]
+spots = [{"ref": eref("E1"), "field": "body", "count": 1}, {"ref": sref("S4", 1, "#line=16"), "field": "archive", "count": 1}]
 outside = [{"kind": "backup_copy", "place": "外付けの保存場所", "at": at(40)}, {"kind": "original", "place": "旧版のDBの控え", "at": None},
            {"kind": "source", "place": E["E1"]["source"], "at": at(91)}]
 ex("redact.look", "redact", "消す前に、同じ文字列のある所を一覧で見る。文字列は標準入力で渡す", ["--match", "-", "--dry-run"], {"found": spots, "erased": False, "pending": False,
    "backups_erased": 0, "outside": outside}, who="U", reader="human")
 ex("redact.ok", "redact", "本文、写し、索引、KBPの控えから消す。ほかの場所のものと、その文章が書かれた会話は、一覧で知らせる", ["--match", "-", "--reason", "鍵を貼り付けていた"], {"found": spots, "erased": True, "pending": False,
    "backups_erased": 7, "outside": outside}, who="U", reader="human", warnings=[("revoke_secret", "AIに送った分は消えない。鍵そのものを無効にしてください")])
+ex("redact.pending", "redact", "使用中で直せない控えがある。本文は消したが、残っている場所を remaining に示す。次の操作でやり直す", ["--match", "-", "--reason", "鍵を貼り付けていた"], {"found": spots, "erased": True, "pending": True,
+   "backups_erased": 6, "outside": outside, "remaining": ["控え kbp-20300401-0930.sqlite3（使用中）"]}, who="U", reader="human", warnings=[("revoke_secret", "AIに送った分は消えない。鍵そのものを無効にしてください")])
 ex("redact.count-needed", "redact", "短い文字列を、件数を確かめずに消そうとした。何も消さない", ["--match", "-", "--reason", "暗証の番号を書いていた"], error=err("blocked",
    "短い文字列なので、消す前に件数を確かめる。今は2件に当たる。--dry-run で見て、--count で渡す", rule="KBP-21", next=["redact --dry-run"]), who="U", reader="human")
 ex("redact.op-mismatch", "redact", "消した後に、同じ文字列がまた書かれた。同じ操作IDで送り直しても、消さない", ["--match", "-", "--reason", "鍵を貼り付けていた"], error=err("op_mismatch",

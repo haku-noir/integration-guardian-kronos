@@ -2320,7 +2320,17 @@
      "$ref": "#/$defs/time"
     },
     "source": {
-     "$ref": "#/$defs/any_ref"
+     "anyOf": [
+      {
+       "$ref": "#/$defs/any_ref"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "op": {
+     "$ref": "#/$defs/ulid"
     },
     "target": {
      "anyOf": [
@@ -2336,6 +2346,12 @@
     "bytes": {
      "type": "integer",
      "minimum": 0
+    },
+    "hidden": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
     }
    },
    "required": [
@@ -2344,6 +2360,7 @@
     "from",
     "judgment",
     "kind",
+    "op",
     "record",
     "ref",
     "rev",
@@ -3180,6 +3197,13 @@
       ],
       "additionalProperties": true
      }
+    },
+    "remaining": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "minItems": 1
     }
    },
    "required": [

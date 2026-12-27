@@ -386,9 +386,12 @@ example("inbox.person", "利用者の番。答える問い、受入、達成の�
     box("task_review", "T8", 88, "L", own_result=False, old_version=False),
     box("task_review", "T13", 86, "K", own_result=False, old_version=True),
     box("goal_judge", "G2", 95, "L"),
-    box("proxy_review", "Q8", 50, "D", record=ulid("rec2", 50), judgment="question answer", own_result=False),
-    box("proxy_review", "Q3", 53, "D", record=ulid("rec1", 53), judgment="question conclude", own_result=False),
-    box("proxy_review", "G7", 56, "D", record=ulid("rec3", 56), judgment="goal assess", own_result=False)]}, actor="U",
+    box("proxy_review", "Q8", 50, "D", record=ulid("rec2", 50), judgment="question answer", own_result=False,
+        source=turn("D", 11), op=ulid("answer-Q8", 50)),
+    box("proxy_review", "Q3", 53, "D", record=ulid("rec1", 53), judgment="question conclude", own_result=False,
+        source=turn("D", 12), op=ulid("judged-U-53", 53)),
+    box("proxy_review", "G7", 56, "D", record=ulid("rec3", 56), judgment="goal assess", own_result=False,
+        source=turn("D", 13), op=ulid("judged-U-56", 56))]}, actor="U",
         env={"WMH_FOR": "human"})
 example("inbox.agent", "リードの番。利用者の代わりに先に答えてよい問いも並ぶ。自分が質問した問いは並ばない", [], {"items": [
     box("question_decide", "Q1", 66, "K", person_only=False, target_changed=False),
