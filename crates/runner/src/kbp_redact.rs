@@ -26,6 +26,8 @@ const W: &str = "紺青狐ノ印ハ若草";
 /// 消す前に用意するもの。知識甲は消す文字列を、乙は原本だけで消す文字列を、抜粋に持つ。
 pub(crate) struct Written {
     automation: String,
+    pub source: String,
+    pub entry: String,
     pub known: [String; 2],
     /// 採用を待つ案。甲と乙の抜粋を1つずつ持つ。
     pub waiting: [String; 2],
@@ -49,7 +51,8 @@ pub(crate) fn written(stage: &Stage) -> Step<Written> {
     let source = first(&stage.change(ask.input(input))?, "source")?;
     stage.sync("同期")?.succeeded()?;
     let ask = stage.agent.ask("kbp", "投入する", &["capture"]);
-    stage.change(ask.input(json!({"body": format!("投入 {S}")})))?;
+    let made = stage.change(ask.input(json!({"body": format!("投入 {S}")})))?;
+    let entry = first(&made, "entry")?;
 
     let cite = |line: u8, excerpt: &str| {
         format!("\"{doc}@1#line={line}-{line} | 裏付け | 原文と照合 | {excerpt}\"")
@@ -80,6 +83,8 @@ pub(crate) fn written(stage: &Stage) -> Step<Written> {
     stage.change(ask.input(input))?;
     Ok(Written {
         automation,
+        source,
+        entry,
         known: known.try_into().map_err(|_| "知識が足りない")?,
         waiting,
     })
