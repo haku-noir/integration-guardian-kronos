@@ -80,7 +80,8 @@ fn steps(t: &Trial) -> Step<()> {
         if name != "u" {
             let path = format!("{}/turns", talk.at);
             let received = |now: &Value| now["turns"][0]["received_at"].is_string();
-            desk.until(&format!("{name}が受け取る"), &path, received)?;
+            // 利用上限は、受け取ってすぐ来るので、読んだ時で中身が変わる。
+            desk.settled(&format!("{name}が受け取る"), &path, received)?;
         }
         talks.push((name, talk));
     }

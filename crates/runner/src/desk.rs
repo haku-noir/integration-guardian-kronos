@@ -358,6 +358,17 @@ impl<'t> Desk<'t> {
         self.until_within(self.port.limit, label, path, ready)
     }
 
+    /// [`Self::until`] と同じに待つが、読んだ中身は記録に残さない。待っている間の中身が、混み具合で変わる
+    /// ときに使う。
+    pub fn settled(&self, label: &str, path: &str, ready: impl Fn(&Value) -> bool) -> Step<()> {
+        let read = || {
+            let answer = self.port.call(Some(&*self.key), "GET", path, None)?;
+            let told = json!({"label": label, "path": path, "status": answer.status});
+            Ok((answer.status == 200 && ready(&answer.body), told))
+        };
+        self.poll(self.port.limit, label, read).map(drop)
+    }
+
     fn until_within(
         &self,
         limit: Duration,
