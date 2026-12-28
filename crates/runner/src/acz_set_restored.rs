@@ -10,7 +10,7 @@
 
 use serde_json::{Value, json};
 
-use crate::actor::list;
+use crate::actor::{Person, list};
 use crate::acz_erasing::{everywhere, kept, planted_with};
 use crate::acz_held::{deny, read, value};
 use crate::acz_linked::{knowledge, timed};
@@ -42,6 +42,37 @@ const NEXT: [&str; 2] = [
 /// WMHだけが戻った所の `[作業の目的, 知識乙, 控えの後のTurn]`。
 fn halfway() -> Value {
     json!(["架空の目的一", "ok", "ok"])
+}
+
+/// WMHとKBPの控えの数。退避の写しも数える。名前には時刻が入るので、覚えさせる。
+pub(crate) fn copies(t: &Trial, person: &Person, when: &str) -> Step<[usize; 2]> {
+    let mut found = [0; 2];
+    for (at, product) in ["wmh", "kbp"].into_iter().enumerate() {
+        let label = format!("{when}の{product}の控え");
+        let call = person.ask(product, &label, &["backup", "list"]).run()?;
+        let data = call.reply()?["data"].clone();
+        let items = list(&data["backups"]).chain(list(&data["items"]));
+        for place in items.filter_map(|one| one["place"].as_str()) {
+            t.learn(place);
+            found[at] += 1;
+        }
+    }
+    Ok(found)
+}
+
+/// `[作業の目的, 知識の状態, Turnの状態]`。`on` は、作業、知識、Turnの参照。ACZを止めていても読める。
+pub(crate) fn seen(t: &Trial, person: &Person, when: &str, on: [&str; 3]) -> Step<(Call, Value)> {
+    let [task, note, turn] = on;
+    let shown = person.ask("wmh", &format!("{when}の作業"), &["show", task]);
+    let purpose = shown.run()?.reply()?["data"]["items"][0]["detail"]["purpose"].clone();
+    let found = person.ask("kbp", &format!("{when}の知識"), &["resolve", note]);
+    let found = found.run()?.reply()?["data"]["items"][0]["status"].clone();
+    let asked = t
+        .person("")
+        .ask("acz", &format!("{when}のTurn"), &["resolve", turn]);
+    let call = asked.run()?;
+    let status = call.reply()?["data"]["items"][0]["status"].clone();
+    Ok((call, json!([purpose, found, status])))
 }
 
 fn steps(t: &Trial) -> Step<()> {
@@ -88,22 +119,7 @@ fn steps(t: &Trial) -> Step<()> {
     redact.op(&t.id()).stdin(SECRET).run()?;
     desk.kill()?;
 
-    let counts = |when: &str| -> Step<[usize; 2]> {
-        let mut found = [0; 2];
-        for (at, product) in ["wmh", "kbp"].into_iter().enumerate() {
-            let label = format!("{when}の{product}の控え");
-            let call = person.ask(product, &label, &["backup", "list"]).run()?;
-            let data = call.reply()?["data"].clone();
-            // 退避の写しの名前には時刻が入るので、覚えさせる。
-            let items = list(&data["backups"]).chain(list(&data["items"]));
-            for place in items.filter_map(|one| one["place"].as_str()) {
-                t.learn(place);
-                found[at] += 1;
-            }
-        }
-        Ok(found)
-    };
-    let before = counts("戻す前")?;
+    let before = copies(t, person, "戻す前")?;
     let restore = |label: &str, extra: &[&str], op: &str| -> Step<Call> {
         let own = ["backup", "restore", backup, "--as", admin];
         let words = [own.as_slice(), extra].concat();
@@ -120,17 +136,7 @@ fn steps(t: &Trial) -> Step<()> {
     t.check(CHECKS[0], &real, told, expected);
 
     let later_turn = format!("acz:thread/{}#turn=3", a.id());
-    let state = |when: &str| -> Step<(Call, Value)> {
-        let shown = person.ask("wmh", &format!("{when}の作業"), &["show", &task]);
-        let purpose = shown.run()?.reply()?["data"]["items"][0]["detail"]["purpose"].clone();
-        let found = person.ask("kbp", &format!("{when}の知識乙"), &["resolve", &later]);
-        let found = found.run()?.reply()?["data"]["items"][0]["status"].clone();
-        let words = ["resolve", later_turn.as_str()];
-        let asked = t.person("").ask("acz", &format!("{when}のTurn"), &words);
-        let call = asked.run()?;
-        let turn = call.reply()?["data"]["items"][0]["status"].clone();
-        Ok((call, json!([purpose, found, turn])))
-    };
+    let state = |when: &str| seen(t, person, when, [&task, &later, &later_turn]);
     let op = t.id();
     t.mark(RESTORE, Some(&op))?;
     let partial = restore("3製品を戻す", &all, &op)?;
@@ -142,7 +148,7 @@ fn steps(t: &Trial) -> Step<()> {
     t.check(CHECKS[1], &call, told, json!(["busy", halfway(), whole]));
 
     let again = restore("送り直し", &all, &op)?;
-    let now = counts("送り直しの後")?;
+    let now = copies(t, person, "送り直しの後")?;
     let added = json!([now[0] - before[0], now[1] - before[1]]);
     t.check(CHECKS[2], &again, added, json!([1, 1]));
 
