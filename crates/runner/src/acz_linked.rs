@@ -17,7 +17,7 @@ use crate::trial::{Call, Step, Trial};
 
 /// ACZが2秒で打ち切る呼び出し。材料を読むもの（`--for ai:…`）と、毎回の応答の前に元を開き直すもの
 /// （`--for index`）。`--for` のある `wmh resolve` は、KBPがWMHを呼ぶ分も含む。
-const TIMED: [(&str, &str, &str); 11] = [
+const TIMED: [(&str, &str, &str); 13] = [
     ("kbp", "match", "ai:"),
     ("wmh", "brief", "ai:"),
     ("wmh", "task check", "ai:"),
@@ -30,6 +30,9 @@ const TIMED: [(&str, &str, &str); 11] = [
     // 返事を待つ会話がある間、決まった間を空けて読む。
     ("wmh", "changes", "index"),
     ("kbp", "changes", "index"),
+    // その日の初めの控えを、組にして取る。いつ取るかと、そのときの行の数は、起動の速さで変わる。
+    ("wmh", "backup create", ""),
+    ("kbp", "backup create", ""),
 ];
 
 /// ACZが打ち切り得る呼び出しを、回数が変わるものとして書く。エージェントが呼ぶ分は、含めない。
