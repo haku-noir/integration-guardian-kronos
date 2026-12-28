@@ -52,11 +52,11 @@ flowchart LR
 
 | 番号 | 決まり |
 |---|---|
-| IGK-1 | 参照は、どの製品で開いても、同じ対象の同じ版になる。控えから戻した後も、別の内容を指さない、`S8-kbp-automation-relinked` |
+| IGK-1 | 参照は、どの製品で開いても、同じ対象の同じ版になる。控えから戻した後も、別の内容を指さない |
 | IGK-2 | 依頼の目的、対象外、条件、版は、届いた文、報告、受入の記録で一致する。途中で変わったら、両方に見える |
 | IGK-3 | 送り直しても、途中で落ちても、依頼、返信、報告、投入、採用、受入、知らせは二重にならない。失われたかもしれないときは、利用者に示す |
 | IGK-4 | あるプロバイダに送れない内容は、題、要約、知識、現在地、依頼、検索結果、断りの文のどれを通っても届かない |
-| IGK-5 | 後から厳しくした値は、それを元にした3製品の記録に伝わる。伝わるまでの間は、確かめられていないことを示す、`S8-kbp-automation-relinked` |
+| IGK-5 | 後から厳しくした値は、それを元にした3製品の記録に伝わる。伝わるまでの間は、確かめられていないことを示す |
 | IGK-6 | 人が決める操作は、エージェントがどの製品を通しても、人の許しなしには行えない |
 | IGK-7 | 人の判断が要るものは、必ず「あなたの番」に出る。決めると消え、結果が元の会話に一度だけ届く |
 | IGK-8 | 一つの製品が止まっても、ほかは自分の仕事を続ける。「取得できない」と示し、「なし」とは示さない。戻れば追いつく |
@@ -90,11 +90,11 @@ flowchart LR
 
 | 決まり | 見ているシナリオ |
 |---|---|
-| IGK-1 | `S1-acz-switch`、`S1-acz-task`、`S7-acz-resume`、`S7-acz-succeed`、`S8-wmh-version`、`S8-wmh-broken`、`S8-wmh-actor`、`S8-wmh-copy`、`S8-kbp-only`、`S8-kbp-copy`、`S8-acz`、`S8-redact-after`、`S8-acz-erased-after`、`S8-acz-set-restored`、`S8-acz-set-partial`、`S8-tightened-after`、`S8-acz-gone-after`、`S8-acz-deleted-after` |
+| IGK-1 | `S1-acz-switch`、`S1-acz-task`、`S7-acz-resume`、`S7-acz-succeed`、`S8-wmh-version`、`S8-wmh-broken`、`S8-wmh-actor`、`S8-wmh-copy`、`S8-kbp-only`、`S8-kbp-copy`、`S8-acz`、`S8-redact-after`、`S8-acz-erased-after`、`S8-acz-set-restored`、`S8-acz-set-partial`、`S8-tightened-after`、`S8-acz-gone-after`、`S8-acz-deleted-after`、`S8-kbp-automation-relinked` |
 | IGK-2 | `S1-round`、`S1-changed`、`S1-report-version`、`S1-acz-switch`、`S1-acz-task` |
 | IGK-3 | `S3-examples-kbp`、`S3-acz-push`、`S5-collection-tighten`、`S5-acz-erase`、`S6-wmh-down-new`、`S6-wmh-down-known`、`S6-acz-freeze*`、`S7-capture-reply`、`S7-task-add`、`S7-run-report`、`S7-task-accept`、`S7-accept`、`S7-accept-proxy`、`S7-review-cancel-*`、`S7-before-*`、`S7-redact`、`S7-redact-none`、`S7-kbp-redact`、`S7-acz-*`、`S10-*`、`S8-acz-erase-killed`、`S5-acz-erase-unsure`、`S5-acz-erase-command`、`S8-acz-set-restored`、`S8-acz-set-partial` |
 | IGK-4 | `S3-examples-kbp`、`S4-index-*`、`S4-open-kbp`、`S4-withheld-count`、`S4-refusal-*`、`S4-hidden-*`、`S4-filtered-wmh`、`S4-search-*`、`S4-collection-hidden`、`S4-acz-message`、`S4-acz-switch*`、`S4-acz-task`、`S4-acz-place*`、`S5-kbp-tighten`、`S5-wmh-tighten`、`S5-kbp-wmh-records`、`S5-kbp-wmh-erased-away`、`S5-acz-sources`、`S5-acz-reopen`、`S6-acz-late`、`S4-acz-decisions-withheld` |
-| IGK-5 | `S4-index-denied`、`S5-kbp-*`、`S5-wmh-tighten`、`S5-git-basis`、`S5-collection-tighten`、`S5-acz-tighten`、`S5-acz-wmh`、`S5-acz-erase`、`S7-kbp-redact`、`S8-wmh-tighten`、`S8-wmh-redact`、`S8-kbp-redact*`、`S8-acz`、`S8-acz-linked`、`S8-kbp-acz`、`S8-acz-erase-killed`、`S5-acz-erase-unsure`、`S5-acz-erase-command`、`S8-redact-after`、`S8-acz-erased-after`、`S3-grant-history`、`S8-acz-set-restored`、`S8-tightened-after`、`S8-acz-gone-after`、`S8-kbp-remade-after`、`S8-acz-deleted-after` |
+| IGK-5 | `S4-index-denied`、`S5-kbp-*`、`S5-wmh-tighten`、`S5-git-basis`、`S5-collection-tighten`、`S5-acz-tighten`、`S5-acz-wmh`、`S5-acz-erase`、`S7-kbp-redact`、`S8-wmh-tighten`、`S8-wmh-redact`、`S8-kbp-redact*`、`S8-acz`、`S8-acz-linked`、`S8-kbp-acz`、`S8-acz-erase-killed`、`S5-acz-erase-unsure`、`S5-acz-erase-command`、`S8-redact-after`、`S8-acz-erased-after`、`S3-grant-history`、`S8-acz-set-restored`、`S8-tightened-after`、`S8-acz-gone-after`、`S8-kbp-remade-after`、`S8-acz-deleted-after`、`S8-kbp-automation-relinked` |
 | IGK-6 | `S3-person-only-*`、`S3-acz-push*`、`S3-acz-message`、`S3-acz-worktree`、`S4-acz-push-finding`、`S4-redact-count`、`S5-kbp-tighten`、`S5-wmh-tighten`、`S5-hidden`、`S5-collection-tighten`、`S6-acz-freeze*`、`S6-acz-link`、`S7-acz-push-*`、`S7-kbp-redact` |
 | IGK-7 | `S1-round`、`S1-withdrawn`、`S1-acz-message`、`S3-proxy-inbox-*`、`S3-acz-push*`、`S5-hidden`、`S1-acz-decisions`、`S4-acz-decisions-withheld`、`S8-acz-decisions-restored`、`S3-grant-history` |
 | IGK-8 | `S1-kbp-same-turn`、`S6-wmh-down-*`、`S6-actor-unknown`、`S6-acz-freeze*`、`S6-acz-late`、`S7-acz-killed`、`S7-acz-push-*`、`S8-acz*`、`S8-kbp-acz` |
