@@ -119,7 +119,11 @@ impl Erasing<'_, '_> {
         let body =
             json!({"word": word, "seen": seen["seen"], "reason": reason, "accept": seen["needs"]});
         let label = format!("{tag}を消す");
-        fine(&self.desk.change(&label, PATH, &op, body.clone())?)?;
+        let sent = self.desk.change(&label, PATH, &op, body.clone())?;
+        // 守りを外すと呼ばないので、返事がない。
+        if sent.exit().is_some() {
+            fine(&sent)?;
+        }
         Ok((op, seen, body))
     }
 
