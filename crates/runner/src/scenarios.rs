@@ -121,6 +121,7 @@ pub fn all() -> Vec<Scenario> {
     all.push(crate::redact_after::scenario());
     all.push(crate::wmh_records::scenario());
     all.push(crate::wmh_erased_away::scenario());
+    all.push(crate::kbp_relinked::scenario());
     all.extend(crate::kbp_redact::all());
     all.push(crate::kbp_redact_resend::scenario());
     all.push(crate::kbp_redact_views::scenario());
@@ -166,23 +167,12 @@ impl<'t> Stage<'t> {
         } else {
             person.position("初めの位置")?
         };
-        let add = |name: &str, kind: &str| {
-            let ask = person.ask("wmh", name, &["actor", "add"]);
-            text(&made(&change(
-                t,
-                ask.input(json!({"name": name, "kind": kind})),
-            )?))
-        };
         let mut automation = String::new();
         if with_kbp {
-            automation = add("KBPの自動処理", "automation")?;
-            let init = nobody.ask("kbp", "KBPを作る", &["init"]);
-            change(
-                t,
-                init.input(json!({"admin": admin, "automation": automation})),
-            )?;
+            automation = actor(t, &person, "KBPの自動処理", "automation")?;
+            join(t, &admin, &automation)?;
         }
-        let lead = add("架空の担当", "agent")?;
+        let lead = actor(t, &person, "架空の担当", "agent")?;
         let agent = t.agent("claude", &lead)?;
         Ok(Stage {
             t,
@@ -199,6 +189,23 @@ impl<'t> Stage<'t> {
     pub fn change(&self, ask: Ask) -> Step<Value> {
         change(self.t, ask)
     }
+}
+
+/// WMHに担当を足す。返すのは、担当の参照。
+pub(crate) fn actor(t: &Trial, person: &Person, name: &str, kind: &str) -> Step<String> {
+    let ask = person.ask("wmh", name, &["actor", "add"]);
+    let added = change(t, ask.input(json!({"name": name, "kind": kind})))?;
+    let added = made(&added);
+    let added = added.as_str().map(str::to_owned);
+    added.ok_or_else(|| format!("担当の参照がない: {name}"))
+}
+
+/// WMHにつないだKBPの領域を、`automation` を登録して作る。
+pub(crate) fn join(t: &Trial, admin: &str, automation: &str) -> Step<()> {
+    let nobody = t.person("");
+    let init = nobody.ask("kbp", "KBPを作る", &["init"]);
+    let input = json!({"admin": admin, "automation": automation});
+    change(t, init.input(input)).map(drop)
 }
 
 fn change(t: &Trial, ask: Ask) -> Step<Value> {

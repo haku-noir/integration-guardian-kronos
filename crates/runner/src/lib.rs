@@ -81,6 +81,7 @@ pub mod kbp_reading;
 pub mod kbp_redact;
 pub mod kbp_redact_resend;
 pub mod kbp_redact_views;
+pub mod kbp_relinked;
 pub mod kbp_remade_after;
 pub mod kbp_two_changes;
 pub mod late;

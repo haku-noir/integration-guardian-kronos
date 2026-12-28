@@ -123,7 +123,7 @@ pub(crate) fn reported_as(
     Ok((task, report))
 }
 
-fn visibility(stage: &Stage, label: &str, on: &str, ai: Value) -> Step<()> {
+pub(crate) fn visibility(stage: &Stage, label: &str, on: &str, ai: Value) -> Step<()> {
     let ask = stage.person.ask("wmh", label, &["visibility", on]);
     stage.change(ask.input(json!({ "ai": ai }))).map(drop)
 }
