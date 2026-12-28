@@ -74,6 +74,7 @@ pub mod open_setup;
 pub mod order;
 pub mod outage;
 pub mod person_only;
+pub mod person_only_acz;
 pub mod place;
 pub mod plan;
 pub mod planted;

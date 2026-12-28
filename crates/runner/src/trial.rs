@@ -264,8 +264,23 @@ impl<'t> Trial<'t> {
 
     /// 中継役を通さずに起動する。出力は、記録に書かずに受け取る。
     pub(crate) fn launch(&self, label: &str, exe: &Path, args: &[&str]) -> Step<usize> {
+        self.launch_with(label, exe, args, &[])
+    }
+
+    /// 場所の環境変数に、`extra` を足して起動する。
+    pub(crate) fn launch_with(
+        &self,
+        label: &str,
+        exe: &Path,
+        args: &[&str],
+        extra: &[(&str, &str)],
+    ) -> Step<usize> {
         let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
-        let env = self.place.env()?;
+        let mut env = self.place.env()?;
+        let extra = extra
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), value.into()));
+        env.extend(extra);
         self.place.check_roots(&env, &args)?;
         let (launcher, work) = (&self.settings.launcher, self.place.work());
         let process = Process::listen(launcher, exe, &args, &env, &work)?;

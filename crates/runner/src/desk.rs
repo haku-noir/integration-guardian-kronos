@@ -601,6 +601,22 @@ fn run(t: &Trial, label: &str, name: &str, args: &[&str]) -> Step<(String, Strin
     Ok((out, noise))
 }
 
+/// 読む相手 `reader` の環境から、`acz open --print` を動かす。約束の一覧にない操作は中継役を通せないので、
+/// 直に起動する。返事は、リンクが出たかと、標準エラーの初めの記号。リンクの符号は、記録に残さない。
+pub(crate) fn open_as(t: &Trial, label: &str, reader: &str) -> Step<Call> {
+    only_fakes(t.place)?;
+    let args = ["open", "--print"];
+    let program = exe(t.place, "acz")?;
+    let index = t.launch_with(label, &program, &args, &[("ACZ_FOR", reader)])?;
+    let limit = t.limits().call();
+    let (exit, heard) = t.process(index, |one| one.finish(limit))?;
+    t.stopped(index);
+    let linked = heard[0].contains("#open=");
+    let refusal = heard[1].split(':').next().unwrap_or_default().trim();
+    let reply = json!({"linked": linked, "refusal": refusal});
+    t.tell(json!({"label": label, "run": "acz", "args": args, "status": exit, "reply": reply}))
+}
+
 /// サーバーを起動し、待ち受けるまで待つ。
 fn start(t: &Trial, label: &str, port: u16) -> Step<usize> {
     only_fakes(t.place)?;
