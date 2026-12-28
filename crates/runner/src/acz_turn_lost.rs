@@ -158,7 +158,16 @@ fn steps(t: &Trial) -> Step<()> {
     t.check(SCAR, &call, json!([before, excerpts]), scar);
 
     desk.kill()?;
-    cli("戻す", &["backup", "restore", backup, "--as", &stage.admin])?;
+    let words = [
+        "backup",
+        "restore",
+        backup,
+        "--only",
+        "acz",
+        "--as",
+        &stage.admin,
+    ];
+    cli("戻す", &words)?;
     desk.restart("始め直す")?;
     let release = format!("{}/release", a.at);
     let body = json!({"reason": "recovery"});

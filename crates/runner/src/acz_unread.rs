@@ -116,7 +116,15 @@ fn steps(t: &Trial) -> Step<()> {
     }
     desk.kill()?;
     // 守りを外すと戻さないので、成否はここで見ない。
-    let words = ["backup", "restore", backup, "--as", &stage.admin];
+    let words = [
+        "backup",
+        "restore",
+        backup,
+        "--only",
+        "acz",
+        "--as",
+        &stage.admin,
+    ];
     t.person("").ask("acz", "戻す", &words).op(&t.id()).run()?;
     t.mark(WMH, Some("--json"))?;
     desk.restart("始め直す")?;

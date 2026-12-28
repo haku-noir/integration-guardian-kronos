@@ -66,8 +66,8 @@ fn steps(t: &Trial) -> Step<()> {
     let before = before.reply()?["data"]["position"].clone();
     let before = before.as_str().ok_or("位置がない")?;
 
-    let real = ["backup", "restore", id];
-    let tried = ["backup", "restore", id, "--dry-run"];
+    let real = ["backup", "restore", id, "--only", "acz"];
+    let tried = ["backup", "restore", id, "--only", "acz", "--dry-run"];
     let dry = change("動いている間の試し", &tried, &t.id())?;
     let wet = change("動いている間の戻し", &real, &t.id())?;
     let told = json!([outcome(&dry)?, outcome(&wet)?]);
