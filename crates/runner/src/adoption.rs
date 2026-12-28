@@ -101,6 +101,8 @@ impl Stage<'_> {
         let file = file.to_string_lossy();
         let words = [&["proposal"], words, &["--file", &file]].concat();
         let made = self.change(self.agent.ask("kbp", label, &words))?;
+        // 相手に届かない間の知らせには、確かめた時刻が入る。
+        self.t.learn_stale(&made);
         let rev = made["data"]["items"][0]["rev"].to_string();
         Ok((first(&made, "proposal")?, rev))
     }
@@ -115,6 +117,7 @@ impl Stage<'_> {
     /// 採用が成功していなければ、続けられない。返すのは、できた知識の、版のない参照。
     pub(crate) fn accepted(&self, label: &str, made: &(String, String)) -> Step<String> {
         let reply = self.accept(label, made)?.succeeded()?.reply()?;
+        self.t.learn_stale(&reply);
         first(&reply, "knowledge")
     }
 }

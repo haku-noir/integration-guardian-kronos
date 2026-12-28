@@ -9,9 +9,14 @@
 //! `open.reread-pending`）。
 //!
 //! 守りを外すと、消さない。
+//!
+//! [`cited`] は、消した後にKBPが初めて知った文書へ、届かない間に、消された文を抜粋として渡し直す。届かない
+//! 間に照らしていない抜粋をAIと索引に出さないことは、約束にまだなく、KBPの設計から。届いた後は原本にない
+//! 文なので、だれにも出ない。守りを外すと、消さず、届かなくもしない。
 
 use serde_json::{Value, json};
 
+use crate::adoption::DRAFT;
 use crate::collections::{codes, collecting, found};
 use crate::kbp_redact::read_as;
 use crate::plan::{BY_PRODUCT, Unguarded};
@@ -19,7 +24,7 @@ use crate::redact::erase;
 use crate::restore::shows;
 use crate::scenario::Scenario;
 use crate::scenarios::Stage;
-use crate::sends::first;
+use crate::sends::{first, proposing};
 use crate::trial::{Call, Step, Trial};
 
 const SECRET: &str = "鴇羽色縹鶯鼠煤竹梔子";
@@ -171,4 +176,100 @@ pub fn scenario() -> Scenario {
         .checks(&CHECKS)
         .unguarded(unguarded)
         .steps(steps)
+}
+
+const CITED: [&str; 3] = [
+    "届かない間に渡し直した消した文は、AIと索引に出ず、人には出る（KBPの設計から）",
+    "届いた後は、渡し直した消した文は、だれにも出ない",
+    "届かない間に渡した正しい抜粋は、届いた後に見える",
+];
+
+/// `doc` の `text` を抜粋にした知識を採用する。返すのは、知識の参照。
+fn cite(stage: &Stage, name: &str, doc: &str, text: &str) -> Step<String> {
+    let evidence = format!("evidence: [\"{doc}@1 | 裏付け | 二次資料 | {text}\"]");
+    let draft = DRAFT
+        .replace("title: 架空の知識", &format!("title: 架空の知識{name}"))
+        .replace("evidence: []", &evidence);
+    let made = stage.proposal(&format!("{name}の案"), &draft)?;
+    stage.accepted(&format!("{name}を採用する"), &made)
+}
+
+/// 全員が知識の根拠を開く。返すのは、最後の呼び出しと、`text` が出るか。
+fn quoted(stage: &Stage, at: &str, on: &str, text: &str) -> Step<(Call, Value)> {
+    let (mut seen, mut last) = (Vec::new(), None);
+    for who in READERS {
+        let label = format!("{at}の{who}");
+        let words = ["open", on, "--level", "4"];
+        let call = read_as(stage, &stage.automation, who, &label, &words)?;
+        stage.t.learn_stale(&call.reply()?);
+        seen.push(shows(&call, text)?);
+        last = Some(call);
+    }
+    Ok((last.ok_or("読む相手がない")?, json!(seen)))
+}
+
+fn cite_again(t: &Trial) -> Step<()> {
+    let stage = Stage::new(t, true)?;
+    let secret = format!("合言葉は {SECRET}");
+    let kept = "残る一行の文";
+    let bodies = [format!("{secret}\n甲の残る行の文"), kept.to_owned()];
+    let mut docs = Vec::new();
+    for ([title, _], body) in DOCS.into_iter().zip(bodies) {
+        let ask = stage.person.ask("wmh", title, &["doc", "add"]);
+        let input = json!({"title": title, "body": body, "state": "current"});
+        docs.push(first(&stage.change(ask.input(input))?, "doc")?);
+    }
+    // 届かない間も書けるように、担当の種別を先に確かめさせる。
+    let [mine, theirs] = ["慣らしの投入", "人の慣らし"];
+    for (label, ask) in [
+        (mine, stage.agent.ask("kbp", mine, &["capture"])),
+        (theirs, stage.person.ask("kbp", theirs, &["capture"])),
+    ] {
+        stage.change(ask.input(json!({"body": format!("架空の{label}")})))?;
+    }
+    erase(&stage, "WMHで消す", &[], SECRET)?;
+    let learn = |label: &str| -> Step<()> {
+        let ask = stage.agent.ask("kbp", label, &["changes"]);
+        ask.run()?.succeeded().map(drop)
+    };
+    learn("消した後の変化を読ませる")?;
+    // 消した後に、KBPは2つの文書を初めて知る。
+    cite(&stage, "先の甲", &docs[0], "甲の残る行の文")?;
+    cite(&stage, "先の乙", &docs[1], kept)?;
+    learn("知った後の変化を読ませる")?;
+
+    t.mark(STOP, Some("--space"))?;
+    let again = cite(&stage, "渡し直し", &docs[0], &secret)?;
+    let right = cite(&stage, "正しい抜粋", &docs[1], kept)?;
+    let (call, seen) = quoted(&stage, "届かない間", &again, SECRET)?;
+    t.check(CITED[0], &call, seen, json!([false, false, false, true]));
+    t.mark(STOP, None)?;
+    let (call, seen) = quoted(&stage, "届いた後", &again, SECRET)?;
+    t.check(CITED[1], &call, seen, all(json!(false)));
+    let (call, seen) = quoted(&stage, "届いた後の正しい抜粋", &right, kept)?;
+    t.check(CITED[2], &call, seen, all(json!(true)));
+    Ok(())
+}
+
+pub fn cited() -> Scenario {
+    let stop = json!({"name": "消さない", "product": "wmh", "op": "redact", "do": "stop_before"});
+    let away = json!({"name": "WMHを止める", "product": "wmh", "contains": STOP,
+                      "do": "stop_before", "times": "all"});
+    let unguarded = Unguarded::new("消さず、届かなくもしない")
+        .without("WMHを止める")
+        .fault(&["WMHで消す"], stop)
+        .falls(CITED[0], all(json!(true)))
+        .falls(CITED[1], all(json!(true)));
+    let title = "WMHで消した文を、届かない間に抜粋として渡し直しても、届いた後はだれにも出ない";
+    let mut draft = Scenario::draft("S5-kbp-wmh-cited-away", &["IGK-4", "IGK-5"], title);
+    for at in ["先の甲の案", "先の乙の案", "渡し直しの案", "正しい抜粋の案"]
+    {
+        draft = draft.allow(proposing(at));
+    }
+    draft
+        .uses(&["wmh", "kbp"])
+        .fault(&[BY_PRODUCT], away)
+        .checks(&CITED)
+        .unguarded(unguarded)
+        .steps(cite_again)
 }
