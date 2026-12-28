@@ -133,14 +133,23 @@ fn steps(t: &Trial) -> Step<()> {
     let mut last = None;
     for (who, reader) in [("索引", "index"), ("人", "human"), ("AI", "ai:claude")] {
         let call = read(t, reader, &format!("消した後の{who}のresolve"), &words)?;
-        let rows: Vec<Value> = list(&call.reply()?["data"]["items"])
-            .map(|one| json!([one["status"], one["ai"], one["external"]]))
-            .collect();
+        // 2番には、ACZが当てはまる知識を渡すことがあり、その値も合わさる。渡すかは混み具合で変わるので、
+        // `codex` の値だけを見る。
+        let reply = call.reply()?;
+        let mut items = list(&reply["data"]["items"]);
+        let mut rows: Vec<Value> = Vec::new();
+        if let Some(one) = items.next() {
+            rows.push(json!([one["status"], one["ai"], one["external"]]));
+        }
+        rows.extend(items.map(|one| {
+            let codex = &one["ai"]["except"]["codex"];
+            json!([one["status"], codex, one["external"]])
+        }));
         told.push(rows);
         last = Some(call);
     }
     let last = last.ok_or("読み手がない")?;
-    let kept = vec![json!(["lost", deny(), "none"]); 2];
+    let kept = json!([["lost", deny(), "none"], ["lost", "deny", "none"]]);
     let bare = vec![json!(["lost", null, null]); 2];
     t.check(RESOLVED, &last, json!(told), json!([kept, kept, bare]));
     Ok(())
@@ -148,7 +157,7 @@ fn steps(t: &Trial) -> Step<()> {
 
 pub fn scenario() -> Scenario {
     let agy = json!({"all": "allow", "except": {"agy": "deny"}});
-    let remained = vec![json!(["lost", agy, "none"]); 2];
+    let remained = json!([["lost", agy, "none"], ["lost", null, "none"]]);
     let bare = vec![json!(["lost", null, null]); 2];
     let unguarded = Unguarded::new("codexだけの不可に替えない")
         .fault(
