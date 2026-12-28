@@ -523,6 +523,11 @@ ex_changes("changes.wait-timeout", "待っても変化がなかったとき", 11
 ex("changes.resync", "changes", "控えから戻した後。渡した知識を、すべて読み直す", ["--after", ulid("kbp-generation-0") + ":96"], error=err("resync", "渡された位置は、控えから戻す前のもの。全体を読み直してください", next=["resolve", "changes"]),
    who="X", reader="index")
 
+ex("changes.after-restore", "changes", "控えから戻した後に、初めから読む。控えの後に作って、消したものと厳しくしたものは、もう開けないが、参照だけが出る",
+   ["--after", ulid("kbp-generation-2", NOW) + ":0", "--type", "redacted,visibility"], {"position": ulid("kbp-generation-2", NOW) + ":114", "items": [
+       {"ref": "kbp:knowledge/" + ulid("lost-knowledge-1", NOW) + "@1", "type": "redacted", "source": None, "actor": wmh("U"), "op": ulid("op-lost-1", NOW), "at": at(NOW)},
+       {"ref": "kbp:knowledge/" + ulid("lost-knowledge-2", NOW) + "@1", "type": "visibility", "source": None, "actor": wmh("U"), "op": ulid("op-lost-2", NOW), "at": at(NOW)}]}, who="X", reader="index", withheld=None)
+
 # ---- 変える：公開範囲 ----
 def tightened(root, new, reader):
     """厳しくしたものと、それを直接か間接に元にしたもの。読む相手に見せられなかったものは、件数だけにする。"""
