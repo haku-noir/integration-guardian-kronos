@@ -5,7 +5,8 @@
 //! `stale_source` も付く」。消していない文書は、今までどおり出る。
 //!
 //! KBPには、検索と `open` のほかの操作（`changes`）で変化だけを読ませてから、WMHを届かなくする。届かない
-//! 間の `open` は、記号が決まっていないので、本文が出ないことだけを見る。
+//! 間の `open` は `unavailable` で、`next` は `open` と `sync`（`index_stale` の行と、例
+//! `open.reread-pending`）。
 //!
 //! 守りを外すと、消さない。
 
@@ -30,12 +31,13 @@ const DOCS: [[&str; 2]; 2] = [
 const READERS: [&str; 4] = ["claude", "codex", "index", "人"];
 const STOP: &str = "<止めるWMH>";
 
-const CHECKS: [&str; 5] = [
+const CHECKS: [&str; 6] = [
     "消す前は、だれの検索にも2つの文書が出て、検索と本文に消す前の文がある",
     "WMHに届かない間、消した文は、だれの検索にも本文にも出ない",
     "届かない間も、消していない文書は出て、消した文書は出ない",
     "届かない間の検索に、index_staleとstale_sourceが付く",
     "届いた後は、消した後の文で出る",
+    "届かない間に消した文書を開くと、unavailableで、nextはopenとsync",
 ];
 
 /// 読む相手ごとの値。
@@ -49,6 +51,8 @@ struct Seen {
     codes: Vec<[String; 2]>,
     /// 甲の本文に、消した跡があるか。
     erased: Vec<bool>,
+    /// 甲を開いた返事の、断りの記号と `next`。
+    opened: Vec<Value>,
 }
 
 fn look(stage: &Stage, at: &str, doc: &str) -> Step<(Call, Seen)> {
@@ -72,7 +76,9 @@ fn look(stage: &Stage, at: &str, doc: &str) -> Step<(Call, Seen)> {
         ];
         // 返事の `words` に探した語が返るので、この検索は題だけを見る。
         let by_secret = search("消した文の検索", SECRET)?;
-        let opened = read("本文", &["open", doc, "--level", "3"])?.0;
+        let (opened, reply) = read("本文", &["open", doc, "--level", "3"])?;
+        let error = &reply["error"];
+        seen.opened.push(json!([error["code"], error["next"]]));
         seen.titles
             .push([&a, &b, &by_secret].map(|(_, reply)| titles(reply)));
         seen.shown.push([
@@ -130,6 +136,9 @@ fn steps(t: &Trial) -> Step<()> {
         all(json!([told, told])),
     );
 
+    let pending = all(json!(["unavailable", ["open", "sync"]]));
+    t.check(CHECKS[5], &call, json!(seen.opened), pending);
+
     let (call, seen) = look(&stage, "届いた後", &docs[0])?;
     let value = json!([seen.titles, seen.shown, seen.erased]);
     let after = all(json!([[a], [b], none]));
@@ -151,7 +160,8 @@ pub fn scenario() -> Scenario {
         .falls(CHECKS[1], left.clone())
         .falls(CHECKS[2], all(both.clone()))
         .falls(CHECKS[3], stale)
-        .falls(CHECKS[4], json!([all(both), left, all(json!(false))]));
+        .falls(CHECKS[4], json!([all(both), left, all(json!(false))]))
+        .falls(CHECKS[5], all(json!([null, null])));
 
     let title = "WMHで消した文書の本文は、WMHに届かない間も、KBPの検索に出ない";
     let draft = Scenario::draft("S5-kbp-wmh-erased-away", &["IGK-4", "IGK-5"], title);
