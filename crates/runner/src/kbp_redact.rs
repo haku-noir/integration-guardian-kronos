@@ -110,10 +110,21 @@ pub(crate) fn asked(
     label: &str,
     words: &[&str],
 ) -> Step<Call> {
+    read_as(stage, &w.automation, who, label, words)
+}
+
+/// [`asked`] の、索引の担当を渡す形。
+pub(crate) fn read_as(
+    stage: &Stage,
+    automation: &str,
+    who: &str,
+    label: &str,
+    words: &[&str],
+) -> Step<Call> {
     match who {
         "人" => stage.person.ask("kbp", label, words).run(),
         "index" => {
-            let index = stage.t.person(&w.automation);
+            let index = stage.t.person(automation);
             let ask = index.ask("kbp", label, words);
             ask.env("KBP_FOR", Path::new("index")).run()
         }

@@ -120,6 +120,7 @@ pub fn all() -> Vec<Scenario> {
     all.extend(redact::all());
     all.push(crate::redact_after::scenario());
     all.push(crate::wmh_records::scenario());
+    all.push(crate::wmh_erased_away::scenario());
     all.extend(crate::kbp_redact::all());
     all.push(crate::kbp_redact_resend::scenario());
     all.push(crate::kbp_redact_views::scenario());
@@ -142,6 +143,8 @@ pub struct Stage<'t> {
     /// それぞれの担当の参照。
     pub admin: String,
     pub lead: String,
+    /// `kbp init` に登録した自動処理の参照。KBPがなければ、空。
+    pub automation: String,
     /// `wmh init` の直後の位置。用意したものも、この後の変化に入る。
     pub since: String,
 }
@@ -170,8 +173,9 @@ impl<'t> Stage<'t> {
                 ask.input(json!({"name": name, "kind": kind})),
             )?))
         };
+        let mut automation = String::new();
         if with_kbp {
-            let automation = add("KBPの自動処理", "automation")?;
+            automation = add("KBPの自動処理", "automation")?;
             let init = nobody.ask("kbp", "KBPを作る", &["init"]);
             change(
                 t,
@@ -186,6 +190,7 @@ impl<'t> Stage<'t> {
             agent,
             admin,
             lead,
+            automation,
             since,
         })
     }
