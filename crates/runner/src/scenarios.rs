@@ -82,6 +82,7 @@ pub fn all() -> Vec<Scenario> {
     all.push(versions::init());
     all.extend(person_only::all());
     all.push(crate::proxy_inbox::scenario());
+    all.push(crate::kbp_origin_given::scenario());
     all.extend(restore::all());
     all.extend(visibility::all());
     all.extend(hidden::all());
