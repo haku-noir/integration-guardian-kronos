@@ -11,6 +11,7 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
+use crate::actor::list;
 use crate::acz_held::value;
 use crate::acz_linked::{actor, link};
 use crate::adoption::DRAFT;
@@ -79,6 +80,15 @@ fn steps(t: &Trial) -> Step<()> {
     let outside = Outside { stage: &stage };
     let (call, seen) = outside.look("前", &items)?;
     t.check(BEFORE, &call, seen, expected(&NAMES, ""));
+    // 採否の知らせは、ACZが裏で読んで届ける。控えの前後で届くと、戻して失うTurnが回ごとに変わるので、
+    // 両方の会話に届いて、応答が終わるまで待つ。
+    for (talk, label) in [(&a, "Aに知らせが届く"), (&b, "Bに知らせが届く")] {
+        let path = format!("{}/turns", talk.at);
+        desk.settled(label, &path, |now| {
+            let turns = list(&now["turns"]);
+            turns.filter(|turn| turn["state"] == "completed").count() >= 2
+        })?;
+    }
 
     let cli = |label: &str, words: &[&str]| -> Step<Value> {
         let ask = t.person("").ask("acz", label, words);
