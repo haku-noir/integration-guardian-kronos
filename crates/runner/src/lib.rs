@@ -60,6 +60,7 @@ pub mod index_links;
 pub mod index_wmh;
 pub mod indexing;
 pub mod init;
+pub mod kbp_hasty;
 pub mod kbp_origin_given;
 pub mod kbp_reading;
 pub mod kbp_redact;

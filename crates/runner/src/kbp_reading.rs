@@ -51,6 +51,25 @@ pub fn patient(t: &Trial, lines: &str) -> Step<()> {
     std::fs::write(&path, text).map_err(|e| e.to_string())
 }
 
+/// `kbp` からACZが見えないようにして、変化を読ませない。返すのは、戻すための元の設定。
+///
+/// ACZも自分で `kbp changes` を呼ぶので、隠す前に始まった読みが終わるのを待つ。
+pub fn hide_acz(t: &Trial) -> Step<String> {
+    let config = t.place.dir.join("config/kbp.toml");
+    let usual = std::fs::read_to_string(&config).map_err(|e| e.to_string())?;
+    let away = t.place.dir.join("no-acz");
+    let text = format!("{usual}acz = '{}'\n", away.display());
+    std::fs::write(&config, text).map_err(|e| e.to_string())?;
+    std::thread::sleep(std::time::Duration::from_secs(8));
+    Ok(usual)
+}
+
+/// [`hide_acz`] の前の設定に戻す。
+pub fn show_acz(t: &Trial, usual: &str) -> Step<()> {
+    let config = t.place.dir.join("config/kbp.toml");
+    std::fs::write(config, usual).map_err(|e| e.to_string())
+}
+
 /// エージェントのコマンド。
 pub fn run(words: &[&str]) -> Value {
     let argv = [words, &["--json"]].concat();
