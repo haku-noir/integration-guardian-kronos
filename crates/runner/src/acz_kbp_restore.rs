@@ -94,7 +94,15 @@ fn steps(t: &Trial) -> Step<()> {
     desk.kill()?;
     cli(
         "ACZを戻す",
-        &["backup", "restore", &backup, "--as", &stage.admin],
+        &[
+            "backup",
+            "restore",
+            &backup,
+            "--only",
+            "acz",
+            "--as",
+            &stage.admin,
+        ],
     )?;
     desk.restart("始め直す")?;
     for (talk, label) in [(&a, "Aの確認待ちを外す"), (&b, "Bの確認待ちを外す")] {

@@ -152,7 +152,15 @@ fn steps(t: &Trial) -> Step<()> {
     desk.kill()?;
     cli(
         "戻す",
-        &["backup", "restore", &backup, "--as", &stage.admin],
+        &[
+            "backup",
+            "restore",
+            &backup,
+            "--only",
+            "acz",
+            "--as",
+            &stage.admin,
+        ],
     )?;
     desk.restart("始め直す")?;
     let release = format!("{}/release", a.at);
