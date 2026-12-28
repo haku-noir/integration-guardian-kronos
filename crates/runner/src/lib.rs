@@ -77,6 +77,7 @@ pub mod place;
 pub mod plan;
 pub mod planted;
 pub mod process;
+pub mod proxy_inbox;
 pub mod pushes;
 pub mod redact;
 pub mod refusal;
