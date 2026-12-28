@@ -2,9 +2,6 @@
 //! 5章「`resync` を受けた側」と `ACZ-IO.md` の下書き、枝 `work/r16`）。渡す側のACZは、戻した中身に
 //! 会話やTurnがなくても、`first_turn` が `null` の `visibility` と `redacted` を、参照だけで出す。
 //!
-//! **ACZ `3a814b1` は、戻して失われた会話とTurnの `visibility` と、会話ごと失われた
-//! `redacted` を出さないので、不合格になる。**
-//!
 //! 守りを外すと、会話を厳しくせず、秘密を消さない。
 
 use serde_json::{Value, json};
