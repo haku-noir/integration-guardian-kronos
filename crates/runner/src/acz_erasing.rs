@@ -162,3 +162,10 @@ pub fn fault(name: &str, product: &str, tag: &str, act: Value) -> Value {
     }
     row
 }
+
+/// ACZに、KBPの変化を読ませない行。ACZがKBPの「消した」を先に読むと、自分の `redact` の前に引き渡した分が
+/// 消えて、件数の照合で断ることがある。いつも画面の消去がACZに届く順にする。
+pub fn unread() -> Value {
+    json!({"name": "KBPの変化を読ませない", "product": "kbp", "op": "changes",
+        "contains": "--after", "do": "refuse", "code": "unavailable", "times": "all"})
+}

@@ -8,7 +8,7 @@
 use serde_json::json;
 
 use crate::actor::list;
-use crate::acz_erasing::{Erasing, PATH, everywhere, fault, kept, kinds, planted, states};
+use crate::acz_erasing::{Erasing, PATH, everywhere, fault, kept, kinds, planted, states, unread};
 use crate::acz_linked::timed;
 use crate::desk::fine;
 use crate::place::pieces;
@@ -118,10 +118,6 @@ fn steps(t: &Trial) -> Step<()> {
 
 pub fn scenario() -> Scenario {
     let title = "3製品の消去は、返事が届かなくても断られても、続きで本体と控えから消える";
-    // ACZがKBPの「消した」を先に読むと、自分の `redact` の前に引き渡した分が消えて、件数の照合で断ることがある。
-    // いつも画面の消去がACZに届くように、ACZにはKBPの変化を読ませない。
-    let unread = json!({"name": "KBPの変化を読ませない", "product": "kbp", "op": "changes",
-        "contains": "--after", "do": "refuse", "code": "unavailable", "times": "all"});
     let drop = || json!({"do": "drop_reply"});
     let refuse = |times: u64| json!({"do": "refuse", "code": "unavailable", "times": times});
     let unseen = json!({"name": "届かない所を消す", "product": "kbp", "op": "redact",
@@ -166,7 +162,7 @@ pub fn scenario() -> Scenario {
     timed(draft)
         .uses(&["wmh", "kbp", "acz"])
         .checks(&CHECKS)
-        .fault(&[BY_PRODUCT], unread)
+        .fault(&[BY_PRODUCT], unread())
         .fault(
             &[BY_PRODUCT],
             fault("WMHの返事を捨てる", "wmh", "C", drop()),

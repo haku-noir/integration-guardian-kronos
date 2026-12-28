@@ -7,6 +7,7 @@ pub mod acz_down;
 pub mod acz_erased;
 pub mod acz_erasing;
 pub mod acz_erasure;
+pub mod acz_erasure_killed;
 pub mod acz_exit;
 pub mod acz_freeze;
 pub mod acz_held;
