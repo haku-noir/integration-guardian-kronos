@@ -128,6 +128,7 @@ pub mod versions;
 pub mod visibility;
 pub mod withheld_count;
 pub mod wmh;
+pub mod wmh_erased_away;
 pub mod wmh_records;
 
 /// 3製品。
