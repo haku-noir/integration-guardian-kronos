@@ -115,6 +115,7 @@ pub mod sends;
 pub mod settings;
 pub mod staging;
 pub mod suite;
+pub mod tightened_after;
 pub mod told;
 pub mod trial;
 pub mod ulid;
