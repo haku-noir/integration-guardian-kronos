@@ -9,6 +9,8 @@ publish.workspace = true
 rust-version = "1.89"
 
 [dependencies]
+# ACZが圧縮して置く控え（gzip）の中の、消し残しを探す。版は、ACZの使うものに固定する。
+flate2 = "=1.1.11"
 humantime = "2"
 regex = "1"
 serde = { version = "1", features = ["derive"] }
