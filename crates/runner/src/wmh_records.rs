@@ -88,9 +88,20 @@ fn look(stage: &Stage, at: &str) -> Step<(Call, Value)> {
 
 /// 作業を作り、`result` の報告を書く。成功の報告は、受け入れる。返すのは、作業と報告。
 fn reported(stage: &Stage, name: &str, result: &str) -> Step<(String, String)> {
+    let title = format!("青磁の作業{name}");
+    reported_as(stage, name, [&title, "青磁の本文"], result)
+}
+
+/// [`reported`] の、作業の題と報告の本文を選ぶ形。
+pub(crate) fn reported_as(
+    stage: &Stage,
+    name: &str,
+    [title, body]: [&str; 2],
+    result: &str,
+) -> Step<(String, String)> {
     let label = format!("{name}の作業を作る");
     let add = stage.person.ask("wmh", &label, &["task", "add"]);
-    let task = json!({"title": format!("青磁の作業{name}"), "purpose": "架空の目的",
+    let task = json!({"title": title, "purpose": "架空の目的",
                       "scope": "架空の範囲", "conditions": ["架空の条件"],
                       "assignee": stage.lead, "ready": true});
     let task = first(&stage.change(add.input(task))?, "task")?;
@@ -98,7 +109,7 @@ fn reported(stage: &Stage, name: &str, result: &str) -> Step<(String, String)> {
     stage.change(stage.agent.ask("wmh", &label, &["task", "take", &task]))?;
     let label = format!("{name}を報告する");
     let ask = stage.agent.ask("wmh", &label, &["run", "report", &task]);
-    let input = json!({"result": result, "summary": "架空の要点", "body": "青磁の本文"});
+    let input = json!({"result": result, "summary": "架空の要点", "body": body});
     let report = first(&stage.change(ask.input(input))?, "report")?;
     if result == "succeeded" {
         let label = format!("{name}を受け入れる前に読む");
