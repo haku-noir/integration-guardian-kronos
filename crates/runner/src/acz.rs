@@ -12,6 +12,7 @@ use crate::acz_decisions_withheld;
 use crate::acz_down;
 use crate::acz_erased;
 use crate::acz_erasure;
+use crate::acz_erasure_command;
 use crate::acz_erasure_killed;
 use crate::acz_erasure_unsure;
 use crate::acz_exit::exited;
@@ -85,6 +86,7 @@ pub fn all() -> Vec<Scenario> {
     all.push(acz_decisions_withheld::scenario());
     all.push(acz_decisions_restored::scenario());
     all.push(acz_erasure::scenario());
+    all.push(acz_erasure_command::scenario());
     all.push(acz_erasure_killed::scenario());
     all.push(acz_erasure_unsure::scenario());
     all.push(acz_kbp_restore::scenario());

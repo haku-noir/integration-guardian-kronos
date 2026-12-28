@@ -11,6 +11,7 @@ pub mod acz_down;
 pub mod acz_erased;
 pub mod acz_erasing;
 pub mod acz_erasure;
+pub mod acz_erasure_command;
 pub mod acz_erasure_killed;
 pub mod acz_erasure_unsure;
 pub mod acz_exit;
