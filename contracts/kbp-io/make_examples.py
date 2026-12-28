@@ -431,6 +431,8 @@ ex("open.old-ref", "open", "旧い会話の参照から、写しの該当箇所�
 AD2 = "ad:thread/0a1b2c3d4e5f#seq=11770..11770"
 ex("open.old-ref-no-talk", "open", "番号がツールの結果を指している。前後の発言を返し、そのことを知らせる", [AD2, "--level", "3"], {"level": 3, "heading": head_s("S4"), "parts": [
     part("section", talk, ref=line)], "next": [], "old_ref": AD2}, who="K", session=START, warnings=[("not_in_archive", "11770 は発言ではなく、写しにない。前の発言を返した", AD2)])
+ex("open.reread-pending", "open", "変わったと知っているWMHの文書を、WMHに届かず、まだ読み直せていない。ないのではなく、今は返せない", [wmh("N1", 2)], error=err("unavailable",
+   "読み直し終えていない。WMHに届くようになってから開き直すか、wmh show " + wmh("N1", 2) + " で開ける。相手が控えから戻った後なら、sync も要る", next=["open", "sync"]), who="K", session=START)
 ex("open.not-found", "open", "存在しない", [UNKNOWN], error=err("not_found", "見つからない"), who="K", session=START)
 ex("open.lost-version", "open", "控えから戻して失われた版", [kref("K7", 4)], error=err("not_found", "控えから戻したときに失われた版。今の版は第3版", rule="KBP-33", refs=[kref("K7", 4)], next=["open"]),
    who="K", session=START)
