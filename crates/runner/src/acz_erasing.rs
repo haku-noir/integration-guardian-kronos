@@ -11,6 +11,7 @@ use crate::actor::list;
 use crate::acz_linked::{knowledge, link};
 use crate::acz_origin::unhurried;
 use crate::desk::{Desk, Talk, fine};
+use crate::kbp_reading::patient;
 use crate::letters::turn;
 use crate::scenarios::Stage;
 use crate::trial::{Call, Step, Trial};
@@ -40,6 +41,9 @@ pub fn planted_with<'t, T>(
     // 渡す知識に語が入るので、KBPの返事が準備の待ちを過ぎると、渡った分が次のTurnに付き、見える場所が
     // 毎回変わる。
     unhurried(t, &desk)?;
+    // その日の初めの控えは、最初のTurnで取る。混んだPCでKBPがWMHを待ちきれないと、KBPの分が欠けて、
+    // 時が替わるまで取り直さない。
+    patient(t, "")?;
     let script: Vec<Value> = std::iter::repeat_n(turn(&[]), 20).flatten().collect();
     let talk = desk.talk("会話", "claude", &script)?;
     let say = |label: &str, text: &str| -> Step<()> {

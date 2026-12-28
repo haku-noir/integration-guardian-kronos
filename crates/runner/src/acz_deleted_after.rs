@@ -15,7 +15,7 @@ use crate::actor::list;
 use crate::acz_erasing::{kept, planted_with};
 use crate::adoption::DRAFT;
 use crate::desk::{Desk, Talk, fine};
-use crate::kbp_reading::{delivering, hide_acz, patient, show_acz};
+use crate::kbp_reading::{delivering, hide_acz, show_acz};
 use crate::letters::turn;
 use crate::plan::Unguarded;
 use crate::restore::{shows, text};
@@ -49,7 +49,6 @@ fn steps(t: &Trial) -> Step<()> {
     let script = [turn(&[]), turn(&[]), turn(&[])].concat();
     let talk = |desk: &Desk, folder: &str| desk.talk(folder, "claude", &script);
     let (desk, _, made, stage, [a, c]) = planted_with(t, &[], |_, desk| {
-        patient(t, "")?;
         let [a, c] = [talk(desk, "a")?, talk(desk, "c")?];
         say(desk, "甲の控えの前の入力", &a, &written(SECRETS[0]))?;
         say(desk, "丙の控えの前の入力", &c, "架空の控えの前の入力")?;
