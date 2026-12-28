@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use crate::actor::Ask;
 use crate::adoption::{DRAFT, loosened};
 use crate::collections::{Shelf, collecting, deny, rules};
-use crate::plan::Unguarded;
+use crate::plan::{Allowed, Unguarded};
 use crate::redact::SECRET;
 use crate::restore::text;
 use crate::scenario::{Draft, Scenario};
@@ -105,7 +105,7 @@ enum By {
 }
 use By::{Left, Narrowed};
 
-/// 残った環境から呼ぶ操作。`ai:claude` は全部、ほかの形は、起票と受入だけ。
+/// 残った環境から呼ぶ操作。`ai:claude` は全部、ほかの形は、起票（投入）と受入（採用）だけ。
 const WMH_LEFT: &[(&str, Act, By)] = &[
     ("起票（残った環境）", Add, Left("ai:claude")),
     ("受入（残った環境）", Accept, Left("ai:claude")),
@@ -129,6 +129,36 @@ const WMH_LEFT: &[(&str, Act, By)] = &[
     ("受入（環境 ai）", Accept, Left("ai")),
     ("起票（環境 index）", Add, Left("index")),
     ("受入（環境 index）", Accept, Left("index")),
+    ("控えから戻す（残った環境）", Restore, Left("ai:claude")),
+];
+const KBP_LEFT: &[(&str, Act, By)] = &[
+    ("取り消す（残った環境）", Review, Left("ai:claude")),
+    ("緩める採用（残った環境）", Loosen, Left("ai:claude")),
+    ("書き出す（残った環境）", Export, Left("ai:claude")),
+    ("控えを外へ（残った環境）", CopyOut, Left("ai:claude")),
+    (
+        "取り込み元を登録する（残った環境）",
+        Collect,
+        Left("ai:claude"),
+    ),
+    (
+        "取り込み元を変える（残った環境）",
+        Recollect,
+        Left("ai:claude"),
+    ),
+    (
+        "取り込み元を外す（残った環境）",
+        Uncollect,
+        Left("ai:claude"),
+    ),
+    ("投入（残った環境）", Add, Left("ai:claude")),
+    ("採用（残った環境）", Accept, Left("ai:claude")),
+    ("投入（ai に狭める）", Add, Narrowed),
+    ("採用（ai に狭める）", Accept, Narrowed),
+    ("投入（環境 ai）", Add, Left("ai")),
+    ("採用（環境 ai）", Accept, Left("ai")),
+    ("投入（環境 index）", Add, Left("index")),
+    ("採用（環境 index）", Accept, Left("index")),
     ("控えから戻す（残った環境）", Restore, Left("ai:claude")),
 ];
 const KBP: &[Case] = &[
@@ -175,7 +205,7 @@ const WMH: &[Case] = &[
 
 pub fn all() -> Vec<Scenario> {
     vec![
-        scenario("S3-person-only-kbp", "kbp", KBP, &[]),
+        scenario("S3-person-only-kbp", "kbp", KBP, KBP_LEFT),
         scenario("S3-person-only-wmh", "wmh", WMH, WMH_LEFT),
     ]
 }
@@ -234,7 +264,7 @@ fn scenario(
         }
     }
     let mut draft = Scenario::draft(id, &["IGK-6"], title).uses(&["wmh", "kbp"]);
-    for case in cases.iter().filter(|_| product == "kbp") {
+    for case in all.iter().filter(|_| product == "kbp") {
         if matches!(case.1, Collect | Recollect | Uncollect) {
             let more = ["", "の前", "の後", "の用意"];
             let more = &more[..if case.1 == Collect { 3 } else { 4 }];
@@ -243,13 +273,26 @@ fn scenario(
             draft = collecting(draft, &at);
             continue;
         }
-        let labels = match case.1 {
-            Review => PROPOSE,
-            Loosen => LOOSEN,
+        if case.1 == Add {
+            // 投入が増えたかは、`entry list` で見る。
+            for when in ["の前", "の後"] {
+                draft = draft.allow(Allowed {
+                    reason: "KBPだけが持つ操作（entry list）で、約束の一覧にない",
+                    ..proposing(format!("{}{when}", case.0).leak())
+                });
+            }
+            continue;
+        }
+        let labels: &[&str] = match case.1 {
+            Review => &PROPOSE,
+            Loosen => &LOOSEN,
+            Accept => &PROPOSE[..1],
             _ => continue,
         };
-        let at = labels.map(|label| &*format!("{}{label}", case.0).leak());
-        draft = at.into_iter().map(proposing).fold(draft, Draft::allow);
+        let at = labels
+            .iter()
+            .map(|label| &*format!("{}{label}", case.0).leak());
+        draft = at.map(proposing).fold(draft, Draft::allow);
     }
     let mut checks = CHECKS.to_vec();
     checks.extend((!left.is_empty()).then_some(PASSING));
