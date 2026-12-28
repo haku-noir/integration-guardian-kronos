@@ -35,7 +35,7 @@ const CHECKS: [&str; 6] = [
 ];
 
 /// 戻した後に、受ける側が `visibility` を読み始める位置（今の世代の初め）。
-fn since(restored: &Call) -> Step<String> {
+pub(crate) fn since(restored: &Call) -> Step<String> {
     let position = text(&restored.reply()?["data"]["position"])?;
     let generation = position.split(':').next().unwrap_or_default();
     Ok(format!("{generation}:0"))

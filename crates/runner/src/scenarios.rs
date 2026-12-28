@@ -84,6 +84,7 @@ pub fn all() -> Vec<Scenario> {
     all.push(crate::proxy_inbox::wmh());
     all.push(crate::grant_history::scenario());
     all.push(crate::tightened_after::scenario());
+    all.push(crate::acz_gone_after::scenario());
     all.push(crate::kbp_origin_given::scenario());
     all.push(crate::person_only_acz::scenario());
     all.push(crate::kbp_hasty::scenario());

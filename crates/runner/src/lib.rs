@@ -16,6 +16,7 @@ pub mod acz_erasure_killed;
 pub mod acz_erasure_unsure;
 pub mod acz_exit;
 pub mod acz_freeze;
+pub mod acz_gone_after;
 pub mod acz_held;
 pub mod acz_kbp_restore;
 pub mod acz_late;
