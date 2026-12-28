@@ -63,7 +63,9 @@ impl Leveler {
     /// 値として出たIDを覚える。そろえる前に、比べるもの全部に使う。
     pub fn find(&mut self, value: &Value) {
         match value {
-            Value::String(text) => {
+            // 全体が時刻の値は `<時刻>` になるので、番号を取らない。取ると、知らせの文の時刻を覚えた
+            // 流れだけ、後のIDの番号がずれる。
+            Value::String(text) if !TIME.is_match(text) => {
                 let id = ID.captures(text).and_then(|found| found.get(1));
                 let moving = self.moving.iter().filter(|value| text.contains(*value));
                 for value in id
@@ -159,6 +161,17 @@ mod tests {
         let mut leveler = Leveler::new(r"C:\t\one");
         leveler.find(value);
         leveler.value(value)
+    }
+
+    #[test]
+    fn a_learned_time_standing_alone_takes_no_number() {
+        let at = "2030-04-01T10:34:00.000Z";
+        let row = json!([at, A, format!("{at} に確かめた")]);
+        let mut leveler = Leveler::new("");
+        leveler.learn(at);
+        leveler.find(&row);
+        let expected = json!(["<時刻>", "<ID1>", "<ID2> に確かめた"]);
+        assert_eq!(leveler.value(&row), expected);
     }
 
     #[test]
