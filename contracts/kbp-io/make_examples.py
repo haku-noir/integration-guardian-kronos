@@ -38,7 +38,7 @@ def refs_with_value(x, out):
 def ex(name, op, about, args, data=None, error=None, who=None, reader="ai:claude", session=None, given=None, limited=0, withheld=0, nxt=None,
        warnings=(), failed=False):
     """who: 担当の短い名前。人は --as、ほかは環境変数で渡す。session: 呼ぶ前のファイルの行。None はファイルなし。"""
-    change = op in ("capture", "visibility", "review", "redact", "init", "export", "backup create", "backup restore", "actor add", "actor link") or op.startswith("proposal ") and op != "proposal show"
+    change = op in ("capture", "visibility", "review", "redact", "init", "export", "backup create", "backup restore", "actor add", "actor link", "actor automation") or op.startswith("proposal ") and op != "proposal show"
     opid = ulid("op-" + name, NOW) if change else None
     env, argv = {"KBP_FOR": reader}, ["kbp"] + op.split() + list(args)
     if who:
@@ -701,6 +701,17 @@ ex("actor-list.alone", "actor list", "KBPだけを使う領域の担当。automa
 ex("actor-link.first", "actor link", "後からWMHにつなぐ。最初は、利用者が自分の名前を自分のWMHの担当に結び、WMHを読む自動処理の担当も渡す", [], {"items": [{"ref": alone, "state": "active", "version": None, "rev": None, "made": False},
    {"ref": wmh("U"), "state": "active", "version": None, "rev": None, "made": True}]}, who=alone,
    reader="human", given={"name": "利用者", "actor": wmh("U"), "automation": wmh("X")})
+renewed, other, plain = "wmh:actor/" + ulid("Y", 6), "wmh:actor/" + ulid("other-admin", 8), "wmh:actor/" + ulid("plain-person", 9)
+renew = {"actor": renewed}
+taken = {"items": [{"ref": renewed, "state": "active", "version": None, "rev": None, "made": True}]}
+ex("actor-automation.ok", "actor automation", "WMHを、自動処理の担当ができる前の控えに戻した後に、新しい担当に替える。返すのは、新しい担当。WMHの記録は、すべて読み直す", [], taken, who="U", reader="human", given=renew)
+ex("actor-automation.other-admin", "actor automation", "KBPの初めの管理者とは違う、WMHの今の管理者が替える。この人は、WMHの例には出てこない", [], taken, who=other, reader="human", given=renew)
+ex("actor-automation.unknown", "actor automation", "渡された担当が、WMHにいない", [], error=err("not_found", "その担当はいない"), who="U", reader="human", given={"actor": nobody})
+ex("actor-automation.not-automation", "actor automation", "替える先に、エージェントを渡した。活動を終えた担当でも同じ", [], error=err("invalid_input", "渡された自動処理の担当では、WMHを読めない。活動中の、自動処理の担当を渡す"),
+   who="U", reader="human", given={"actor": wmh("K")})
+ex("actor-automation.not-admin", "actor automation", "WMHにいるが、管理者でない人が替えようとした。この人は、WMHの例には出てこない", [], error=err("not_permitted", "WMHの今の管理者だけができる", rule="KBP-42"), who=plain, reader="human", given=renew)
+ex("actor-automation.needs-person", "actor automation", "エージェントが替えようとした", [], error=err("needs_person", "人が本人として行うときだけできる"), who="K", given=renew)
+ex("actor-automation.not-connected", "actor automation", "WMHにつないでいない領域で替えようとした", [], error=err("blocked", "WMHにつないでいないので、付け替える自動処理の担当がない", rule="KBP-42", next=["actor link"]), who=alone, reader="human", given=renew)
 ex("init.other-place", "init", "cosmos.toml に、別の場所が書いてある", root, error=err("blocked", "データの根元は、設定ファイルで E:/cosmos に決まっている。3製品で同じ場所を使うため、別の場所には作れない", next=["init"]), reader="human",
    given={"admin_name": "利用者"})
 ex("init.admin-unknown", "init", "渡された管理者が、WMHにいない", root, error=err("not_found", "その担当はいない"), reader="human", given={"admin": nobody, "automation": wmh("X")})
