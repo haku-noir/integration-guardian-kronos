@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 
 use crate::actor::list;
 use crate::acz_linked::{knowledge, link};
+use crate::acz_origin::unhurried;
 use crate::desk::{Desk, Talk, fine};
 use crate::letters::turn;
 use crate::scenarios::Stage;
@@ -26,6 +27,9 @@ pub fn planted<'t>(
     for call in &linked {
         fine(call)?;
     }
+    // 渡す知識に語が入るので、KBPの返事が準備の待ちを過ぎると、渡った分が次のTurnに付き、見える場所が
+    // 毎回変わる。
+    unhurried(t, &desk)?;
     let script: Vec<Value> = std::iter::repeat_n(turn(&[]), 20).flatten().collect();
     let talk = desk.talk("会話", "claude", &script)?;
     let say = |label: &str, text: &str| -> Step<()> {
