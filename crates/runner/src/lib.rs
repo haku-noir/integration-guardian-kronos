@@ -7,6 +7,7 @@ pub mod acz_deciding;
 pub mod acz_decisions;
 pub mod acz_decisions_restored;
 pub mod acz_decisions_withheld;
+pub mod acz_deleted_after;
 pub mod acz_down;
 pub mod acz_erased;
 pub mod acz_erasing;
