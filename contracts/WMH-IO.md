@@ -247,7 +247,7 @@
 - `init` に、操作する人の指定は要らない。
 - `grant take-over` は、管理者が権利を引き取る、WMHだけの操作。
 - `backup restore` の返事の `numbers` は、すべての対象で番号を引き継げたら `carried`、一つでも飛ばしたら `skipped`。`previous_place` は、戻す前の内容の控え。読めなかったときは、移したファイルのフォルダ。DBのファイルがなければ `null`。`complete` は、控えの後に厳しくした公開範囲と、消した本文を当て直すのに要る記録が、そろっていたか。偽になるのは、`accept_loss` を付けたときだけ。
-- `backup restore` の `--dry-run` では、戻すまで決まらない `position` と `previous_place` を `null` にする。今のDBが読めるかを `database`（`readable`、`broken`、`missing`）に示し、戻すと前の位置が使えなくなるので `resync` を真にする。この二つは、試したときだけ付く。例は `backup-restore.tried`、`backup-restore.tried-broken`。
+- `backup restore` の `--dry-run` では、戻すまで決まらない `position` と `previous_place` を `null` にする。今のDBが読めるかを `database`（`readable`、`broken`、`missing`）に示し、戻すと前の位置が使えなくなるので `resync` を真にする。この二つは、試したときだけ付く。例は `backup-restore.tried`、`backup-restore.tried-broken`。もう済んだ操作のIDを、そのときと同じ入力で渡して試すと、最初の返事を返す。`position` が入っていれば、済んでいる。入力が違えば（`accept_loss` だけでも）`op_mismatch` で断る。
 - `redact` で消せるのは、管理者と、その文章を書いた人。
 - `redact` の返事の `outside` の `kind` は、`backup_copy`（ほかの場所の控え）、`export`（書き出したファイル）、`broken`（壊れて移したDB）。
 - 「公開範囲」は `ai`、`external`、`derived_from`。後から変えるときは `visibility` を使う。`derived_from` には内容の元を並べ、ほかの製品の参照には、その値も一緒に渡す。
