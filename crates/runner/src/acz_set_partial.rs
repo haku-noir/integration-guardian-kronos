@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 
 use crate::actor::list;
 use crate::acz_erasing::planted_with;
-use crate::acz_linked::{knowledge, timed};
+use crate::acz_linked::{indexing_acz, knowledge, timed};
 use crate::acz_restore::outcome;
 use crate::acz_set_restored::{copies, seen};
 use crate::desk::fine;
@@ -173,7 +173,7 @@ pub fn scenario() -> Scenario {
     for label in ["知識乙の案", "知識丁の案"] {
         draft = draft.allow(proposing(label));
     }
-    timed(draft)
+    indexing_acz(timed(draft))
         .uses(&["wmh", "kbp", "acz"])
         .checks(&CHECKS)
         .fault(&[BY_PRODUCT], refused)

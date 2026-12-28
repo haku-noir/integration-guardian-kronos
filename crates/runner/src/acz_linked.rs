@@ -35,6 +35,16 @@ const TIMED: [(&str, &str, &str); 13] = [
     ("kbp", "backup create", ""),
 ];
 
+/// KBPが索引を作るときに、ACZの会話を読むかは、間に合ったかで変わる。
+pub fn indexing_acz(draft: Draft) -> Draft {
+    draft.varies(Varies {
+        product: "acz",
+        op: "resolve",
+        reader: "index",
+        reason: "KBPの索引の取り込みがACZの会話を読むかは、間に合ったかで変わる",
+    })
+}
+
 /// ACZが打ち切り得る呼び出しを、回数が変わるものとして書く。エージェントが呼ぶ分は、含めない。
 pub fn timed(draft: Draft) -> Draft {
     TIMED

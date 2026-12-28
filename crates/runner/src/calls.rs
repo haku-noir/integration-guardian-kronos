@@ -281,6 +281,11 @@ impl Left {
                 if let Some(backup) = backup.filter(counted) {
                     backup["objects"] = json!("<行の数>");
                 }
+                // 戻しの前のプロセス番号は、別のプロセスに使い回されると、生きていると数えられる。
+                let left = row.pointer_mut(&format!("{reply}/data/processes_left"));
+                if let Some(left) = left.filter(|_| start["product"] == "acz") {
+                    *left = json!("<残ったプロセス>");
+                }
                 // 書き出しには、控えの名前が入る。照合値と同じく、大きさも毎回変わる。
                 let data = row.pointer_mut(&format!("{reply}/data"));
                 if let Some(data) = data.filter(|data| data["sha256"].is_string()) {
