@@ -547,6 +547,34 @@ impl<'t> Desk<'t> {
         ))
     }
 
+    /// 中継役が `fault` の `gate` の行で製品の呼び出しを待たせたら、強制終了する。待たせていた呼び出しは、
+    /// サーバーと一緒に終わる。
+    pub fn kill_waiting(&self, fault: &str) -> Step<()> {
+        let gates = self.t.place.records().join("gates");
+        let head = format!("{fault}-");
+        let end = Instant::now() + self.t.limits().call();
+        let call = loop {
+            let files = fs::read_dir(&gates).into_iter().flatten().flatten();
+            let mut found = files.filter_map(|one| {
+                let name = one.file_name().into_string().ok()?;
+                name.strip_prefix(&head)?
+                    .strip_suffix(".waiting")?
+                    .parse()
+                    .ok()
+            });
+            if let Some(call) = found.next() {
+                break call;
+            }
+            if Instant::now() >= end {
+                return Err(format!("時間切れ: 「{fault}」で待ち始めない"));
+            }
+            thread::sleep(Duration::from_millis(20));
+        };
+        self.kill()?;
+        self.t.lost(call);
+        Ok(())
+    }
+
     /// 同じデータと設定で、始め直す。鍵は、そのまま使える。
     pub fn restart(&self, label: &str) -> Step<()> {
         self.server.set(start(self.t, label, self.port.number)?);

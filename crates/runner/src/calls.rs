@@ -35,6 +35,8 @@ pub struct Did {
     pub labels: BTreeMap<u64, String>,
     /// 進行役が止めたので、終わりの行がなくてよい呼び出し。
     pub killed: BTreeSet<u64>,
+    /// `killed` のうち、`gate` の行で待ち始めたのを見てから落とした呼び出し。
+    pub held: BTreeSet<u64>,
 }
 
 impl Did {
@@ -187,19 +189,21 @@ impl Left {
                 hits.insert((name, did.label(*call)));
             }
         }
-        // `delay` の行で待っている間に、製品が打ち切った呼び出し。終わりの行がなく、中継役の数にも入らないが、
-        // 待たせたことは起きている。
+        // `delay` の行で待っている間に製品が打ち切った呼び出しと、`gate` の行で待たせたまま進行役が落とした
+        // 呼び出し。終わりの行がなく、中継役の数にも入らないが、待たせたことは起きている。
         let mut cut: BTreeMap<&str, u64> = BTreeMap::new();
         for (call, start) in self.with_event("start") {
             let unended = !did.labels.contains_key(&call) && !ends.contains_key(&call);
             let name = start["fault"].as_str().filter(|_| unended);
-            let delays = |name: &&str| {
-                let mut rows = faults.iter().filter(|f| f.name() == *name);
-                rows.any(|f| f.row["do"] == "delay")
+            let does = |name: &str, act: &str| {
+                let mut rows = faults.iter().filter(|f| f.name() == name);
+                rows.any(|f| f.row["do"] == act)
             };
-            if let Some(name) = name.filter(delays)
-                && varying(plan, start, &Value::Null)
-            {
+            let cut_off = |name: &&str| {
+                (does(name, "delay") && varying(plan, start, &Value::Null))
+                    || (does(name, "gate") && did.held.contains(&call))
+            };
+            if let Some(name) = name.filter(cut_off) {
                 hits.insert((name, did.label(call)));
                 *cut.entry(name).or_default() += 1;
             }
@@ -416,7 +420,7 @@ mod tests {
         };
         let did = Did {
             labels: [(1, "1回目".to_owned())].into(),
-            killed: BTreeSet::new(),
+            ..Did::default()
         };
         (left, did)
     }
@@ -496,6 +500,33 @@ mod tests {
         is_problem("成功していない", |left, _| {
             left.rows[3]["exit"] = json!(3)
         });
+    }
+
+    /// `gate` で待たせたまま進行役が落とした呼び出しは、終わりの行がなくても、起きたと数える。待ち始めを
+    /// 見ていなければ、数えない。
+    #[test]
+    fn a_call_held_at_a_gate_and_killed_happened() {
+        let problems = |held: bool| {
+            let mut plan = plan();
+            let row = json!({"name": "待たせる", "product": "kbp", "do": "gate"});
+            plan.faults.push(Fault {
+                at: vec![BY_PRODUCT],
+                row,
+            });
+            let (mut left, mut did) = left();
+            // 製品からの呼び出し2が、待たせたまま終わらなくなった。
+            left.rows
+                .retain(|row| row["event"] == "start" || row["call"] != 2);
+            left.rows[1]["fault"] = json!("待たせる");
+            let count = json!({"applied": 0, "missed": 0, "times": 1});
+            left.counts.insert("待たせる".into(), count);
+            did.killed.insert(2);
+            if held {
+                did.held.insert(2);
+            }
+            left.examine(&plan, true, &did).1.len()
+        };
+        assert_eq!((problems(true), problems(false)), (0, 2));
     }
 
     /// 製品が待ちきれずに打ち切った `delay` は、中継役の数に入らなくても、起きたと数える。

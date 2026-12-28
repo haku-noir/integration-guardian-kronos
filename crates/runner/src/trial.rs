@@ -315,6 +315,13 @@ impl<'t> Trial<'t> {
         self.state.borrow_mut().active[index].ended = true;
     }
 
+    /// `gate` で待たせている間に、進行役がサーバーごと落とした呼び出し。
+    pub(crate) fn lost(&self, call: u64) {
+        let did = &mut self.state.borrow_mut().did;
+        did.killed.insert(call);
+        did.held.insert(call);
+    }
+
     pub(crate) fn keep_secret(&self, secret: Secret, mark: &'static str) -> Rc<Secret> {
         let secret = Rc::new(secret);
         let mut state = self.state.borrow_mut();
