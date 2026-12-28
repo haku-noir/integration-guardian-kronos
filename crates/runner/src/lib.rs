@@ -93,6 +93,7 @@ pub mod scenario;
 pub mod scenarios;
 pub mod search_current;
 pub mod search_linked;
+pub mod search_order_kbp;
 pub mod search_restricted;
 pub mod search_sealed;
 pub mod search_tighten;

@@ -51,8 +51,17 @@ impl Place {
     ///
     /// Gitは、読むだけの操作でも索引を書き直すことがある。資料を見比べる間は呼ばない。
     pub(crate) fn git(&self, folder: &Path, args: &[&str]) -> Result<String, String> {
+        self.git_at(folder, args, "2001-01-01T00:00:00Z")
+    }
+
+    /// [`Place::git`] の、コミットの日時を選ぶ形。
+    pub(crate) fn git_at(
+        &self,
+        folder: &Path,
+        args: &[&str],
+        date: &str,
+    ) -> Result<String, String> {
         let who = ["AUTHOR", "COMMITTER"].map(|role| {
-            let date = "2001-01-01T00:00:00Z";
             [("NAME", "nobody"), ("EMAIL", "nobody"), ("DATE", date)]
                 .map(|(key, value)| (format!("GIT_{role}_{key}"), value))
         });

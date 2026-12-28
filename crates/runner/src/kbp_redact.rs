@@ -1,4 +1,5 @@
-//! KBPの本文の消去（IGK-5）の用意と、消した後に文が合わなくなった案（`S8-kbp-redact-quote`）。
+//! KBPの本文の消去（IGK-5）の用意と、消した後に文が合わなくなった案（`S8-kbp-redact-quote`）と、KBPで
+//! 一部を伏せた抜粋の原本を、後から消す形（`S8-kbp-redact-original`）。
 //!
 //! 期待の値は、KBPの `docs/detail.md` の「消去」と「元の記録で消された抜粋」から書く。ACZは動かさない。
 //! エージェントの投入と案の発端は `acz:thread` の参照なので、`outside` の会話は、これで見る。
@@ -22,6 +23,9 @@ use crate::trial::{Call, Step};
 /// KBPで消す文字列と、WMHの原本だけで消す文字列。
 pub(crate) const S: &str = "翠玉梟ノ符ハ鈍色";
 pub(crate) const W: &str = "紺青狐ノ印ハ若草";
+/// [`S`] を伏せた抜粋の、残りの文。
+const REST: &str = "合言葉は";
+const ERASED: &str = "［消去］";
 
 /// 消す前に用意するもの。知識甲は消す文字列を、乙は原本だけで消す文字列を、抜粋に持つ。
 pub(crate) struct Written {
@@ -154,11 +158,10 @@ fn quoted() -> Scenario {
         "原本だけで消すと、その抜粋だけが跡になり、知識に印が付く",
         "原本の文が消えた案も、採用できず、直すように示される",
     ];
-    let row = |name: &str, product: &str| json!({"name": name, "product": product, "op": "redact", "do": "stop_before"});
     let kept = json!([[format!("合図は {W}"), "残る一文"], []]);
     let unguarded = Unguarded::new("KBPとWMHの消去を、保存の前に止める")
-        .fault(&["消す"], row("KBPで消さない", "kbp"))
-        .fault(&["WMHで消す"], row("WMHで消さない", "wmh"))
+        .fault(&["消す"], stopped("KBPで消さない", "kbp"))
+        .fault(&["WMHで消す"], stopped("WMHで消さない", "wmh"))
         .falls(CHECKS[0], json!(["ok", null]))
         .falls(CHECKS[1], kept)
         .falls(CHECKS[2], json!(["ok", null]));
@@ -183,6 +186,51 @@ fn quoted() -> Scenario {
     })
 }
 
+/// `product` の消去を、保存の前に止める行。
+fn stopped(name: &str, product: &str) -> Value {
+    json!({"name": name, "product": product, "op": "redact", "do": "stop_before"})
+}
+
+fn original() -> Scenario {
+    let title =
+        "KBPで一部を伏せた抜粋は、原本の同じ所を消しても残り、残りの文も消すと全体が跡になる";
+    const CHECKS: [&str; 3] = [
+        "KBPで伏せると、抜粋の伏せた所だけが跡になり、印は付かない",
+        "原本の同じ所を消しても、抜粋は残り、知識に印が付く",
+        "原本から残りの文も消すと、抜粋の全体が跡になる",
+    ];
+    let mut wmh = stopped("WMHで消さない", "wmh");
+    wmh["times"] = json!("all");
+    let whole = json!([[format!("合言葉は {S}"), "残る一文"], []]);
+    let unguarded = Unguarded::new("KBPとWMHの消去を、保存の前に止める")
+        .fault(&["消す"], stopped("KBPで消さない", "kbp"))
+        .fault(&["原本でも消す", "残りの文を消す"], wmh)
+        .falls(CHECKS[0], whole.clone())
+        .falls(CHECKS[1], whole.clone())
+        .falls(CHECKS[2], whole);
+    let draft = Scenario::draft("S8-kbp-redact-original", &["IGK-5"], title).uses(&["wmh", "kbp"]);
+    let draft = writing(draft).checks(&CHECKS).unguarded(unguarded);
+    draft.steps(move |t| {
+        let stage = Stage::new(t, true)?;
+        let w = written(&stage)?;
+        let ask = ["redact", "--match", "-", "--reason", "架空の訳"];
+        let ask = stage.person.ask("kbp", "消す", &ask);
+        ask.op(&t.id()).stdin(S).run()?;
+        let look = |label, check, expected| {
+            let (call, seen) = excerpts(&stage, &w, "claude", label, &w.known[0])?;
+            t.check(check, &call, seen, expected);
+            Ok::<_, String>(())
+        };
+        let shut = format!("合言葉は {ERASED}");
+        look("伏せた後の根拠", CHECKS[0], json!([[shut, "残る一文"], []]))?;
+        crate::redact::erase(&stage, "原本でも消す", &[], S)?;
+        let marked = |first: &str| json!([[first, "残る一文"], ["source_changed"]]);
+        look("原本の後の根拠", CHECKS[1], marked(&shut))?;
+        crate::redact::erase(&stage, "残りの文を消す", &[], REST)?;
+        look("残りの後の根拠", CHECKS[2], marked(ERASED))
+    })
+}
+
 pub fn all() -> Vec<Scenario> {
-    vec![quoted()]
+    vec![quoted(), original()]
 }

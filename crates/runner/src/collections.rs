@@ -75,6 +75,19 @@ impl<'t> Shelf<'t> {
         Ok(self.git(&["rev-parse", "HEAD"])?.trim().to_owned())
     }
 
+    /// 最新のコミットの日時を、`date` にする。コミットの番号は変わる。
+    pub fn redate(&self, date: &str) -> Step<()> {
+        let folder = self.place.work().join(self.name);
+        let words = [
+            "commit",
+            "--quiet",
+            "--amend",
+            "--no-edit",
+            "--reset-author",
+        ];
+        self.place.git_at(&folder, &words, date).map(drop)
+    }
+
     /// リポジトリID。初めのコミットの番号（約束の2章）。
     pub fn id(&self) -> Step<String> {
         let first = self.git(&["rev-list", "--max-parents=0", "HEAD"])?;

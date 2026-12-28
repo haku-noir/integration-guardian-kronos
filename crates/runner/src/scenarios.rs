@@ -87,6 +87,7 @@ pub fn all() -> Vec<Scenario> {
     all.push(crate::kbp_hasty::scenario());
     all.push(crate::proxy_inbox::kbp());
     all.push(crate::kbp_two_changes::scenario());
+    all.push(crate::search_order_kbp::scenario());
     all.extend(restore::all());
     all.extend(visibility::all());
     all.extend(hidden::all());
