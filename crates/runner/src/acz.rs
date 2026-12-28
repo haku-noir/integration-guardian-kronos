@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 
 use crate::actor::list;
 use crate::acz_crowd::crowded;
+use crate::acz_decisions;
 use crate::acz_down;
 use crate::acz_erased;
 use crate::acz_erasure;
@@ -77,6 +78,7 @@ pub fn all() -> Vec<Scenario> {
     all.push(acz_same_turn::scenario());
     all.push(acz_turn_lost::scenario());
     all.push(acz_erased::scenario());
+    all.push(acz_decisions::scenario());
     all.push(acz_erasure::scenario());
     all.push(acz_erasure_killed::scenario());
     all.push(acz_erasure_unsure::scenario());
