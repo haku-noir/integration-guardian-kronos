@@ -2,8 +2,11 @@
 //! `ACZ-IO.md` の5章「`changes` の種類」）。戻した会話に消したTurnはもうないので、`redacted` の
 //! `first_turn` は `null`。
 //!
-//! KBPが消したことを読むのを、戻した後にする。戻すと位置の世代が替わるので、戻す前の世代にしか
-//! 残らないと、KBPの抜粋が消えない。
+//! KBPが消したことを読むのを、戻した後にする。戻すと位置の世代が替わるので、受ける側は、今の世代の
+//! 初めから `redacted` を読まないと、KBPの抜粋が消えない（5章「`resync` を受けた側」）。
+//!
+//! 戻した直後のACZは、WMHとKBPの値を確かめ直すまで、会話を `unavailable` と答える。KBPは、その間の抜粋を
+//! 消さずに次に回し、AIには出さない（KBPの設計。約束に書くかは、まだ決まっていない）。
 
 use serde_json::{Value, json};
 
@@ -24,10 +27,11 @@ use crate::sends::proposing;
 use crate::trial::{Step, Trial};
 
 const SECRET: &str = "鴇羽色縹鶯鼠煤竹梔子";
-const CHECKS: [&str; 4] = [
+const CHECKS: [&str; 5] = [
     "控えの後のTurnの秘密を消した後も、その控えに戻せる",
     "続きの変化の `redacted` は、`first_turn` が `null`",
-    "KBPが写した抜粋も消える",
+    "ACZの確かめが終わる前にAIが開いても、秘密は出ない",
+    "ACZの確かめが終わった後に開くと、KBPが写した抜粋も消える",
     "秘密が、本体にも控えにも残らない",
 ];
 
@@ -38,7 +42,8 @@ fn steps(t: &Trial) -> Step<()> {
         fine(call)?;
     }
     patient(t, "")?;
-    let script = launch(1, &[turn(&[]), turn(&[])]);
+    // 始め直すと、CLIは起動し直る。
+    let script = [launch(1, &[turn(&[]), turn(&[])]), launch(2, &[])].concat();
     let a = desk.talk("会話", "claude", &script)?;
     let say = |text: &str| -> Step<()> {
         fine(&desk.send(text, &a, &t.id(), text)?)?;
@@ -92,11 +97,19 @@ fn steps(t: &Trial) -> Step<()> {
 
     show_acz(t, &usual)?;
     let words = ["open", known.as_str(), "--level", "4"];
-    // 人の読みでは、KBPは変化を読まないので、先にAIが開く。
+    // 人の読みでは、KBPは変化を読まないので、AIが開く。
     let agent = t.agent("claude", &stage.lead)?;
-    agent.ask("kbp", "戻した後にAIが開く", &words).run()?;
+    let early = agent.ask("kbp", "戻した直後にAIが開く", &words).run()?;
+    t.check(CHECKS[2], &early, shows(&early, SECRET)?, false);
+    // ACZは、次の応答の準備で確かめ直す。戻した会話は、起動後の確認待ちで止まっている。
+    fine(&desk.send("戻した後の入力", &a, &t.id(), "架空の戻した後の入力")?)?;
+    let release = format!("{}/release", a.at);
+    let body = json!({"reason": "recovery"});
+    fine(&desk.change("止めを外す", &release, &t.id(), body)?)?;
+    desk.ended("戻した後の応答の終わり", &a)?;
+    agent.ask("kbp", "確かめの後にAIが開く", &words).run()?;
     let opened = stage.person.ask("kbp", "戻した後の根拠", &words).run()?;
-    t.check(CHECKS[2], &opened, shows(&opened, SECRET)?, false);
+    t.check(CHECKS[3], &opened, shows(&opened, SECRET)?, false);
     // 読む操作で消した抜粋は、空き領域を次の変更の操作が片付ける（KBPの `docs/detail.md` の「消去」）。
     let next = stage
         .person
@@ -107,7 +120,7 @@ fn steps(t: &Trial) -> Step<()> {
         .succeeded()?;
     // ファイルは、サーバーを止めてから読む。
     desk.kill()?;
-    t.check(CHECKS[3], &opened, kept(t, SECRET)?, json!([]));
+    t.check(CHECKS[4], &opened, kept(t, SECRET)?, json!([]));
     Ok(())
 }
 
@@ -118,7 +131,8 @@ pub fn scenario() -> Scenario {
         .fault(&["消す"], row)
         .falls(CHECKS[1], json!([]))
         .falls(CHECKS[2], true)
-        .falls(CHECKS[3], json!(["aczの控え", "kbpの本体"]));
+        .falls(CHECKS[3], true)
+        .falls(CHECKS[4], json!(["aczの控え", "kbpの本体"]));
     let title = "控えの後のTurnの秘密を消してから、ACZをその控えに戻す";
     delivering(Scenario::draft(
         "S8-acz-erased-after",
