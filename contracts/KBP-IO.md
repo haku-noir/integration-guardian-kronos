@@ -178,8 +178,11 @@
 - `redact` の `outside` には、消えない場所を並べる。`source` は、その文章が書かれた会話。KBPで消しても会話には残るので、そちらでも消す。`broken` は、壊れていて、戻すときに移したDB。`original` は、KBPが写した元。取り込み元のファイル、WMHの本文、旧い版のDBとその控えが当たる。KBPからは消せないので、それぞれの場所で消す。`at` は、日時が分からなければ `null` になる。 索引で当たった文書は、後から確かめ直せないので、呼び直しでもそのまま返す。文書を直した後も、直す前のコミットの場所として残る（約束の3章）。 DBを失って控えから戻した後の呼び直しでは、索引で当たったGitの場所は、パスを省いてコミットまでを返す。控えの場所の記録に、パスの文字を残さないため。
 - `init` に渡した管理者がWMHにいなければ `not_found`、活動を終えていれば `not_permitted`、渡した自動処理の担当でWMHを読めなければ `invalid_input` で断る（例は `init.admin-unknown`、`init.automation-is-agent`）。
 - **`actor automation` は、つないだ後に、WMHを読む自動処理の担当を替える**（例は `actor-automation.ok`）。WMHを、その担当ができる前の控えに戻すと、KBPはWMHに尋ねられなくなるため。
-  - 行えるのは、人が本人として行うときだけ。新しい担当を名乗ってWMHに尋ね、新しい担当が活動中の自動処理で、行う人がWMHの有効な管理者であることを確かめる。KBPの初めの管理者と違う人でもよい。
+  - 行えるのは、人が本人として行うときだけ。新しい担当を名乗ってWMHに尋ね、新しい担当が活動中の自動処理で、行う人がWMHの有効な管理者であることを確かめる。KBPの初めの管理者と違う人でもよい（例は `actor-automation.other-admin`）。
+  - 新しい担当がWMHにいなければ `not_found`、自動処理でないか、活動を終えていれば `invalid_input`。行う人がWMHにいなければ `not_found`、管理者でないか、活動を終えていれば `not_permitted`。WMHにつないでいなければ `blocked`、WMHに届かなければ `unavailable`。
   - 替えた後の初めの読み直しは、`resync` の知らせを待たずに、約束の5章の順で、WMHの全体を、厳しくなる向きだけで読む。
+  - 時間が足りずに読み直しが残っても、替えたことは残り、`stale_source` で知らせる。続きは、AIに返す次の操作が読む。WMHが控えから戻っていれば、WMHの報告と文書は、`sync` を1回行うまで検索に出ない（`index_stale`）。
+  - 今と同じ担当を渡せば、読み直しだけを行い、`made` は偽。
   - 前の担当の名前で残っている記録は、書き換えない。返事は `data.items` に、新しい担当の1件。
 - 代わりに記録できるのは、エージェントだけ。人が別の人の代わりに記録しようとすれば `not_permitted` で断る。`why` が `hidden_high_impact` の変更案は、差し戻しと却下も代わりに記録できない（約束の3章。例は `proposal-reject.proxy-hidden`）。伏せたエージェントが、利用者への問いを消せないようにするため。人は、採用（元に戻す）か却下（伏せたまま）で終える。差し戻しは使えず、`blocked` で断る。待っているこの変更案は、知識ごとに一つだけで、決める前にまた伏せられたら、新しい版になる。決めた後に伏せられたら、別の変更案ができる。
 - 変更案の更新番号は、対象の知識の公開範囲が緩んだときも1つ上がる。見た後に、狭まる所が増えることがあるため。古い番号を `--expect` に渡した採用と却下は `conflict` になる。
@@ -204,12 +207,12 @@
 
 | 記号 | 例 | 触れる決まり |
 |---|---|---|
-| `invalid_input` | `match.empty`、`capture.no-actor`、`proposal-return.no-reason`、`proposal-accept.proxy-no-source` | KBP-31 |
-| `not_found` | `open.not-found`、`open.lost-version`、`search.collection-hidden` | KBP-11、33 |
+| `invalid_input` | `actor-automation.not-automation`、`match.empty`、`capture.no-actor`、`proposal-return.no-reason`、`proposal-accept.proxy-no-source` | KBP-31 |
+| `not_found` | `actor-automation.unknown`、`open.not-found`、`open.lost-version`、`search.collection-hidden` | KBP-11、33 |
 | `withheld` | `open.withheld`、`links.withheld`、`proposal-accept.withheld` | KBP-11 |
-| `not_permitted` | `proposal-accept.own`、`proposal-accept.proxy-for-agent`、`proposal-reject.persons`、`open.reader-changed` | KBP-6、7、31、35 |
-| `needs_person` | `proposal-accept.needs-person`、`proposal-accept.proxy-loosen`、`proposal-reject.proxy-hidden`、`visibility.loosen-agent`、`review.agent`、`review.by-proxy`、`redact.agent`、`backup-restore.agent`、`backup-create.to-by-agent`、`export.agent` | KBP-2、7、31、34、37 |
-| `blocked` | `capture.secret`、`proposal-accept.examples`、`proposal-accept.examples-hidden`、`visibility.loosen-knowledge`、`backup-restore.cannot-reapply`、`init.other-place`、`redact.count-needed` | KBP-7、14、21、30、34 |
+| `not_permitted` | `actor-automation.not-admin`、`proposal-accept.own`、`proposal-accept.proxy-for-agent`、`proposal-reject.persons`、`open.reader-changed` | KBP-6、7、31、35、42 |
+| `needs_person` | `actor-automation.needs-person`、`proposal-accept.needs-person`、`proposal-accept.proxy-loosen`、`proposal-reject.proxy-hidden`、`visibility.loosen-agent`、`review.agent`、`review.by-proxy`、`redact.agent`、`backup-restore.agent`、`backup-create.to-by-agent`、`export.agent` | KBP-2、7、31、34、37 |
+| `blocked` | `actor-automation.not-connected`、`capture.secret`、`proposal-accept.examples`、`proposal-accept.examples-hidden`、`visibility.loosen-knowledge`、`backup-restore.cannot-reapply`、`init.other-place`、`redact.count-needed` | KBP-7、14、21、30、34 |
 | `conflict` | `proposal-accept.conflict`、`proposal-accept.stale` | KBP-3 |
 | `op_mismatch` | `capture.op-mismatch`、`redact.op-mismatch` | KBP-5 |
 | `resync` | `search.resync`、`changes.resync` | — |
