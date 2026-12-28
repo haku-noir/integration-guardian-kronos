@@ -27,6 +27,7 @@ use crate::acz_push_found::found;
 use crate::acz_push_killed;
 use crate::acz_reread_late;
 use crate::acz_restore;
+use crate::acz_restore_erased;
 use crate::acz_resume;
 use crate::acz_same_turn;
 use crate::acz_sources;
@@ -92,6 +93,7 @@ pub fn all() -> Vec<Scenario> {
     all.extend(acz_down::all());
     all.extend(acz_late::all());
     all.push(acz_reread_late::scenario());
+    all.push(acz_restore_erased::scenario());
     all.push(linked());
     all
 }
