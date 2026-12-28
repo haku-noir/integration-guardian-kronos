@@ -534,6 +534,15 @@ pub(crate) fn to_cancel(stage: &Stage, product: &str, name: &str) -> Step<(Strin
     Ok((made.on, made.input))
 }
 
+/// 利用者が受け入れる作業か、採用する変更案。返すのは、対象、呼び出しの引数、渡す項目。
+pub(crate) fn to_accept(stage: &Stage, product: &str, name: &str) -> Step<(String, String, Value)> {
+    let made = match product {
+        "kbp" => Sent::ProposalAccept.propose(stage, name)?,
+        _ => Sent::TaskAccept.record(stage, name)?,
+    };
+    Ok((made.on, made.words.join(" "), made.input))
+}
+
 fn cancel(record: &Value) -> Value {
     json!({"items": [{"record": record, "action": "cancel", "reason": "架空の訳"}]})
 }

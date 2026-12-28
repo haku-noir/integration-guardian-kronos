@@ -74,6 +74,12 @@ impl<'t> Ask<'t> {
         self
     }
 
+    /// 環境変数を1つ、渡さない。
+    pub fn unset(mut self, name: &str) -> Ask<'t> {
+        self.env.remove(name);
+        self
+    }
+
     /// 始めて、終わりは後で待つ。
     pub fn start(self) -> Step<Started<'t>> {
         self.trial.start(Request {
