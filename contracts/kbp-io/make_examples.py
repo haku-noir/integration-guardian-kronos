@@ -722,6 +722,8 @@ ex("backup-restore.ok", "backup restore", "控えから戻す。今のDBが読�
 ex("backup-restore.database-broken", "backup restore", "今のDBが読めない。番号は飛ばし、控えの後の記録から当て直した。壊れたファイルは移して残した", [], {"backup": kept, "position": ulid("kbp-generation-2", NOW) + ":34", "numbers": "skipped",
    "reapplied": {"visibility": 2, "redacted": 1}, "previous_place": "backups/broken-20300401-1040"}, who="U", reader="human", given=again,
    warnings=[("restore_may_miss", "今のDBが読めないまま戻した。控えの場所の記録に書けなかったことがあれば、当て直せていない")])
+ex("backup-restore.tried", "backup restore", "戻す前に試す。何も変えない。戻すまで決まらない position と previous_place は null", ["--dry-run"], {"backup": kept, "position": None, "numbers": "carried",
+   "reapplied": {"visibility": 2, "redacted": 1}, "previous_place": None, "database": "readable", "resync": True}, who="U", reader="human", given=again)
 ex("backup-restore.cannot-reapply", "backup restore", "控えの後に厳しくした公開範囲と、消した本文を、当て直せない", [], error=err("blocked",
    "今のDBも、控えの場所の記録も読めない。控えの後に厳しくした公開範囲と消した本文が、元に戻る。承知の上なら続けられる", rule="KBP-34", next=["backup restore --accept-loss"]), who="U", reader="human",
    given={"place": "外付けの保存場所/kbp-0325.sqlite3"})
