@@ -31,6 +31,7 @@ use crate::acz_restore;
 use crate::acz_restore_erased;
 use crate::acz_resume;
 use crate::acz_same_turn;
+use crate::acz_set_partial;
 use crate::acz_set_restored;
 use crate::acz_sources;
 use crate::acz_succeed;
@@ -99,6 +100,7 @@ pub fn all() -> Vec<Scenario> {
     all.push(acz_restore_erased::scenario());
     all.push(linked());
     all.push(acz_set_restored::scenario());
+    all.push(acz_set_partial::scenario());
     all
 }
 
