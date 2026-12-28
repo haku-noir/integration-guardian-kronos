@@ -22,6 +22,16 @@ pub fn planted<'t>(
     t: &'t Trial<'t>,
     words: &[(&'static str, &str)],
 ) -> Step<(Desk<'t>, Talk, Call)> {
+    let (desk, talk, made, _, ()) = planted_with(t, words, |_, _| Ok(()))?;
+    Ok((desk, talk, made))
+}
+
+/// [`planted`] と同じ。控えを取る前に `before` を行い、用意の道具と、`before` の返すものも返す。
+pub fn planted_with<'t, T>(
+    t: &'t Trial<'t>,
+    words: &[(&'static str, &str)],
+    before: impl FnOnce(&Stage<'t>, &Desk<'t>) -> Step<T>,
+) -> Step<(Desk<'t>, Talk, Call, Stage<'t>, T)> {
     let stage = Stage::new(t, true)?;
     let (desk, linked) = link(t, &stage)?;
     for call in &linked {
@@ -53,10 +63,11 @@ pub fn planted<'t>(
             &format!("架空の入力{tag}。合言葉は {word}"),
         )?;
     }
+    let given = before(&stage, &desk)?;
     let words = ["backup", "create", "--as", &stage.admin];
     let ask = t.person("").ask("acz", "控えを取る", &words);
     let made = ask.op(&t.id()).run()?.succeeded()?;
-    Ok((desk, talk, made))
+    Ok((desk, talk, made, stage, given))
 }
 
 /// `word` が残る所を、製品と、本体か控えかで示す。偽のプロバイダ自身の記録は、消去の届かない所なので除く。
