@@ -155,6 +155,7 @@
 | `init` | `admin`（WMHの管理者）と `automation`（WMHを読む自動処理の担当）。KBPだけで使うなら `admin_name` | `--data` |
 | `actor add` | `name` と `kind`（`person` `agent` `automation`）か、`actor`（WMHの担当） | — |
 | `actor link` | `name` `actor` | `automation`（WMHを読む自動処理の担当。最初の1回で渡す）。返事は、名前の方と、結んだ相手の2件 |
+| `actor automation` | `actor`（WMHを読む、新しい自動処理の担当） | — |
 | `capture` | `body` | `refs` `basis` `ai` `external`。`--secret-checked` |
 | `visibility <参照>...` | `ai` か `external` | `reason` |
 | `proposal accept <変更案@版>` | `--expect` | `note`。代理では `--decided-by` と `--source` |
@@ -176,6 +177,10 @@
 - `redact` の `--target` に付けられる箇所は、写しの行（`#line=`）だけ。
 - `redact` の `outside` には、消えない場所を並べる。`source` は、その文章が書かれた会話。KBPで消しても会話には残るので、そちらでも消す。`broken` は、壊れていて、戻すときに移したDB。`original` は、KBPが写した元。取り込み元のファイル、WMHの本文、旧い版のDBとその控えが当たる。KBPからは消せないので、それぞれの場所で消す。`at` は、日時が分からなければ `null` になる。 索引で当たった文書は、後から確かめ直せないので、呼び直しでもそのまま返す。文書を直した後も、直す前のコミットの場所として残る（約束の3章）。 DBを失って控えから戻した後の呼び直しでは、索引で当たったGitの場所は、パスを省いてコミットまでを返す。控えの場所の記録に、パスの文字を残さないため。
 - `init` に渡した管理者がWMHにいなければ `not_found`、活動を終えていれば `not_permitted`、渡した自動処理の担当でWMHを読めなければ `invalid_input` で断る（例は `init.admin-unknown`、`init.automation-is-agent`）。
+- **`actor automation` は、つないだ後に、WMHを読む自動処理の担当を替える**（例は `actor-automation.ok`）。WMHを、その担当ができる前の控えに戻すと、KBPはWMHに尋ねられなくなるため。
+  - 行えるのは、人が本人として行うときだけ。新しい担当を名乗ってWMHに尋ね、新しい担当が活動中の自動処理で、行う人がWMHの有効な管理者であることを確かめる。KBPの初めの管理者と違う人でもよい。
+  - 替えた後の初めの読み直しは、`resync` の知らせを待たずに、約束の5章の順で、WMHの全体を、厳しくなる向きだけで読む。
+  - 前の担当の名前で残っている記録は、書き換えない。返事は `data.items` に、新しい担当の1件。
 - 代わりに記録できるのは、エージェントだけ。人が別の人の代わりに記録しようとすれば `not_permitted` で断る。`why` が `hidden_high_impact` の変更案は、差し戻しと却下も代わりに記録できない（約束の3章。例は `proposal-reject.proxy-hidden`）。伏せたエージェントが、利用者への問いを消せないようにするため。人は、採用（元に戻す）か却下（伏せたまま）で終える。差し戻しは使えず、`blocked` で断る。待っているこの変更案は、知識ごとに一つだけで、決める前にまた伏せられたら、新しい版になる。決めた後に伏せられたら、別の変更案ができる。
 - 変更案の更新番号は、対象の知識の公開範囲が緩んだときも1つ上がる。見た後に、狭まる所が増えることがあるため。古い番号を `--expect` に渡した採用と却下は `conflict` になる。
 - `init`、`backup`、`export` の形は、WMHと同じ。`backup restore` の `--dry-run` も同じで、`position` と `previous_place` を `null` にし、`database` と `resync` を付ける（例は `backup-restore.tried`）。済んだ操作を試したときの返し方も、WMHと同じ。`backup` の `by` は作り手で、自動なら `null`。`export` は人だけが使える。
