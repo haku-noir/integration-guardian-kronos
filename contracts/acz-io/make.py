@@ -61,8 +61,9 @@ DEFS = {
                         "outside": {"type": "array", "items": obj({"kind": {"enum": ["provider_history", "workspace_file", "backup_copy", "export", "broken", "unusable_backup"]}, "place": S, "at": MAYBE(R("time"))}, None, False)}},
                        {"products": {"type": "array", "items": R("erase_side"), "minItems": 1}, "needs_count": B, "needs": {"type": "array", "items": {"enum": ["accept_unreachable", "wmh_unread", "kbp_unread"]}}}, False),
     "erase_side": obj({"product": R("product"), "state": {"enum": ["done", "pending", "changed", "refused", "unknown", "waiting", "read", "unavailable", "unlinked"]}},
-                      {"shown": I, "count": I, "found": {"type": "array", "items": {"type": "object"}}, "pending": B, "backups_erased": I, "remaining": {"type": "array", "items": S},
-                       "outside": {"type": "array", "items": {"type": "object"}}, "why": S, "before": obj({"state": S, "shown": I})}),
+                      {"shown": MAYBE(I), "count": I, "found": {"type": "array", "items": {"type": "object"}}, "pending": B, "backups_erased": I, "remaining": {"type": "array", "items": S},
+                       "outside": {"type": "array", "items": {"type": "object"}}, "why": S, "before": obj({"state": S, "shown": MAYBE(I)}),
+                       "unsure": {"const": True}, "unchecked": {"const": True}, "again": I, "closed": {"const": True}}),
     "product": {"enum": ["wmh", "kbp", "acz"]},
     "backup": obj({"id": R("ulid"), "at": R("time"), "by": MAYBE(R("actor_ref")), "place": S, "schema": I, "position": S, "objects": I,
                    "reason": S, "threads": I, "turns": I}, {"products": {"type": "array", "items": R("set_side"), "minItems": 1}}),
@@ -236,6 +237,10 @@ ex("redact.everywhere-unfinished", "redact", "3製品で消した。KBPは読め
    {"found": FOUND, "erased": True, "pending": True, "backups_erased": 9, "outside": STAYS,
     "products": [DONE("wmh", 3, backups_erased=2), SIDE("kbp", state="waiting", shown=0, why="KBPに届かない"), DONE("acz", 4, found=FOUND, backups_erased=9, outside=STAYS)]},
    env="human", opid="01QAP8QZ00W4A7D0G3K6N9R2VX", warnings=[{"code": "erasure_unfinished", "message": "KBP：まだ消し終えていない（KBPに届かない）。同じ文字列と `--op 01QAP8QZ00W4A7D0G3K6N9R2VX` で続ける"}])
+ex("redact.everywhere-unsure", "redact", "続きに渡した文字列が、残っているWMHで見つからない。呼ばずに残し、終わったことにしない", EVERY + ["--op", "01QAP8QZ00W4A7D0G3K6N9R2VX"],
+   {"found": FOUND, "erased": True, "pending": True, "backups_erased": 9, "outside": STAYS,
+    "products": [SIDE("wmh", state="waiting", shown=3, why="初めは3件あったが、この文字列では見つからない。違う文字列かもしれない", unsure=True), DONE("kbp", 1), DONE("acz", 4, found=FOUND, backups_erased=9, outside=STAYS)]},
+   env="human", opid="01QAP8QZ00W4A7D0G3K6N9R2VX", warnings=[{"code": "erasure_unfinished", "message": "WMH：まだ消し終えていない（初めは3件あったが、この文字列では見つからない）。正しい文字列と `--op 01QAP8QZ00W4A7D0G3K6N9R2VX` で続ける"}])
 ex("redact.outside-threads", "redact", "会話のほかの所にもある。設定のように参照のないものは、ref が null になる", ["--match", "-", "--dry-run", "--as", USER, "--op", "01QAP8QZ00T5C8Y1V4X7J2M9QE"],
    {"found": [{"ref": th(WORK, "14"), "field": "approval", "count": 1}, {"ref": None, "field": "setting", "count": 1}], "erased": False, "pending": False, "backups_erased": 0,
     "outside": [{"kind": "provider_history", "place": "claude", "at": at(10, 5)}]},

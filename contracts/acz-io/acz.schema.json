@@ -993,8 +993,15 @@
      ]
     },
     "shown": {
-     "type": "integer",
-     "minimum": 0
+     "anyOf": [
+      {
+       "type": "integer",
+       "minimum": 0
+      },
+      {
+       "type": "null"
+      }
+     ]
     },
     "count": {
      "type": "integer",
@@ -1035,8 +1042,15 @@
        "type": "string"
       },
       "shown": {
-       "type": "integer",
-       "minimum": 0
+       "anyOf": [
+        {
+         "type": "integer",
+         "minimum": 0
+        },
+        {
+         "type": "null"
+        }
+       ]
       }
      },
      "required": [
@@ -1044,6 +1058,19 @@
       "state"
      ],
      "additionalProperties": true
+    },
+    "unsure": {
+     "const": true
+    },
+    "unchecked": {
+     "const": true
+    },
+    "again": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "closed": {
+     "const": true
     }
    },
    "required": [

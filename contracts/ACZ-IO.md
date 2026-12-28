@@ -140,7 +140,11 @@ Threadには発端がないので、`source` はいつも `null`。
 - `shown` は初めに見た件数、`count` は今の件数。`why` は、終わらないか読めないわけ。続きの `--dry-run` では、前の様子を `before` に示す。
 - `--reason` が必ず要る（WMHが求めるため）。`--count` は、`wmh=3,kbp=1,acz=5` のように製品ごとに書く。`--dry-run` の `needs_count` が真なら要る。渡せば、いつも比べる。
 - 読めない製品があれば断る。残して先に進めるなら `--accept-unread wmh,kbp` を付ける。`--dry-run` の `needs` に、要る承知（`accept_unreachable` `wmh_unread` `kbp_unread`）を並べる。
-- 続きは、同じ文字列と同じ操作IDで行う（約束の3章）。`--continues` は使えない。`outside` で前に示した場所は、落とさない。
+- 続きは、同じ文字列と同じ操作IDで行う（約束の3章）。`--continues` は使えない。`outside` で前に示した場所は、落とさない。今の返事で確かめられていないものには、`earlier`（真だけ）を付ける。
+- **初めにあったものが続きで見つからなければ、終わったことにしない。** 消えたのか、文字列が違うのか、分からないため。初めに見られなかった製品も同じ。その製品は呼ばず（操作IDを使わず）、`why` と `unsure`（真だけ）を付ける。`state` は、`waiting`・`changed`・`refused` なら `waiting`、`unknown` なら `unknown` のまま。`--count` を渡しても同じ。`pending` の製品は、相手が同じ文字列かを確かめるので、呼ぶ。例は `redact.everywhere-unsure`。
+  - 同じ回の中で、先の製品を消したために0件になったものは、これに当たらない。
+  - 本当に消えていて見つからないときは、利用者が、残っているかもしれないと知ったうえで、画面で閉じる。`state` は変えず、`closed`（真だけ）を付け、`erasure_unfinished` を止める。
+- 消した後に見直せなければ `unchecked`（真だけ）、また書かれていれば、その件数を `again` に示す。
 
 ### `warnings` の記号
 
