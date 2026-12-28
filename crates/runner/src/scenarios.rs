@@ -81,10 +81,11 @@ pub fn all() -> Vec<Scenario> {
     all.push(busy::refused());
     all.push(versions::init());
     all.extend(person_only::all());
-    all.push(crate::proxy_inbox::scenario());
+    all.push(crate::proxy_inbox::wmh());
     all.push(crate::kbp_origin_given::scenario());
     all.push(crate::person_only_acz::scenario());
     all.push(crate::kbp_hasty::scenario());
+    all.push(crate::proxy_inbox::kbp());
     all.extend(restore::all());
     all.extend(visibility::all());
     all.extend(hidden::all());
