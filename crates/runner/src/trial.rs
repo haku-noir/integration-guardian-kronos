@@ -223,6 +223,16 @@ impl<'t> Trial<'t> {
         Ok(json!(self.place.holding(words)?))
     }
 
+    /// 中継役を通して、`product` を `--dry-run` でなく呼んだ回数。引数に `word` があるもの。
+    pub fn relayed(&self, product: &str, word: &str) -> Step<usize> {
+        let rows = self.rows()?;
+        let called = |row: &&Value| {
+            let has = |word: &str| list(&row["args"]).any(|one| one == word);
+            row["event"] == "start" && row["product"] == product && has(word) && !has("--dry-run")
+        };
+        Ok(rows.iter().filter(called).count())
+    }
+
     /// `from` から後の呼び出しのうち、返事か標準エラーに `words` が出たものの名前。
     pub fn saying(&self, from: &Call, words: &str) -> Step<Vec<String>> {
         let (rows, words) = (self.rows()?, pieces(words)?);
