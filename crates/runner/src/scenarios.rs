@@ -120,6 +120,7 @@ pub fn all() -> Vec<Scenario> {
     all.extend(redact::all());
     all.push(crate::redact_after::scenario());
     all.push(crate::wmh_records::scenario());
+    all.push(crate::kbp_source_pending::scenario());
     all.push(crate::wmh_erased_away::scenario());
     all.push(crate::wmh_erased_away::cited());
     all.push(crate::kbp_relinked::scenario());
