@@ -101,6 +101,12 @@ fn steps(t: &Trial) -> Step<()> {
     value(t, &desk, "Aを送れなくする", &a, deny.clone())?;
     let (call, seen) = outside.look("Aの後", &items)?;
     t.check(TIGHTENED, &call, seen, expected(&NAMES, "A"));
+    // ACZは、KBPの変化を間を空けて読む。Aの知らせのTurnに厳しさが広がる前に落とすと、戻すときに当て直す
+    // 数が回で変わる。切替の確かめ（元を開き直すだけで、送らない）で、広げさせてから落とす。
+    let reopen = format!("{}/switch?provider=codex", a.at);
+    desk.settled("Aの元を開き直させる", &reopen, |seen| {
+        seen["unconfirmed"].as_array().is_some_and(Vec::is_empty)
+    })?;
     desk.kill()?;
     cli(
         "ACZを戻す",
