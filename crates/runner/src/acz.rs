@@ -78,6 +78,8 @@ pub fn all() -> Vec<Scenario> {
     all.extend(acz_unread::all());
     all.extend(acz_succeed::all());
     all.extend(acz_sources::all());
+    all.push(crate::acz_source_pending::scenario(false));
+    all.push(crate::acz_source_pending::scenario(true));
     all.push(acz_origin::scenario());
     all.push(acz_place::scenario());
     all.push(acz_place_codex::scenario());
@@ -101,6 +103,7 @@ pub fn all() -> Vec<Scenario> {
     all.push(linked());
     all.push(acz_set_restored::scenario());
     all.push(acz_set_partial::scenario());
+    all.push(crate::acz_set_earlier::scenario());
     all
 }
 
