@@ -185,7 +185,7 @@ const CITED: [&str; 3] = [
 ];
 
 /// `doc` の `text` を抜粋にした知識を採用する。返すのは、知識の参照。
-fn cite(stage: &Stage, name: &str, doc: &str, text: &str) -> Step<String> {
+pub(crate) fn cite(stage: &Stage, name: &str, doc: &str, text: &str) -> Step<String> {
     let evidence = format!("evidence: [\"{doc}@1 | 裏付け | 二次資料 | {text}\"]");
     let draft = DRAFT
         .replace("title: 架空の知識", &format!("title: 架空の知識{name}"))
