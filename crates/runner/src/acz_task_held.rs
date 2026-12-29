@@ -11,6 +11,7 @@ use crate::acz_held::{check_switch, deny, message, ran_with, reply, send, settle
 use crate::acz_linked::{actor, knowledge, link, mixed, roomy, timed};
 use crate::desk::{Desk, Talk, fine};
 use crate::fake;
+use crate::kbp_reading::patient;
 use crate::letters::{acz, launch, turn};
 use crate::plan::Unguarded;
 use crate::scenario::Scenario;
@@ -140,6 +141,8 @@ fn flow(t: &Trial) -> Step<()> {
     for call in &linked {
         fine(call)?;
     }
+    // 会話の中の kbp の返事は、記録に残る。混んだPCでKBPがACZを待ちきれないと、知らせが付いて回で変わる。
+    patient(t, "")?;
     let talk = |label: &str, talk: &Talk, text: &str| -> Step<()> {
         fine(&desk.send(label, talk, &t.id(), text)?).map(drop)
     };
