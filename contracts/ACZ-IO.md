@@ -68,7 +68,7 @@
   - `lost_threads`：控えの後に作った会話。なくなる。
   - `lost_turns`：なくなる応答の番号の範囲（`thread`、`first`、`last`）。`lost_results` は、全文が欠けているツールの結果の数。
   - `changed`：控えの後に変わっていた、設定の表の名前。控えの時点に戻るので、利用者が見直す。`repositories` は、公開の区分とpushの方針を選び直すリポジトリ。
-  - `reapplied`：当て直した数。`visibility` と `redacted` のほかに、`frozen`、`push_denied`、`browsers`、`settings`、`actors`、`rewound`（取り消したTurn）。
+  - `reapplied`：当て直した数。`visibility` と `redacted` のほかに、`frozen`、`push_denied`、`browsers`、`settings`、`actors`、`rewound`（取り消したTurn）。書き直した記録の数で、対象の数とは限らない（会話を1つ厳しくすると、会話、Turn、入力で3になる）。製品どうしで比べない。
   - `processes_left`：止めきれずに残ったプロセスの番号。試したときは付かない。
 - **`export` は、フォルダに書く。** `bytes` と `sha256` は、その中の `acz.jsonl` のもの。種類ごとの件数を `counts` に、横に写した結果と添付の数を `results` と `attachments` に、失われていて写せなかったものを `lost` に示す。`notice` は、後の消去が届かないことの知らせ。
 
