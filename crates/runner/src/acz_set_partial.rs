@@ -95,6 +95,8 @@ fn steps(t: &Trial) -> Step<()> {
     t.learn(told);
     let earlier = part(&first, "backup", "kbp")?;
     let at = earlier["at"].as_str().ok_or("前のKBPの控えの時刻がない")?;
+    // 承知なしの断り文にも前の控えの作成時刻が入る。実際の作成時刻と一致する分だけをそろえる。
+    t.learn(at);
     let tried = list(&dry.reply()?["data"]["products"])
         .find(|one| one["product"] == "kbp")
         .cloned()
