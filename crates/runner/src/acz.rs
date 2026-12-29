@@ -101,6 +101,7 @@ pub fn all() -> Vec<Scenario> {
     all.push(linked());
     all.push(acz_set_restored::scenario());
     all.push(acz_set_partial::scenario());
+    all.push(crate::acz_set_earlier::scenario());
     all
 }
 
