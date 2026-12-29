@@ -85,6 +85,7 @@ pub fn all() -> Vec<Scenario> {
     all.push(acz_place::scenario());
     all.push(acz_place_codex::scenario());
     all.push(acz_same_turn::scenario());
+    all.push(crate::kbp_cycle::scenario(false));
     all.push(acz_turn_lost::scenario());
     all.push(acz_erased::scenario());
     all.push(acz_decisions::scenario());

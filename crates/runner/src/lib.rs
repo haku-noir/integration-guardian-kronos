@@ -79,6 +79,7 @@ pub mod index_links;
 pub mod index_wmh;
 pub mod indexing;
 pub mod init;
+mod kbp_cycle;
 mod kbp_excerpt_pending;
 pub mod kbp_hasty;
 pub mod kbp_origin_given;
