@@ -199,6 +199,32 @@ impl<'t> Trial<'t> {
         Ok(rows.iter().filter(asked).filter_map(answer).collect())
     }
 
+    /// 進行役の呼び出しを除き、相手が実際に受け取った changes の返事を順に読む。
+    pub fn notices(&self, product: &str) -> Step<Vec<(Value, Value)>> {
+        let rows = self.rows()?;
+        let state = self.state.borrow();
+        let mut asked = BTreeMap::new();
+        let mut seen = Vec::new();
+        for row in &rows {
+            let Some(n) = row["call"].as_u64() else {
+                continue;
+            };
+            if row["product"] == product
+                && row["args"][0] == "changes"
+                && !state.did.labels.contains_key(&n)
+            {
+                asked.insert(n, row["args"].clone());
+            }
+            if row["event"] == "end"
+                && let Some(args) = asked.remove(&n)
+            {
+                let out = row["sent"].get("stdout").unwrap_or(&row["stdout"]);
+                seen.push((args, decoded(out)));
+            }
+        }
+        Ok(seen)
+    }
+
     /// WMHのDBを読めなくする。製品のプロセスが残っていれば、書かずに誤りにする。
     pub fn break_wmh(&self) -> Step<()> {
         self.quiet()?;
@@ -805,6 +831,11 @@ pub struct Call {
 }
 
 impl Call {
+    /// 会話の値のファイルに記録を足したか。
+    pub fn wrote_ai(&self) -> bool {
+        list(&self.end["ai_added"]).next().is_some()
+    }
+
     /// 呼ぶ側に届いた終了コード。
     pub fn exit(&self) -> Option<i64> {
         self.end["sent"]["exit"]
