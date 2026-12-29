@@ -17,6 +17,7 @@ use crate::acz_linked::{self, knowledge, link};
 use crate::acz_restore::outcome;
 use crate::desk::{Desk, Talk, fine, idle};
 use crate::fake;
+use crate::kbp_reading::patient;
 use crate::letters::{launch, turn};
 use crate::plan::{BY_PRODUCT, Unguarded, Varies};
 use crate::scenario::Scenario;
@@ -82,6 +83,8 @@ fn steps(t: &Trial) -> Step<()> {
     for call in &linked {
         fine(call)?;
     }
+    // 混んだPCでKBPがWMHを待ちきれないと、組の控えのKBPの分が欠ける。
+    patient(t, "")?;
     let ask = stage.person.ask("wmh", "文書を足す", &["doc", "add"]);
     let input = json!({"title": "架空の文書", "body": "架空の本文", "state": "current"});
     let doc = first(&stage.change(ask.input(input))?, "doc")?;

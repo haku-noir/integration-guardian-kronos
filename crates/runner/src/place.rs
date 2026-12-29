@@ -4,13 +4,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::ffi::OsString;
 use std::fs;
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf, absolute};
 use std::process::{Command, Stdio};
 use std::sync::LazyLock;
 use std::thread;
 use std::time::Duration;
 
+use flate2::read::MultiGzDecoder;
 use regex::{Regex, bytes};
 use serde_json::{Value, json};
 
@@ -324,13 +325,21 @@ impl Place {
     pub fn holding(&self, words: &str) -> Result<BTreeSet<String>, String> {
         static MOVES: LazyLock<Regex> =
             LazyLock::new(|| Regex::new(r"(-[0-9A-Z]+)+").expect("決まった正規表現"));
+        static NUMBER: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(r"01[0-9A-Z]{24}").expect("決まった正規表現"));
         let words = pieces(words)?;
         let mut found = BTreeSet::new();
         for folder in WRITTEN.iter().filter(|name| self.dir.join(name).exists()) {
             for name in files(&self.dir.join(folder))? {
                 let name = format!("{folder}/{name}");
-                if words.is_match(&self.read_file(&self.dir.join(&name))?) {
-                    found.insert(MOVES.replace_all(&name, "-*").into_owned());
+                let mut text = self.read_file(&self.dir.join(&name))?;
+                // ACZの控えは、圧縮して置く。
+                if name.ends_with(".gz") {
+                    text = unpacked(&text).map_err(|e| format!("展開できない（{name}）: {e}"))?;
+                }
+                if words.is_match(&text) {
+                    let name = MOVES.replace_all(&name, "-*");
+                    found.insert(NUMBER.replace_all(&name, "*").into_owned());
                 }
             }
         }
@@ -415,6 +424,13 @@ impl Place {
     }
 }
 
+/// gzipを展開する。
+fn unpacked(packed: &[u8]) -> io::Result<Vec<u8>> {
+    let mut text = Vec::new();
+    MultiGzDecoder::new(packed).read_to_end(&mut text)?;
+    Ok(text)
+}
+
 /// `words` を3文字ずつに切ったもののどれかに当たる式。一部だけの消し残しも見つける。
 pub(crate) fn pieces(words: &str) -> Result<bytes::Regex, String> {
     let letters: Vec<char> = words.chars().collect();
@@ -480,6 +496,8 @@ fn not_real_data(places: &Path, parent: impl Fn(&str) -> Option<OsString>) -> Re
 
 #[cfg(test)]
 mod tests {
+    use flate2::{Compression, write::GzEncoder};
+
     use super::*;
 
     fn folder(name: &str) -> PathBuf {
@@ -558,8 +576,16 @@ mod tests {
         write("data/a/wmh.sqlite3-wal", words.as_bytes());
         write("data/a/other", "琥珀と鯨".as_bytes());
         write("turn/input.json", words.as_bytes());
+        let mut packed = GzEncoder::new(Vec::new(), Compression::default());
+        packed.write_all(words.as_bytes()).unwrap();
+        let name = "data/a/01ARZ3NDEKTSV4RRFFQ69G5FAV.sqlite3.gz";
+        write(name, &packed.finish().unwrap());
         let found = place.holding(words).unwrap();
-        let expected = ["data/a/wmh-*.sqlite3", "data/a/wmh.sqlite3-wal"];
+        let expected = [
+            "data/a/*.sqlite3.gz",
+            "data/a/wmh-*.sqlite3",
+            "data/a/wmh.sqlite3-wal",
+        ];
         assert_eq!(found, expected.map(str::to_owned).into());
         assert!(place.holding("琥珀").is_err());
         // 場所の外を指すフォルダは、中を見ずに断る。

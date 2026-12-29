@@ -360,6 +360,15 @@ pub(crate) fn out_of_reach() -> Scenario {
                 parts(&near.reply()?["codex"], &names)
             ]);
             t.check(CHECKS[4], &near, got, json!([[], []]));
+            // 受け手の応答は終わらない。ACZは actual_model を送った後で書くので、入るのを待ってから読む。
+            desk.settled(
+                "受け手の送信の終わり",
+                &format!("{}/turns", b.at),
+                |now| {
+                    list(&now["turns"])
+                        .all(|one| one["state"] != "sent" || one["actual_model"].is_string())
+                },
+            )?;
             let (_, far) = numbered(&desk, &outside, "範囲の外の会話のTurn")?;
             let (last, near) = numbered(&desk, &b, "同じ作業場所の会話のTurn")?;
             t.check(CHECKS[5], &last, json!([far, near]), json!([[], []]));

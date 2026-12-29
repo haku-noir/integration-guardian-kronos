@@ -6,8 +6,15 @@ use serde_json::{Value, json};
 
 use crate::actor::list;
 use crate::acz_crowd::crowded;
+use crate::acz_decisions;
+use crate::acz_decisions_restored;
+use crate::acz_decisions_withheld;
 use crate::acz_down;
 use crate::acz_erased;
+use crate::acz_erasure;
+use crate::acz_erasure_command;
+use crate::acz_erasure_killed;
+use crate::acz_erasure_unsure;
 use crate::acz_exit::exited;
 use crate::acz_freeze::{frozen, killed};
 use crate::acz_kbp_restore;
@@ -21,8 +28,11 @@ use crate::acz_push_found::found;
 use crate::acz_push_killed;
 use crate::acz_reread_late;
 use crate::acz_restore;
+use crate::acz_restore_erased;
 use crate::acz_resume;
 use crate::acz_same_turn;
+use crate::acz_set_partial;
+use crate::acz_set_restored;
 use crate::acz_sources;
 use crate::acz_succeed;
 use crate::acz_switch;
@@ -74,13 +84,23 @@ pub fn all() -> Vec<Scenario> {
     all.push(acz_same_turn::scenario());
     all.push(acz_turn_lost::scenario());
     all.push(acz_erased::scenario());
+    all.push(acz_decisions::scenario());
+    all.push(acz_decisions_withheld::scenario());
+    all.push(acz_decisions_restored::scenario());
+    all.push(acz_erasure::scenario());
+    all.push(acz_erasure_command::scenario());
+    all.push(acz_erasure_killed::scenario());
+    all.push(acz_erasure_unsure::scenario());
     all.push(acz_kbp_restore::scenario());
     all.extend(acz_task::all());
     all.extend(acz_task_held::all());
     all.extend(acz_down::all());
     all.extend(acz_late::all());
     all.push(acz_reread_late::scenario());
+    all.push(acz_restore_erased::scenario());
     all.push(linked());
+    all.push(acz_set_restored::scenario());
+    all.push(acz_set_partial::scenario());
     all
 }
 

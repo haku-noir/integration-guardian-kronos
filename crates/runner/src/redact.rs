@@ -131,7 +131,7 @@ fn restored() -> Scenario {
 }
 
 /// 戻した所の位置。世代は新しくなり、番号は控えの続きになるので、ここから後が、戻すときに足した変化。
-fn continued(restored: &Call) -> Step<String> {
+pub(crate) fn continued(restored: &Call) -> Step<String> {
     let data = restored.reply()?["data"].clone();
     let [new, old] = [&data["position"], &data["backup"]["position"]].map(text);
     let (new, old) = (new?, old?);
@@ -323,7 +323,7 @@ fn erase_as(stage: &Stage, label: &str, op: &str, extra: &[&str], words: &str) -
 }
 
 /// 参照の種類と版。
-fn what(entry: &Value) -> String {
+pub(crate) fn what(entry: &Value) -> String {
     let entry = entry.as_str().unwrap_or_default();
     let version = entry.find('@').map_or("", |at| &entry[at..]);
     format!("{}{version}", kind(entry))

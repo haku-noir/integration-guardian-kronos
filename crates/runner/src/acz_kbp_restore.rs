@@ -11,6 +11,7 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
+use crate::actor::list;
 use crate::acz_held::value;
 use crate::acz_linked::{actor, link};
 use crate::adoption::DRAFT;
@@ -79,6 +80,15 @@ fn steps(t: &Trial) -> Step<()> {
     let outside = Outside { stage: &stage };
     let (call, seen) = outside.look("前", &items)?;
     t.check(BEFORE, &call, seen, expected(&NAMES, ""));
+    // 採否の知らせは、ACZが裏で読んで届ける。控えの前後で届くと、戻して失うTurnが回ごとに変わるので、
+    // 両方の会話に届いて、応答が終わるまで待つ。
+    for (talk, label) in [(&a, "Aに知らせが届く"), (&b, "Bに知らせが届く")] {
+        let path = format!("{}/turns", talk.at);
+        desk.settled(label, &path, |now| {
+            let turns = list(&now["turns"]);
+            turns.filter(|turn| turn["state"] == "completed").count() >= 2
+        })?;
+    }
 
     let cli = |label: &str, words: &[&str]| -> Step<Value> {
         let ask = t.person("").ask("acz", label, words);
@@ -91,6 +101,12 @@ fn steps(t: &Trial) -> Step<()> {
     value(t, &desk, "Aを送れなくする", &a, deny.clone())?;
     let (call, seen) = outside.look("Aの後", &items)?;
     t.check(TIGHTENED, &call, seen, expected(&NAMES, "A"));
+    // ACZは、KBPの変化を間を空けて読む。Aの知らせのTurnに厳しさが広がる前に落とすと、戻すときに当て直す
+    // 数が回で変わる。切替の確かめ（元を開き直すだけで、送らない）で、広げさせてから落とす。
+    let reopen = format!("{}/switch?provider=codex", a.at);
+    desk.settled("Aの元を開き直させる", &reopen, |seen| {
+        seen["unconfirmed"].as_array().is_some_and(Vec::is_empty)
+    })?;
     desk.kill()?;
     cli(
         "ACZを戻す",

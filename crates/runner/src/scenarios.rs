@@ -82,6 +82,11 @@ pub fn all() -> Vec<Scenario> {
     all.push(versions::init());
     all.extend(person_only::all());
     all.push(crate::proxy_inbox::wmh());
+    all.push(crate::grant_history::scenario());
+    all.push(crate::tightened_after::scenario());
+    all.push(crate::acz_gone_after::scenario());
+    all.push(crate::kbp_remade_after::scenario());
+    all.push(crate::acz_deleted_after::scenario());
     all.push(crate::kbp_origin_given::scenario());
     all.push(crate::person_only_acz::scenario());
     all.push(crate::kbp_hasty::scenario());
@@ -113,7 +118,11 @@ pub fn all() -> Vec<Scenario> {
     all.extend(untouched::all());
     all.extend(collections_untouched::all());
     all.extend(redact::all());
+    all.push(crate::redact_after::scenario());
     all.push(crate::wmh_records::scenario());
+    all.push(crate::wmh_erased_away::scenario());
+    all.push(crate::wmh_erased_away::cited());
+    all.push(crate::kbp_relinked::scenario());
     all.extend(crate::kbp_redact::all());
     all.push(crate::kbp_redact_resend::scenario());
     all.push(crate::kbp_redact_views::scenario());
@@ -136,6 +145,8 @@ pub struct Stage<'t> {
     /// それぞれの担当の参照。
     pub admin: String,
     pub lead: String,
+    /// `kbp init` に登録した自動処理の参照。KBPがなければ、空。
+    pub automation: String,
     /// `wmh init` の直後の位置。用意したものも、この後の変化に入る。
     pub since: String,
 }
@@ -157,22 +168,12 @@ impl<'t> Stage<'t> {
         } else {
             person.position("初めの位置")?
         };
-        let add = |name: &str, kind: &str| {
-            let ask = person.ask("wmh", name, &["actor", "add"]);
-            text(&made(&change(
-                t,
-                ask.input(json!({"name": name, "kind": kind})),
-            )?))
-        };
+        let mut automation = String::new();
         if with_kbp {
-            let automation = add("KBPの自動処理", "automation")?;
-            let init = nobody.ask("kbp", "KBPを作る", &["init"]);
-            change(
-                t,
-                init.input(json!({"admin": admin, "automation": automation})),
-            )?;
+            automation = actor(t, &person, "KBPの自動処理", "automation")?;
+            join(t, &admin, &automation)?;
         }
-        let lead = add("架空の担当", "agent")?;
+        let lead = actor(t, &person, "架空の担当", "agent")?;
         let agent = t.agent("claude", &lead)?;
         Ok(Stage {
             t,
@@ -180,6 +181,7 @@ impl<'t> Stage<'t> {
             agent,
             admin,
             lead,
+            automation,
             since,
         })
     }
@@ -188,6 +190,23 @@ impl<'t> Stage<'t> {
     pub fn change(&self, ask: Ask) -> Step<Value> {
         change(self.t, ask)
     }
+}
+
+/// WMHに担当を足す。返すのは、担当の参照。
+pub(crate) fn actor(t: &Trial, person: &Person, name: &str, kind: &str) -> Step<String> {
+    let ask = person.ask("wmh", name, &["actor", "add"]);
+    let added = change(t, ask.input(json!({"name": name, "kind": kind})))?;
+    let added = made(&added);
+    let added = added.as_str().map(str::to_owned);
+    added.ok_or_else(|| format!("担当の参照がない: {name}"))
+}
+
+/// WMHにつないだKBPの領域を、`automation` を登録して作る。
+pub(crate) fn join(t: &Trial, admin: &str, automation: &str) -> Step<()> {
+    let nobody = t.person("");
+    let init = nobody.ask("kbp", "KBPを作る", &["init"]);
+    let input = json!({"admin": admin, "automation": automation});
+    change(t, init.input(input)).map(drop)
 }
 
 fn change(t: &Trial, ask: Ask) -> Step<Value> {
