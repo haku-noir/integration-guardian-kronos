@@ -181,6 +181,12 @@ fn steps(t: &Trial, three: bool) -> Step<()> {
     check_switch(t, &desk, "元を開き直す", reader, "codex", "")?;
     fine(&desk.send("一周後の変化を読む", &other, &t.id(), "次の別件")?)?;
     desk.ended("次の別件の終わり", &other)?;
+    // 別件の準備で同じ通知を読み直すと、いったん開いた元も再び確認待ちになる。
+    // 別件の応答終了と、知識を開いた会話の再確認終了は別に待つ。
+    let path = format!("{}/switch?provider=codex", reader.at);
+    desk.settled("一周後の再確認が終わる", &path, |s| {
+        s["pending"] == false
+    })?;
     let mut args = vec!["resolve", written.as_str()];
     if three {
         args.push(&seen);
