@@ -1,6 +1,6 @@
-//! 同じTurn、または別の会話への連絡で閉じる輪（約束4章、IGK-5・8）。
+//! 同じTurn、または別の会話のTurnの読み取りで閉じる輪（約束4章、IGK-5・8）。
 use crate::actor::list;
-use crate::acz_held::{check_switch, deny, read, send, value};
+use crate::acz_held::{check_switch, deny, read, value};
 use crate::acz_linked::{actor, link};
 use crate::adoption::DRAFT;
 use crate::desk::fine;
@@ -14,14 +14,14 @@ use crate::sends::proposing;
 use crate::trial::{Step, Trial};
 use serde_json::{Value, json};
 
-const EDGES: &str = "書いたTurnをKBPが参照し、輪の終点で同じ知識を開いた";
+const EDGES: &str = "書いたTurnをKBPが参照し、同じ知識を開いたTurnから書き手に輪が閉じる";
 const WAIT: &str = "知識を開いたTurnが確認待ちでも索引に自分の値を返す";
 const BACK: &str = "書き手のTurnの制限が知識にも伝わり、知識の制限と重なる";
 const END: &str = "元を開き直せると、輪のどのTurnにも両方の制限が残る";
 const STOP: &str = "<輪の知識>";
 const OWN: &str = "開いた会話を厳しくする";
 const NOTE: &str = "紫苑ノ紙片";
-// 連絡は乙から甲へ。知識を開くのは乙の同じTurnで、甲の案の採用を待った後。
+
 fn flags(row: &Value) -> Value {
     let ai = &row["ai"];
     let no = |p: &str| ai["except"][p] == "deny";
@@ -29,7 +29,7 @@ fn flags(row: &Value) -> Value {
 }
 
 // KBPが実際に受け取ったACZの答えを見る。進行役からのresolveは環境変数で読み手を渡す。
-fn received(t: &Trial, on: &str, three: bool) -> Step<bool> {
+fn received(t: &Trial, on: &str) -> Step<bool> {
     let rows = crate::calls::rows(&t.place.records())?;
     Ok(rows.iter().any(|s| {
         if s["product"] != "acz"
@@ -43,7 +43,7 @@ fn received(t: &Trial, on: &str, three: bool) -> Step<bool> {
                 return false;
             }
             let r = crate::same::decoded(&e["stdout"]);
-            (three || stale(&r))
+            stale(&r)
                 && list(&r["data"]["items"])
                     .any(|i| i["ref"] == on && i["ai"]["except"]["agy"] == "deny")
         })
@@ -61,18 +61,21 @@ fn steps(t: &Trial, three: bool) -> Step<()> {
     crate::acz_origin::unhurried(t, &desk)?;
     let wait = json!({"do":"wait","file":"ready"});
     let show = run(&["kbp", "show", "<known"]);
-    let mut write = vec![run(&["kbp", "proposal", "add", "--file", "draft.md"])];
-    if !three {
-        write.extend([wait.clone(), show.clone()]);
-    }
-    let mut acts = vec![];
+    // 甲は最初のTurnを終えず、採用後（3件なら乙のTurn完了後）まで待つ。
+    let close = if three {
+        crate::letters::acz(&["thread", "read", "<target"])
+    } else {
+        show.clone()
+    };
+    let write = [
+        run(&["kbp", "proposal", "add", "--file", "draft.md"]),
+        wait,
+        close,
+    ];
+    let mut acts = launch(1, &[turn(&write)]);
     if three {
-        acts.extend(launch(
-            1,
-            &[turn(&[send(t, "to", "notice", NOTE), wait, show])],
-        ));
+        acts.extend(launch(2, &[turn(&[show])]));
     }
-    acts.extend(launch(if three { 2 } else { 1 }, &[turn(&write)]));
     let a = desk.talk("甲", "claude", &acts)?;
     actor(&desk, "甲の担当", &a)?;
     t.plant(
@@ -82,30 +85,28 @@ fn steps(t: &Trial, three: bool) -> Step<()> {
     let b = if three {
         let b = desk.beside("乙を作る", &a, "claude", None)?;
         actor(&desk, "乙の担当", &b)?;
-        t.plant("work/甲/to", a.id())?;
         Some(b)
     } else {
         None
     };
     let reader = b.as_ref().unwrap_or(&a);
     let other = desk.talk("別", "claude", &launch(1, &[]))?;
-    fine(&desk.send("輪の始まり", reader, &t.id(), "輪を作る")?)?;
-    if three {
-        crate::acz_held::ran_with(&desk, "連絡を送る", reader, NOTE)?
-            .get("data")
-            .ok_or("連絡できない")?;
-    }
+    fine(&desk.send("輪の始まり", &a, &t.id(), "輪を作る")?)?;
     desk.ran("甲が案を書く", &a, |v| {
         v.to_string().contains("draft.md")
     })?;
     let made = item(&replied(t, "甲", "draft.md")?);
     let known = stage.accepted("知識を採用", &made)?;
-    t.plant(&format!("work/{}/known", reader.folder), &known)?;
-    t.plant(&format!("work/{}/ready", reader.folder), "")?;
-    desk.ended("甲が終わる", &a)?;
-    if three {
-        desk.ended("乙が終わる", reader)?;
+    let on = |talk: &crate::desk::Talk| format!("acz:thread/{}#turn=1", talk.id());
+    let (written, seen) = (on(&a), on(reader));
+    t.plant("work/甲/known", &known)?;
+    if let Some(b) = &b {
+        fine(&desk.send("乙が知識を開く", b, &t.id(), NOTE)?)?;
+        desk.ended("乙が終わる", b)?;
+        t.plant("work/甲/target", &seen)?;
     }
+    t.plant("work/甲/ready", "")?;
+    desk.ended("甲が終わる", &a)?;
     let given = desk.peek(&format!("{}/turns/1/given", reader.at))?;
     let opened = list(&given["items"]).any(|r| {
         r["how"] == "opened"
@@ -113,18 +114,23 @@ fn steps(t: &Trial, three: bool) -> Step<()> {
                 .as_str()
                 .is_some_and(|s| s.split('@').next() == Some(&known))
     });
-    let sent = !three
-        || crate::fake::inputs(t.place, "甲")?[1]
-            .to_string()
-            .contains(NOTE);
-    let on = |talk: &crate::desk::Talk| format!("acz:thread/{}#turn=1", talk.id());
-    let (written, seen) = (on(&a), on(reader));
+    let closed = if three {
+        let answer = replied(t, "甲", &seen)?;
+        let turn = &answer["data"]["turns"][0];
+        answer["ok"] == true
+            && answer["data"]["ref"] == seen
+            && turn["no"] == 1
+            && turn["state"] == "completed"
+            && list(&turn["utterances"]).any(|line| line["text"] == NOTE)
+    } else {
+        reader.id() == a.id()
+    };
     let origin = t.opened("acz", "resolve", &written)?.1 > 0;
-    let call = t.tell(json!({"label":EDGES,"reply":[origin,opened,sent]}))?;
+    let call = t.tell(json!({"label":EDGES,"reply":[origin,opened,closed]}))?;
     t.check(
         EDGES,
         &call,
-        json!([origin, opened, sent]),
+        json!([origin, opened, closed]),
         json!([true, true, true]),
     );
 
@@ -169,15 +175,18 @@ fn steps(t: &Trial, three: bool) -> Step<()> {
     t.check(
         BACK,
         &call,
-        json!([
-            received(t, &written, three)?,
-            flags(&answer["data"]["items"][0])
-        ]),
+        json!([received(t, &written)?, flags(&answer["data"]["items"][0])]),
         json!([true, ["ok", true, true]]),
     );
     check_switch(t, &desk, "元を開き直す", reader, "codex", "")?;
     fine(&desk.send("一周後の変化を読む", &other, &t.id(), "次の別件")?)?;
     desk.ended("次の別件の終わり", &other)?;
+    // 別件の準備で同じ通知を読み直すと、いったん開いた元も再び確認待ちになる。
+    // 別件の応答終了と、知識を開いた会話の再確認終了は別に待つ。
+    let path = format!("{}/switch?provider=codex", reader.at);
+    desk.settled("一周後の再確認が終わる", &path, |s| {
+        s["pending"] == false
+    })?;
     let mut args = vec!["resolve", written.as_str()];
     if three {
         args.push(&seen);
@@ -205,7 +214,7 @@ pub fn scenario(three: bool) -> Scenario {
     let (id, title) = if three {
         (
             "S1-kbp-cycle-three",
-            "連絡を受けたTurnが書いた知識を、連絡を送ったTurnが開く",
+            "知識を書いたTurnが、その知識を開き終えた別の会話のTurnを読む",
         )
     } else {
         (
