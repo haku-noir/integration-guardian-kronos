@@ -37,6 +37,7 @@ pub mod acz_restore;
 pub mod acz_restore_erased;
 pub mod acz_resume;
 pub mod acz_same_turn;
+mod acz_session_rebuild;
 mod acz_set_earlier;
 pub mod acz_set_partial;
 pub mod acz_set_restored;
